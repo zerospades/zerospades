@@ -30,6 +30,7 @@
 #include <Core/ShellApi.h>
 #include <Core/Strings.h>
 #include <Gui/MainScreenHelper.h>
+#include <Gui/ModOverlay.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/OfficialMods.h>
 #include <Gui/ServerLists.h>
@@ -754,7 +755,7 @@ namespace spades {
 			const OfficialModsChecker::Result check = OfficialModsChecker::Get().GetResult();
 			modsCheckState = static_cast<int>(check.state);
 			if (modsApplyButton != nullptr) {
-				// Toggles already persist; Apply only restarts to make pending
+				// Toggles already persist; Apply makes pending
 				// changes live, so it's actionable only when something changed.
 				modsApplyButton->enable = modsDirty && !modsDownloading;
 			}
@@ -773,7 +774,7 @@ namespace spades {
 			}
 			if (modsDirty) {
 				modsStatusLabel->text =
-				    _Tr("MainScreen", "Press 'Apply changes' to restart and apply your mods.");
+				    _Tr("MainScreen", "Press 'Apply changes' to apply your mods.");
 				return;
 			}
 			std::string installed = modsHelper->GetInstalledOfficialVersion();
@@ -860,17 +861,51 @@ namespace spades {
 			UpdateModsStatus();
 		}
 
-		// Apply = restart now so the enabled set is mounted. Toggles are already
-		// saved, so this just relaunches straight back into the Mods tab.
+		// Apply = mount the enabled set (see ModOverlay::Apply). Toggles are already
+		// saved. Only a change to the menus' own files relaunches, straight back
+		// into the Mods tab.
 		void MainScreenMainMenu::OnApplyModsPressed(UIElement&) {
 			if (modsDownloading)
 				return;
-			helper->RelaunchForMods();
+			std::vector<ModFailure> failures;
+			std::string error;
+			ModApplyResult result = helper->ApplyMods(failures, error);
+			// A refused apply leaves the enabled set as the user made it.
+			std::string problems =
+			  ModOverlay::Describe(failures, result != ModApplyResult::Refused);
+			if (result == ModApplyResult::Refused)
+				problems = _Tr("MainScreen", "The mods were not applied:") + "\n" + error +
+				           (problems.empty() ? "" : "\n\n" + problems);
+
+			if (result == ModApplyResult::NeedsRestart) {
+				// Their files are the menus' own: only a restart picks them up.
+				if (problems.empty()) {
+					helper->RelaunchForMods();
+					return;
+				}
+				Handle<AlertScreen> al = Handle<AlertScreen>::New(
+				    this, problems + "\n\n" + _Tr("MainScreen", "The game restarts to apply the rest."),
+				    200.0F, true);
+				al->closed = [this](UIElement&) { helper->RelaunchForMods(); };
+				al->Run();
+				return;
+			}
+
+			// Refused: the toggles are still to apply.
+			modsDirty = result == ModApplyResult::Refused;
+			LoadModList();
+			if (result == ModApplyResult::Applied)
+				modsStatusLabel->text = _Tr("MainScreen", "Mods applied.");
+			if (!problems.empty()) {
+				Handle<AlertScreen> al = Handle<AlertScreen>::New(this, problems, 200.0F, true);
+				al->Run();
+			}
 		}
+
 
 		void MainScreenMainMenu::OnResetModsPressed(UIElement&) {
 			Handle<ConfirmScreen> cs = Handle<ConfirmScreen>::New(
-			    this, _Tr("MainScreen", "Disable all mods? This takes effect after a restart."),
+			    this, _Tr("MainScreen", "Disable all mods? This takes effect on Apply."),
 			    200.0F, true);
 			cs->closed = [this](UIElement& s) { OnResetConfirmed(s); };
 			cs->Run();
@@ -887,7 +922,7 @@ namespace spades {
 		}
 
 		// Clicking a row toggles the mod in the enabled set. The change is saved
-		// immediately and takes effect the next time the game starts.
+		// immediately and takes effect on Apply.
 		void MainScreenMainMenu::OnModToggle(const std::string& modName) {
 			if (modsDownloading)
 				return;
@@ -1263,6 +1298,15 @@ namespace spades {
 					// failed to connect.
 					Handle<AlertScreen> al =
 					    Handle<AlertScreen>::New(this, msg, 200.0F, true, true);
+					al->Run();
+				}
+
+				// Mods disabled at startup because they failed to load.
+				std::string modProblems =
+				    ModOverlay::Describe(ModOverlay::GetInstance().TakeStartupFailures());
+				if (!modProblems.empty()) {
+					Handle<AlertScreen> al =
+					    Handle<AlertScreen>::New(this, modProblems, 200.0F, true);
 					al->Run();
 				}
 			}
