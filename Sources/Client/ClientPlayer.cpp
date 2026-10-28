@@ -153,6 +153,17 @@ namespace spades {
 			Handle<IModel> RegisterModel(const char* filename) {
 				return base->RegisterModel(filename);
 			}
+			bool IsBuiltInImage(const char* name) { return base->IsBuiltInImage(name); }
+			RendererInfo GetRendererInfo() { return base->GetRendererInfo(); }
+			void BeginClippingCircle(const Vector2&, float) { OnProhibitedAction(); }
+			void EndClippingCircle() { OnProhibitedAction(); }
+			void BeginClippingRect(const AABB2&) { OnProhibitedAction(); }
+			void EndClippingRect() { OnProhibitedAction(); }
+
+			std::vector<std::string> GetRegisteredFiles() {
+				OnProhibitedAction();
+				return {};
+			}
 
 			Handle<IImage> CreateImage(Bitmap& bmp) { return base->CreateImage(bmp); }
 			Handle<IModel> CreateModel(VoxelModel& m) { return base->CreateModel(m); }
