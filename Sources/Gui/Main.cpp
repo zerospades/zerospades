@@ -844,7 +844,12 @@ int main(int argc, char** argv) {
 
 		// initialize AngelScript
 		SPLog("Initializing script engine");
-		spades::ScriptManager::GetInstance();
+		{
+			std::string file;
+			std::string error = spades::ScriptManager::GetInstance()->GetStartupError(file);
+			if (!error.empty())
+				SPRaise("%s", error.c_str());
+		}
 		pumpEvents();
 
 		ThreadQuantumSetter quantumSetter;

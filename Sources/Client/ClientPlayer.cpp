@@ -93,6 +93,34 @@ namespace spades {
 					* Matrix4::Translate(0.0F, 0.0F, -1.0F)
 					* Matrix4::Scale(0.55F);
 			}
+
+			// The functions skins are made with. Defined up front, rather than
+			// on first use, so a reloaded script module is checked against them
+			// all even before the first game (see ScriptFunction::FindMissing).
+			ScriptFunction g_spadeFactory(
+			  "ISpadeSkin@ CreateThirdPersonSpadeSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_spadeViewFactory(
+			  "ISpadeSkin@ CreateViewSpadeSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_blockFactory(
+			  "IBlockSkin@ CreateThirdPersonBlockSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_blockViewFactory(
+			  "IBlockSkin@ CreateViewBlockSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_grenadeFactory(
+			  "IGrenadeSkin@ CreateThirdPersonGrenadeSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_grenadeViewFactory(
+			  "IGrenadeSkin@ CreateViewGrenadeSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_rifleFactory(
+			  "IWeaponSkin@ CreateThirdPersonRifleSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_smgFactory(
+			  "IWeaponSkin@ CreateThirdPersonSMGSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_shotgunFactory(
+			  "IWeaponSkin@ CreateThirdPersonShotgunSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_rifleViewFactory(
+			  "IWeaponSkin@ CreateViewRifleSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_smgViewFactory(
+			  "IWeaponSkin@ CreateViewSMGSkin(Renderer@, AudioDevice@)");
+			ScriptFunction g_shotgunViewFactory(
+			  "IWeaponSkin@ CreateViewShotgunSkin(Renderer@, AudioDevice@)");
 		} // namespace
 
 		class SandboxedRenderer : public IRenderer {
@@ -383,54 +411,25 @@ namespace spades {
 			sandboxedRenderer = Handle<SandboxedRenderer>::New(client.GetRenderer());
 			IRenderer& renderer = *sandboxedRenderer;
 
-			static ScriptFunction spadeFactory(
-			  "ISpadeSkin@ CreateThirdPersonSpadeSkin(Renderer@, AudioDevice@)");
-			spadeSkin = initScriptFactory(spadeFactory, renderer, audio);
+			spadeSkin = initScriptFactory(g_spadeFactory, renderer, audio);
+			spadeViewSkin = initScriptFactory(g_spadeViewFactory, renderer, audio);
+			blockSkin = initScriptFactory(g_blockFactory, renderer, audio);
+			blockViewSkin = initScriptFactory(g_blockViewFactory, renderer, audio);
+			grenadeSkin = initScriptFactory(g_grenadeFactory, renderer, audio);
+			grenadeViewSkin = initScriptFactory(g_grenadeViewFactory, renderer, audio);
 
-			static ScriptFunction spadeViewFactory(
-			  "ISpadeSkin@ CreateViewSpadeSkin(Renderer@, AudioDevice@)");
-			spadeViewSkin = initScriptFactory(spadeViewFactory, renderer, audio);
-
-			static ScriptFunction blockFactory(
-			  "IBlockSkin@ CreateThirdPersonBlockSkin(Renderer@, AudioDevice@)");
-			blockSkin = initScriptFactory(blockFactory, renderer, audio);
-
-			static ScriptFunction blockViewFactory(
-			  "IBlockSkin@ CreateViewBlockSkin(Renderer@, AudioDevice@)");
-			blockViewSkin = initScriptFactory(blockViewFactory, renderer, audio);
-
-			static ScriptFunction grenadeFactory(
-			  "IGrenadeSkin@ CreateThirdPersonGrenadeSkin(Renderer@, AudioDevice@)");
-			grenadeSkin = initScriptFactory(grenadeFactory, renderer, audio);
-
-			static ScriptFunction grenadeViewFactory(
-			  "IGrenadeSkin@ CreateViewGrenadeSkin(Renderer@, AudioDevice@)");
-			grenadeViewSkin = initScriptFactory(grenadeViewFactory, renderer, audio);
-
-			static ScriptFunction rifleFactory(
-			  "IWeaponSkin@ CreateThirdPersonRifleSkin(Renderer@, AudioDevice@)");
-			static ScriptFunction smgFactory(
-			  "IWeaponSkin@ CreateThirdPersonSMGSkin(Renderer@, AudioDevice@)");
-			static ScriptFunction shotgunFactory(
-			  "IWeaponSkin@ CreateThirdPersonShotgunSkin(Renderer@, AudioDevice@)");
-			static ScriptFunction rifleViewFactory(
-			  "IWeaponSkin@ CreateViewRifleSkin(Renderer@, AudioDevice@)");
-			static ScriptFunction smgViewFactory(
-			  "IWeaponSkin@ CreateViewSMGSkin(Renderer@, AudioDevice@)");
-			static ScriptFunction shotgunViewFactory(
-			  "IWeaponSkin@ CreateViewShotgunSkin(Renderer@, AudioDevice@)");
 			switch (p.GetWeaponType()) {
 				case RIFLE_WEAPON:
-					weaponSkin = initScriptFactory(rifleFactory, renderer, audio);
-					weaponViewSkin = initScriptFactory(rifleViewFactory, renderer, audio);
+					weaponSkin = initScriptFactory(g_rifleFactory, renderer, audio);
+					weaponViewSkin = initScriptFactory(g_rifleViewFactory, renderer, audio);
 					break;
 				case SMG_WEAPON:
-					weaponSkin = initScriptFactory(smgFactory, renderer, audio);
-					weaponViewSkin = initScriptFactory(smgViewFactory, renderer, audio);
+					weaponSkin = initScriptFactory(g_smgFactory, renderer, audio);
+					weaponViewSkin = initScriptFactory(g_smgViewFactory, renderer, audio);
 					break;
 				case SHOTGUN_WEAPON:
-					weaponSkin = initScriptFactory(shotgunFactory, renderer, audio);
-					weaponViewSkin = initScriptFactory(shotgunViewFactory, renderer, audio);
+					weaponSkin = initScriptFactory(g_shotgunFactory, renderer, audio);
+					weaponViewSkin = initScriptFactory(g_shotgunViewFactory, renderer, audio);
 					break;
 				default: SPAssert(false);
 			}
