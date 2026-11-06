@@ -216,14 +216,17 @@ namespace spades {
 			constexpr float kDensityStep = 0.01F;
 			// Beyond this, glyphs would be large for no visible gain.
 			constexpr float kMaxDensity = 4.0F;
+			// Below 1 when the UI is scaled down: glyphs are rasterized at that
+			// size too, as one rasterized larger and shrunk comes out blurred.
+			constexpr float kMinDensity = 0.25F;
 		} // namespace
 
 		void FTFont::UpdateDensity() {
 			// The software renderer's own density is 1, but its UI can be scaled.
 			float wanted = renderer->ScreenPixelRatio();
-			if (!(wanted >= 1.0F)) // also when not a number
+			if (!(wanted > 0.0F)) // also when not a number
 				wanted = 1.0F;
-			wanted = std::min(wanted, kMaxDensity);
+			wanted = std::min(std::max(wanted, kMinDensity), kMaxDensity);
 			if (std::fabs(wanted - density) < kDensityStep)
 				return;
 			density = wanted;
