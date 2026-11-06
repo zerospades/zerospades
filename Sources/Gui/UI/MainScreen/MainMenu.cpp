@@ -1182,9 +1182,12 @@ namespace spades {
 			al->Run();
 		}
 
-		void MainScreenMainMenu::OnSetupPressed(UIElement&) {
+		void MainScreenMainMenu::OnSetupPressed(UIElement&) { OpenSetup(); }
+
+		void MainScreenMainMenu::OpenSetup(Handle<PreferenceViewPersistedState> state) {
 			PreferenceViewOptions opt;
 			opt.showOverlay = true;
+			opt.persistedState = std::move(state);
 			Handle<PreferenceView> al =
 			    Handle<PreferenceView>::New(this, opt, &ui->GetFontManager());
 			// The servers shown are those of the lists there were when they were
