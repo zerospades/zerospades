@@ -210,8 +210,7 @@ namespace spades {
 
 			l.AddHeading(_Tr("Preferences", "Heads-Up Display"));
 			{
-				// Quarter steps: the scale is applied in eighths, so finer steps would
-				// include ones that change nothing.
+				// Quarter steps, as the automatic scale it multiplies moves in.
 				ConfigSlider* s = l.AddSliderField(_Tr("Preferences", "Interface Scale"),
 				                                   "ui_scale", 0.5F, 2.0F, 0.25F,
 				                                   NumberFormatter(0, "%", "", 100));
