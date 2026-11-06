@@ -351,12 +351,6 @@ namespace spades {
 			virtual bool IsRendererSW() const { return false; }
 
 			/**
-			 * Real pixels per unit of 2D coordinates: above 1 when the UI is scaled up
-			 * (see `ScaledRenderer`). Fonts rasterize glyphs at this density.
-			 */
-			virtual float GetUIScale() const { return 1.0F; }
-
-			/**
 			 * Describes the backend, for the debug screen. The default implementation only
 			 * tells the software renderer apart.
 			 */
@@ -374,8 +368,10 @@ namespace spades {
 			virtual float ScreenHeight() = 0;
 			/** Framebuffer pixels per 2D drawing unit: above 1 on a high-DPI display,
 			 *  where the screen size above stays in window units while the image is
-			 *  rendered at the display's full resolution. Anything sized in device
-			 *  pixels (a one-pixel anti-aliasing fringe, a hairline) divides by it. */
+			 *  rendered at the display's full resolution, and when the UI is scaled
+			 *  up (`ScaledRenderer`); below 1 when it is scaled down. Anything sized
+			 *  in device pixels (glyph rasters, a pixel-exact crosshair, a one-pixel
+			 *  anti-aliasing fringe, a hairline) uses it. */
 			virtual float ScreenPixelRatio() = 0;
 
 			/**
