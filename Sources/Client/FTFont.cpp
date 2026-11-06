@@ -219,7 +219,8 @@ namespace spades {
 		} // namespace
 
 		void FTFont::UpdateDensity() {
-			float wanted = rendererIsLowQuality ? 1.0F : renderer->ScreenPixelRatio();
+			// The software renderer's own density is 1, but its UI can be scaled.
+			float wanted = renderer->ScreenPixelRatio();
 			if (!(wanted >= 1.0F)) // also when not a number
 				wanted = 1.0F;
 			wanted = std::min(wanted, kMaxDensity);
