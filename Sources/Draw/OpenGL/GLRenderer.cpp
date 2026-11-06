@@ -321,6 +321,12 @@ namespace spades {
 			return GLImage::FromBitmap(bmp, device.GetPointerOrNull()).Cast<client::IImage>();
 		}
 
+		Handle<client::IImage> GLRenderer::CreateImageWithoutMipmaps(spades::Bitmap& bmp) {
+			SPADES_MARK_FUNCTION();
+			return GLImage::FromBitmap(bmp, device.GetPointerOrNull(), false)
+			  .Cast<client::IImage>();
+		}
+
 		Handle<client::IModel> GLRenderer::CreateModel(spades::VoxelModel& model) {
 			SPADES_MARK_FUNCTION();
 			return Handle<GLOptimizedVoxelModel>::New(&model, *this).Cast<client::IModel>();
