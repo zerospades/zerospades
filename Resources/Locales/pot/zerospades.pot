@@ -2583,6 +2583,18 @@ msgctxt "Preferences"
 msgid "Heads-Up Display"
 msgstr ""
 
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:215
+msgctxt "Preferences"
+msgid "Interface Scale"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:224
+msgctxt "Preferences"
+msgid ""
+"Size of the menus and HUD. At 100% they are sized for your screen "
+"automatically (twice as large on a 4K screen as on 1080p)."
+msgstr ""
+
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:212
 msgctxt "Preferences"
 msgid "Hide HUD"
