@@ -36,6 +36,7 @@
 #include "MainScreen.h"
 #include "MainScreenHelper.h"
 #include <Client/DemoRecorder.h>
+#include <Client/ServerExtensionLog.h>
 #include <Core/FileManager.h>
 #include <Core/IStream.h>
 #include <Core/Settings.h>
@@ -818,6 +819,13 @@ namespace spades {
 			return mainScreen->OpenEditor(path, isNew, cursor);
 		}
 
+		std::string MainScreenHelper::OpenEditor(const std::string& path, bool isNew,
+		                                         SoftwareCursor* cursor) {
+			if (mainScreen == NULL)
+				return "mainScreen == NULL";
+			return mainScreen->OpenEditor(path, isNew, cursor);
+		}
+
 		bool MainScreenHelper::DeleteDemo(const std::string& filename) {
 			return FileManager::RemoveFile(filename.c_str());
 		}
@@ -829,6 +837,7 @@ namespace spades {
 		bool MainScreenHelper::ShouldOpenModsTab() { return spades::g_openModsTab; }
 		bool MainScreenHelper::IsTryingMod() { return spades::g_tryMod; }
 		void MainScreenHelper::RelaunchForMods() { spades::RelaunchForMods(); }
+
 
 		std::string MainScreenHelper::GetPendingErrorMessage() {
 			std::string s = errorMessage;
@@ -842,6 +851,7 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 			name = item->GetName();
 			address = item->GetAddress();
+			extensionKey = client::ServerExtensionKey(address);
 			mapName = item->GetMapName();
 			gameMode = item->GetGameMode();
 			country = item->GetCountryCode();
@@ -868,6 +878,9 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 		}
 
+		std::vector<std::uint8_t> MainScreenServerItem::GetExtensions() const {
+			return client::FindServerExtensions(extensionKey);
+		}
 		MainScreenServerItem::~MainScreenServerItem() { SPADES_MARK_FUNCTION(); }
 	} // namespace gui
 } // namespace spades

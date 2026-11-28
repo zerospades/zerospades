@@ -20,9 +20,11 @@
 
 #include <algorithm>
 
+#include "ExtensionSymbols.h"
 #include "ServerListView.h"
 #include <Client/IFont.h>
 #include <Client/IRenderer.h>
+#include <Client/NetClient.h>
 #include <Core/Debug.h>
 #include <Core/Strings.h>
 #include <Gui/MainScreenHelper.h>
@@ -96,6 +98,28 @@ namespace spades {
 			// Draw server name
 			font->Draw(item->GetName(), pos + MakeVector2(nameOffsetX, itemOffsetY), 1.0F, fgcolor);
 
+			// The extensions it was seen with, a symbol each after the name, as many
+			// as fit before the slots; their names in the footer while hovered.
+			const std::vector<std::uint8_t> extensions = item->GetExtensions();
+			if (!extensions.empty()) {
+				const Vector4 symbolColor = MakeVector4(1.0F, 0.72F, 0.2F, col.w);
+				const float symbolSize = std::min(11.0F, sz.y - 8.0F);
+				const float gap = 4.0F;
+				const float limit = slotsOffsetX - 22.0F * scaleF;
+				float x = nameOffsetX + font->Measure(item->GetName()).x + 8.0F;
+				const float y = (sz.y - symbolSize) * 0.5F;
+				for (std::uint8_t id : ExtensionsWithSymbols(extensions)) {
+					if (x + symbolSize > limit)
+						break;
+					DrawExtensionSymbol(r, *font, id, pos + MakeVector2(x, y), symbolSize,
+					                    symbolColor);
+					x += symbolSize + gap;
+				}
+				if (hover)
+					ServerExtensionsHint::SetHovered(item->GetName(), extensions,
+					                                 AABB2(pos.x, pos.y, sz.x, sz.y));
+			}
+
 			// Draw server slots
 			std::string playersStr =
 			    std::to_string(item->GetNumPlayers()) + "/" + std::to_string(item->GetMaxPlayers());
@@ -148,6 +172,78 @@ namespace spades {
 			font->Draw(pingStr,
 			           pos + MakeVector2(pingOffsetX - font->Measure(pingStr).x, itemOffsetY), 1.0F,
 			           pingCol);
+		}
+
+		// -- ServerExtensionsHint --
+
+		namespace {
+			struct HoveredExtensions {
+				std::string title;
+				std::vector<std::uint8_t> ids;
+				AABB2 row;
+			};
+			HoveredExtensions g_hovered;
+		} // namespace
+
+		void ServerExtensionsHint::SetHovered(std::string title, std::vector<std::uint8_t> ids,
+		                                      AABB2 row) {
+			g_hovered = {std::move(title), std::move(ids), row};
+		}
+
+		void ServerExtensionsHint::Render() {
+			HoveredExtensions h;
+			std::swap(h, g_hovered); // shown once: the row sets it each frame
+			client::IFont* font = GetFont();
+			if (h.ids.empty() || !font)
+				return;
+			client::IRenderer& r = GetManager().GetRenderer();
+			const Vector4 accent = MakeVector4(1.0F, 0.72F, 0.2F, 1.0F);
+			const Vector4 plain = MakeVector4(0.75F, 0.75F, 0.75F, 1.0F);
+
+			const std::vector<std::uint8_t> ids = ExtensionsInOrder(h.ids);
+			const float pad = 8.0F;
+			const float lineHeight = font->Measure("Ag").y + 2.0F;
+			const float symbolSize = 12.0F;
+			const float textX = symbolSize + 8.0F;
+			float width = font->Measure(h.title).x;
+			for (std::uint8_t id : ids)
+				width = std::max(width,
+				                 textX + font->Measure(client::GetExtensionDisplayName(id)).x);
+			const float boxW = width + pad * 2.0F;
+			const float boxH = lineHeight * static_cast<float>(ids.size() + 1) + pad * 2.0F;
+			const float screenW = GetManager().screenWidth;
+			const float screenH = GetManager().screenHeight;
+
+			float x, y;
+			if (screenW - h.row.GetMaxX() >= boxW + 24.0F) {
+				// Beside the list, level with the row, kept on the screen
+				x = h.row.GetMaxX() + 16.0F;
+				y = std::max(8.0F, std::min(h.row.GetMinY() - pad, screenH - boxH - 8.0F));
+			} else {
+				// Under the row, or over it when it would run off the bottom
+				x = h.row.GetMinX() + 20.0F;
+				y = h.row.GetMaxY() + 2.0F;
+				if (y + boxH > screenH - 60.0F)
+					y = h.row.GetMinY() - 2.0F - boxH;
+			}
+
+			ui::SetColorNP(r, MakeVector4(0.08F, 0.08F, 0.1F, 0.94F));
+			r.DrawFilledRect(x, y, x + boxW, y + boxH);
+			ui::SetColorNP(r, MakeVector4(1.0F, 0.72F, 0.2F, 0.7F));
+			r.DrawOutlinedRect(x, y, x + boxW, y + boxH);
+
+			float ty = y + pad;
+			font->Draw(h.title, MakeVector2(x + pad, ty), 1.0F, MakeVector4(1.0F, 1.0F, 1.0F, 1.0F));
+			for (std::uint8_t id : ids) {
+				ty += lineHeight;
+				const bool symbol = HasExtensionSymbol(id);
+				if (symbol)
+					DrawExtensionSymbol(r, *font, id,
+					                    MakeVector2(x + pad, ty + (lineHeight - 2.0F - symbolSize) * 0.5F),
+					                    symbolSize, accent);
+				font->Draw(client::GetExtensionDisplayName(id), MakeVector2(x + pad + textX, ty),
+				           1.0F, symbol ? accent : plain);
+			}
 		}
 
 		// -- ServerListModel --

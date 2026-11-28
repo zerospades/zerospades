@@ -39,12 +39,15 @@ namespace spades {
 		class ClientMenu;
 		class ChatLogWindow;
 		class ClientChatWindow;
+		class StoreWindow;
+		class VRControlsWindow;
 
 		class ClientUI : public gui::IGameModeUI {
 			friend class ClientUIHelper;
 			friend class ClientMenu;
 			friend class ChatLogWindow;
 			friend class ClientChatWindow;
+			friend class StoreWindow;
 
 			Handle<IRenderer> renderer;
 			Handle<IAudioDevice> audioDevice;
@@ -55,6 +58,7 @@ namespace spades {
 			Handle<gui::ui::UIElement> activeUI;
 
 			Handle<ChatLogWindow> chatLogWindow;
+			Handle<VRControlsWindow> vrControlsWindow;
 			Handle<ClientMenu> clientMenu;
 
 			// The docked chat composer or the peek view while one of them is the active UI.
@@ -130,9 +134,13 @@ namespace spades {
 			bool IsChatEnabled();
 
 			void EnterClientMenu();
+			/** Raises the store page over whatever stands under it. */
+			void OpenStoreWindow();
 			void EnterGlobalChatWindow();
 			void EnterTeamChatWindow();
 			void EnterChatLogWindow();
+			/** The headset's controls cheat sheet; Back returns to the menu. */
+			void EnterVRControlsWindow();
 			void CloseUI();
 
 			// lm: so the chat does not have the initial chat key

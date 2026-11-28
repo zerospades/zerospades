@@ -87,6 +87,17 @@ namespace spades {
 
 			WeaponType weaponType;
 			std::unique_ptr<Weapon> weapon;
+			// The Tower Defense spade's ladder, set by the client from
+			// the store's word (the local player only): the reach of
+			// the swing, and how hard it bites a block. 1.0F for
+			// the stock spade and every world the store never stood in.
+			float spadeRangeScale = 1.0F;
+			float spadeDamageScale = 1.0F;
+			// True when the local player wears the RPG dress on the
+			// grenade tool: the tool's press and release fire a
+			// rocket instead of throwing a grenade. Set from the
+			// store's word with the tiers, in ApplyWeaponTiers.
+			bool rocketLauncher = false;
 			int playerId;
 			int teamId;
 
@@ -133,6 +144,17 @@ namespace spades {
 
 			float respawnTime;
 
+			// VR, local player only: the tools act from the hand holding them rather
+			// than from the eye. The offset is from the eye, so it rides along with
+			// the physics between the frames that set it.
+			bool hasVRToolRay = false;
+			Vector3 vrToolOffset{0.0F, 0.0F, 0.0F};
+			Vector3 vrToolDirection{1.0F, 0.0F, 0.0F};
+			// VR: the next grenade leaves with the hand's velocity instead of along
+			// the facing.
+			bool hasVRThrowVelocity = false;
+			Vector3 vrThrowVelocity{0.0F, 0.0F, 0.0F};
+
 			void MoveCorpse(float fsynctics);
 			void MovePlayer(float fsynctics);
 			void BoxClipMove(float fsynctics);
@@ -154,6 +176,17 @@ namespace spades {
 			int GetId() { return playerId; }
 			Weapon& GetWeapon();
 			WeaponType GetWeaponType() { return weaponType; }
+			/** The Tower Defense spade's ladder, set by the client from
+			 * the store's word (the local player only): the reach of
+			 * the swing and how hard it bites a block, as shares
+			 * of the stock spade's. */
+			void SetSpadeScales(float range, float damage) {
+				spadeRangeScale = range;
+				spadeDamageScale = damage;
+			}
+			/** True when this player's grenade tool is dressed as the
+			 * RPG and fires rockets (the local player only). */
+			void SetRocketLauncher(bool rocket) { rocketLauncher = rocket; }
 			int GetTeamId() { return teamId; }
 			bool IsTeammate(Player& p) { return teamId == p.teamId; }
 			bool IsSpectator() { return teamId >= 2; }
@@ -185,12 +218,18 @@ namespace spades {
 			// ammo counts
 			int GetNumBlocks() { return blockStocks; }
 			int GetNumGrenades() { return grenades; }
+			/** The server's own word for the pouch, said without a
+			 * restock's side effects. */
+			void SetNumGrenades(int n) { grenades = std::max(0, n); }
 			void Reload();
 			void ReloadDone(int clip, int stock);
 			void Restock(int hp, int grenades, int blocks);
 			void Restock();
 			void GotBlock() { blockStocks = std::min(blockStocks + 1, 50); }
 			void UseBlocks(int c) { blockStocks = std::max(blockStocks - c, 0); }
+			// The Tower Defense range stands its builders in a standing
+			// fifty: the store's first word tops the local count back up.
+			void RefillBlocks() { blockStocks = std::max(blockStocks, 50); }
 
 			bool IsToolSpade() { return tool == ToolSpade; }
 			bool IsToolBlock() { return tool == ToolBlock; }
@@ -273,6 +312,28 @@ namespace spades {
 			 * @param dir normalized direction vector.
 			 * @return true if ray may hit the player. */
 			bool RayCastApprox(Vector3 start, Vector3 dir, float tolerance = 3.0F);
+
+			/** Where the held tool acts from, and which way: the hand in VR, the eye
+			 * and facing otherwise. */
+			Vector3 GetToolOrigin() { return hasVRToolRay ? eye + vrToolOffset : eye; }
+			Vector3 GetToolDirection() { return hasVRToolRay ? vrToolDirection : GetFront(); }
+			void SetVRToolRay(const Vector3& offsetFromEye, const Vector3& direction) {
+				hasVRToolRay = true;
+				vrToolOffset = offsetFromEye;
+				vrToolDirection = direction;
+			}
+			void ClearVRToolRay() { hasVRToolRay = false; }
+			bool HasVRToolRay() const { return hasVRToolRay; }
+			void SetVRThrowVelocity(const Vector3& v) {
+				hasVRThrowVelocity = true;
+				vrThrowVelocity = v;
+			}
+			void ClearVRThrowVelocity() { hasVRThrowVelocity = false; }
+
+			/** Room-scale: moves the body sideways by `delta` as far as the map
+			 * allows, per axis like BoxClipMove, never up or down.
+			 * @return how far it actually moved */
+			Vector3 VRPushBody(const Vector3& delta);
 
 			AABB3 GetBox();
 			bool OverlapsWith(const AABB3&);

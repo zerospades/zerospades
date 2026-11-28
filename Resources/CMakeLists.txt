@@ -1,6 +1,7 @@
 set(COMPILED_PAK_FILES
 	${CMAKE_CURRENT_BINARY_DIR}/pak002-Base.pak
 	${CMAKE_CURRENT_BINARY_DIR}/pak005-Models.pak
+	${CMAKE_CURRENT_BINARY_DIR}/pak006-TowerDefense.pak
 	${CMAKE_CURRENT_BINARY_DIR}/pak010-BaseSkin.pak
 	${CMAKE_CURRENT_BINARY_DIR}/pak050-Locales.pak
 	${CMAKE_CURRENT_BINARY_DIR}/pak999-References.pak)
@@ -43,13 +44,17 @@ if(ZEROSPADES_RESOURCES)
 	file(GLOB_RECURSE SHADER_FILES ${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.fs
 		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.glsl
 		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.program
-		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.vs)
+		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.vs
+		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.vert
+		${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.frag
 	file(GLOB_RECURSE SOUND_FILES ${CMAKE_CURRENT_SOURCE_DIR}/Sounds/*)
+	file(GLOB_RECURSE TOWERDEFENSE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/TowerDefense/*)
 	file(GLOB_RECURSE TEXTURE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/Textures/*)
+
 	set(PAK_IN_FILES
 		${GFX_FILES} ${LICENSE_FILES} ${LOCALE_FILES} ${MAP_FILES}
 		${MODEL_FILES} ${SCRIPT_FILES} ${SHADER_FILES} ${SOUND_FILES}
-		${TEXTURE_FILES})
+		${TEXTURE_FILES} ${TOWERDEFENSE_FILES})
 
 	source_group("Gfx" FILES ${GFX_FILES})
 	source_group("License Texts" FILES ${LICENSE_FILES})
@@ -59,12 +64,14 @@ if(ZEROSPADES_RESOURCES)
 	source_group("Scripts" FILES ${SCRIPT_FILES})
 	source_group("Shaders" FILES ${SHADER_FILES})
 	source_group("Sounds" FILES ${SOUND_FILES})
+	source_group("TowerDefense" FILES ${TOWERDEFENSE_FILES})
 	source_group("Textures" FILES ${TEXTURE_FILES})
 
 	add_custom_target(ZeroSpades_Resources ALL
 		COMMENT "Building assets"
 		SOURCES ${PAK_IN_FILES}
 		DEPENDS ${COMPILED_PAK_FILES})
+
 
 	if(WIN32)
 		add_custom_command(
@@ -97,7 +104,19 @@ if(ZEROSPADES_RESOURCES)
 			COMMAND
 				${CMAKE_COMMAND} -E copy_if_different
 					${COMPILED_PAK_FILES}
-					${CMAKE_BINARY_DIR}/bin/$<CONFIGURATION>/Resources)
+					${CMAKE_BINARY_DIR}/bin/$<CONFIGURATION>/Resources
+			# the tower defense tuning rides beside the exe, where the
+			# mode reads it
+			COMMAND
+				${CMAKE_COMMAND} -E copy_if_different
+					${CMAKE_SOURCE_DIR}/towerdefense.toml
+					${CMAKE_BINARY_DIR}/bin/$<CONFIGURATION>/towerdefense.toml
+			# the store's words and prices ride the same road: the
+			# server reads them beside the exe, the client in the pak
+			COMMAND
+				${CMAKE_COMMAND} -E copy_if_different
+					${CMAKE_CURRENT_SOURCE_DIR}/TowerDefense/Store/items.txt
+					${CMAKE_BINARY_DIR}/bin/$<CONFIGURATION>/store_items.txt)
 	endif (WIN32 AND MSVC)
 endif()
 

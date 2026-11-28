@@ -31,6 +31,7 @@
 #include <Gui/UI/Widgets/Field.h>
 #include <Gui/UI/Widgets/Label.h>
 #include <Gui/UI/Widgets/TabStrip.h>
+#include <Gui/TrainingHost.h>
 
 namespace spades {
 	namespace gui {
@@ -63,7 +64,8 @@ namespace spades {
 		 * helper (the server list), and comes back on its own.
 		 */
 		struct MainScreenMainMenuState {
-			int activeTabIndex = 0;
+			/** -1 the home screen; 0 servers, 1 demos, 2 mods. */
+			int activeTabIndex = -1;
 		};
 
 		/** The main menu: server browser, demo browser, mod manager, footer. */
@@ -79,6 +81,7 @@ namespace spades {
 			ui::Button* filterProtocol3Button;
 			ui::Button* filterProtocol4Button;
 			ui::Button* filterFullButton;
+			ui::Button* filterExtensionsButton;
 			ui::Field* filterField;
 			ui::Button* filterListButton;
 			/** URL of the only server list to show; empty shows all of them. */
@@ -136,6 +139,42 @@ namespace spades {
 			float modsAuthorColWidth;
 			float modsOfficialColWidth;
 			float modsSizeColWidth;
+
+			// The home screen: a column of big buttons (Training, Multiplayer, ...),
+			// shown first. The tabs and their footer are what Multiplayer, Demos and
+			// Mods open, with Back to here.
+			TabPanel* homePanel = nullptr;
+			ui::Button* trainingButton = nullptr; // says so while the course starts
+			bool trainingStarting = false;
+			/** When the course's server was started, to give up on it in time. */
+			double trainingStartedAt = 0.0;
+			/** Starts the tutorial, or an aim scenario. */
+			void StartTraining(const TrainingHost::Launch& launch = TrainingHost::Launch());
+
+			// Training's page: the tutorial, and the aim scenarios with the gun
+			// and the highlight they run with. Captions carry the best scores,
+			// so they are filled in each time it is shown.
+			TabPanel* trainingPanel = nullptr;
+			ui::Button* tutorialButton = nullptr;
+			std::vector<ui::Button*> scenarioButtons;
+			std::vector<ui::Button*> weaponButtons;
+			ui::Button* highlightButton = nullptr;
+			ui::Button* towerDefenseButton = nullptr;
+			/** Picks the map the tower defense plays, from the Maps folder
+			 * of the game files. */
+			ui::Button* towerDefensePickButton = nullptr;
+			void ShowTraining();
+			void RefreshTrainingPanel();
+			void StartAimScenario(int scenario);
+			void StartTowerDefense();
+			/** Opens the drop down list of maps the tower defense can play. */
+			void PickTowerDefenseMap();
+			/** Joins the course once its server listens, or says why it did not. */
+			void PollTraining();
+			ui::SimpleTabStrip* tabStrip = nullptr;
+			std::vector<ui::UIElement*> tabFooter; // weak; shown with the tabs
+			void ShowHome();
+			void ShowTab(int index);
 
 			void OnTabChanged(ui::UIElement& sender);
 

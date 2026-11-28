@@ -88,6 +88,14 @@ namespace spades {
 			};
 			std::vector<Plane> planes;
 
+			// An image laid flat (see IRenderer::AddImagePlane).
+			struct Plane {
+				Handle<SWImage> img;
+				Vector3 origin, axisU, axisV;
+				Vector4 color;
+			};
+			std::vector<Plane> planes;
+
 			struct LongSprite {
 				Handle<SWImage> img;
 				Vector3 start;
@@ -193,6 +201,7 @@ namespace spades {
 			Handle<client::IModel> CreateModel(VoxelModel &) override;
 
 			void ClearCache() override;
+			void ReloadResources(const ResourceChanges&) override;
 
 			bool IsRendererSW() const override { return true; }
 

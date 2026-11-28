@@ -18,144 +18,118 @@
 
  */
 
-namespace spades {
-	class ViewSpadeSkin : BasicViewTool, ISpadeSkin {
+ namespace spades {
+	class ViewSpadeSkin : IToolSkin, IViewToolSkin, ISpadeSkin {
+		private float sprintState;
+		private float raiseState;
+		private Vector3 teamColor;
+		private Matrix4 eyeMatrix;
+		private Vector3 swing;
+		private Vector3 leftHand;
+		private Vector3 rightHand;
 		private SpadeActionType actionType;
 		private float actionProgress;
+		private float sprintStateSmooth;
 
-		private bool bashing;
-		private bool digging;
-
-		SpadeActionType ActionType {
-			set {
-				bashing = value == spades::SpadeActionType::Bash;
-				digging = value == spades::SpadeActionType::DigStart
-						or value == spades::SpadeActionType::Dig;
-				actionType = value;
-			}
-		}
-
+		float SprintState { set { sprintState = value; } }
+		float RaiseState { set { raiseState = value; } }
+		Vector3 TeamColor { set { teamColor = value; } }
+		bool IsMuted { set {} } // nothing to do
+		Matrix4 EyeMatrix { set { eyeMatrix = value; } }
+		Vector3 Swing { set { swing = value; } }
+		Vector3 LeftHandPosition { get { return leftHand; } }
+		Vector3 RightHandPosition { get { return rightHand; } }
+		SpadeActionType ActionType { set { actionType = value; } }
 		float ActionProgress { set { actionProgress = value; } }
 
+		private Renderer@ renderer;
+		private AudioDevice@ audioDevice;
 		private Model@ spadeModel;
 		private Model@ pickaxeModel;
 		private Model@ model;
+		private Image@ sightImage;
 
-		// The keyframed action poses are fed through springs (the rifle does the
-		// same with its reload springs). Raise the frequency to reduce the lag,
-		// lower the damping for more bounce.
-		private ViewWeaponSpring bashSpring = ViewWeaponSpring(600, 26);
-		private ViewWeaponSpring digSpring = ViewWeaponSpring(600, 26);
-		private ViewWeaponSpring digSideSpring = ViewWeaponSpring(600, 26);
-
-		private bool wasBashing = false;
-		private float lastActionProgress = 0.0F;
+		protected ConfigItem cg_viewWeaponX("cg_viewWeaponX");
+		protected ConfigItem cg_viewWeaponY("cg_viewWeaponY");
+		protected ConfigItem cg_viewWeaponZ("cg_viewWeaponZ");
+		protected ConfigItem cg_viewWeaponSide("cg_viewWeaponSide");
 
 		ViewSpadeSkin(Renderer@ r, AudioDevice@ dev) {
-			super(r, dev);
-
-			@spadeModel = renderer.RegisterModel("Models/Weapons/Spade/Spade.kv6");
-			@pickaxeModel = renderer.RegisterModel("Models/Weapons/Spade/Pickaxe.kv6");
+			@renderer = r;
+			@audioDevice = dev;
+			@spadeModel	= renderer.RegisterModel(WeaponDressPath(3, "Models/Weapons/Spade/Spade.kv6"));
+			@pickaxeModel = renderer.RegisterModel(WeaponDressPath(3, "Models/Weapons/Spade/Pickaxe.kv6"));
 			@model = @spadeModel;
+			@sightImage = renderer.RegisterImage("Gfx/Sight.tga");
 		}
 
 		void Update(float dt) {
-			float bashTarget = 0.0F;
-			float digTarget = 0.0F;
-			float digSideTarget = 0.0F;
-
-			// goes from 0 (start of the swing) to 1 (end of the cooldown)
-			float t = 1.0F - actionProgress;
-
-			if (bashing) {
-				@model = @pickaxeModel;
-				bashTarget = SmoothStep(t);
-
-				// The hit happens when the cooldown restarts: either the action just
-				// switched to Bash or the progress dropped back to the start of a new
-				// cycle. Snap the spring to the impact pose so the hit is not delayed
-				// by the spring, then let it follow the recovery.
-				if (not wasBashing or actionProgress < lastActionProgress) {
-					bashSpring.position = bashTarget;
-					bashSpring.velocity = 0;
-				}
-			} else if (digging) {
-				@model = @spadeModel;
-
-				float f;
-				float f2;
-				if (t < 0.15F) {
-					// wind-up: pull the spade back
-					float w = Ramp(t, 0.0F, 0.15F);
-					f = 0.5F * w;
-					f2 = 0.45F * w;
-				} else if (t < 0.3F) {
-					// short hold at the top, builds anticipation
-					f = 0.5F;
-					f2 = 0.45F;
-				} else if (t < 0.5F) {
-					// strike: accelerates into the hit and overshoots a bit
-					float s = EaseInQuad(Ramp(t, 0.3F, 0.5F));
-					f = Mix(0.5F, 0.6F, s);
-					f2 = Mix(0.45F, -0.1F, s);
-				} else {
-					// recovery
-					float r = SmoothStep(Ramp(t, 0.5F, 1.0F));
-					f = Mix(0.6F, 0.0F, r);
-					f2 = Mix(-0.1F, 0.0F, r);
-				}
-
-				digTarget = f;
-				digSideTarget = f2;
-			}
-			bashSpring.desired = bashTarget;
-			digSpring.desired = digTarget;
-			digSideSpring.desired = digSideTarget;
-			wasBashing = bashing;
-			lastActionProgress = actionProgress;
-
-			// update base script
-			BasicViewTool::Update(dt);
-
-			bashSpring.Update(dt);
-			digSpring.Update(dt);
-			digSideSpring.Update(dt);
+			float sprintStateSS = sprintState * sprintState;
+			if (sprintStateSS > sprintStateSmooth)
+				sprintStateSmooth = Mix(sprintStateSmooth, sprintStateSS, 1.0F - pow(0.001F, dt));
+			else
+				sprintStateSmooth = sprintStateSS;
 		}
 
 		void AddToScene() {
 			Matrix4 mat = CreateScaleMatrix(0.033F);
 
-			float weapSide = GetWeaponSide();
+			float weapSide = Clamp(cg_viewWeaponSide.FloatValue, -1.0F, 1.0F);
 			bool leftHanded = weapSide < 0.0F;
 
-			// sprint and raise animation
-			float sprint = baseSprintSpring.position;
-			float putdown = baseRaiseSpring.position;
-			float per = sprint + putdown - sprint * putdown;
-			mat = CreateRotateMatrix(Vector3(0.0F, 1.0F, 0.0F), per * 1.3F) * mat;
-			mat = CreateTranslateMatrix(Vector3(0.3F, -0.4F, -0.1F) * per) * mat;
-			mat = CreateTranslateMatrix(0.0F, putdown * -0.3F, 0.0F) * mat;
+			if (sprintStateSmooth > 0.0F or raiseState < 1.0F) {
+				float per = Max(sprintStateSmooth, 1.0F - raiseState);
+				mat = CreateRotateMatrix(Vector3(0.0F, 1.0F, 0.0F), per * 1.3F) * mat;
+				mat = CreateTranslateMatrix(Vector3(0.3F, -0.4F, -0.1F) * per) * mat;
+			}
+			mat = CreateTranslateMatrix(0.0F, (1.0F - raiseState) * -0.3F, 0.0F) * mat;
 
-			// bash animation
-			float bash = bashSpring.position;
-			mat = CreateRotateMatrix(Vector3(1.0F, 0.0F, 0.0F), bash * 1.7F) * mat;
-			mat = CreateTranslateMatrix(bash * 0.2F, bash * 0.3F, 0.0F) * mat;
+			if (actionType == spades::SpadeActionType::Bash) {
+				@model = @pickaxeModel;
 
-			// dig animation
-			float f = digSpring.position;
-			float f2 = digSideSpring.position;
-			mat = CreateTranslateMatrix(Vector3(f2, f * -0.2F, -f2 * 0.25F)) * mat;
-			mat = CreateRotateMatrix(Vector3(1.0F, 0.0F, 0.0F), f / 0.32F) * mat;
-			mat = CreateRotateMatrix(Vector3(0.0F, 1.0F, 0.0F), -f) * mat;
+				float per = SmoothStep(1.0F - actionProgress);
+				mat = CreateRotateMatrix(Vector3(1, 0, 0), per * 1.7F) * mat;
+				mat = CreateTranslateMatrix(per * 0.2F, per * 0.3F, 0.0F) * mat;
+			} else if (actionType == spades::SpadeActionType::DigStart or actionType == spades::SpadeActionType::Dig) {
+				@model = @spadeModel;
 
-			// weapon offset, manual adjustment and sway
-			Vector3 trans = GetViewOffset(Vector3(-0.3F, 0.7F, 0.3F));
+				float f = SmoothStep(1.0F - actionProgress);
+				float f2;
+				if (f >= 0.6F) {
+					f2 = 0.0F;
+					f = 1.0F - f;
+				} else if (f >= 0.3F) {
+					f2 = 0.6F - f;
+					f = 0.4F;
+				} else if (f >= 0.1F) {
+					f2 = 0.3F;
+					f = 0.4F;
+				} else {
+					f2 = f * 3.0F;
+					f *= 4.0F;
+				}
+
+				mat = CreateTranslateMatrix(Vector3(f2, f * -0.2F, -f2 * 0.25F)) * mat;
+				mat = CreateRotateMatrix(Vector3(1, 0, 0), f / 0.32F) * mat;
+				mat = CreateRotateMatrix(Vector3(0, 1, 0), -f) * mat;
+			}
+
+			// add weapon offset
+			Vector3 trans(0.0F, 0.0F, 0.0F);
+			trans += Vector3(-0.3F, 0.7F, 0.3F);
+
+			// manual adjustment
+			trans.x += cg_viewWeaponX.FloatValue;
+			trans.y += cg_viewWeaponY.FloatValue;
+			trans.z += cg_viewWeaponZ.FloatValue;
+			trans.x *= abs(weapSide);
+
+			// add weapon sway
+			trans += swing;
+
 			mat = CreateTranslateMatrix(trans) * mat;
 
-			// twist when strafing
-			mat = mat * GetSwingTiltMatrix();
-
-			// apply handedness
+			// mirror geometry when left-handed
 			if (leftHanded)
 				mat = CreateScaleMatrix(Vector3(-1.0F, 1.0F, 1.0F)) * mat;
 
@@ -168,9 +142,23 @@ namespace spades {
 			param.matrix = eyeMatrix * mat;
 			renderer.AddModel(model, param);
 		}
+
+		void Draw2D() {
+			renderer.ColorNP = Vector4(1.0F, 1.0F, 1.0F, 1.0F);
+			renderer.DrawImage(sightImage,
+				Vector2((renderer.ScreenWidth - sightImage.Width) * 0.5F,
+						(renderer.ScreenHeight - sightImage.Height) * 0.5F));
+		}
 	}
 
+	// The class the store's word picked: the tier's own dress
+	// skin when one is worn (the mod's whole View skin, its models
+	// and their transforms together), the stock gun's otherwise.
 	ISpadeSkin@ CreateViewSpadeSkin(Renderer@ r, AudioDevice@ dev) {
+		switch(WeaponDressTier(3)) {
+		case 2: return ViewSpadeSwordSkin(r, dev);
+		case 3: return ViewSpadeSaberSkin(r, dev);
+		}
 		return ViewSpadeSkin(r, dev);
 	}
 }

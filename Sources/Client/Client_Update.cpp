@@ -22,8 +22,10 @@
 #include <cmath>
 
 #include "Client.h"
+#include "RocketEntity.h"
 
 #include <Core/ConcurrentDispatch.h>
+#include <Core/FileManager.h>
 #include <Core/Settings.h>
 #include <Core/Strings.h>
 
@@ -37,7 +39,9 @@
 #include "ClientUI.h"
 #include "Corpse.h"
 #include "FallingBlock.h"
+#include "BodyBurstEntity.h"
 #include "GunProp.h"
+#include "HeadBurstEntity.h"
 #include "HurtRingView.h"
 #include "ILocalEntity.h"
 #include "MapView.h"
@@ -51,6 +55,11 @@
 #include "World.h"
 
 #include "NetClient.h"
+#include <Gui/TrainingHost.h>
+
+SPADES_SETTING(cg_bodyBurstGore);
+SPADES_SETTING(cg_headshotGore);
+SPADES_SETTING(cg_spitDebug);
 
 DEFINE_SPADES_SETTING(cg_ragdoll, "1");
 SPADES_SETTING(cg_blood);
@@ -65,6 +74,8 @@ DEFINE_SPADES_SETTING(cg_respawnSoundGain, "1");
 DEFINE_SPADES_SETTING(cg_killSounds, "0");
 DEFINE_SPADES_SETTING(cg_killSoundsPitch, "1");
 DEFINE_SPADES_SETTING(cg_killSoundsGain, "0.2");
+// A short sound on every kill of yours (in a headset a buzz in the gun hand too).
+DEFINE_SPADES_SETTING(cg_killConfirmSound, "1");
 DEFINE_SPADES_SETTING(cg_tracers, "1");
 DEFINE_SPADES_SETTING(cg_hitLog, "0");
 DEFINE_SPADES_SETTING(cg_killfeedIcons, "1");
@@ -77,12 +88,20 @@ DEFINE_SPADES_SETTING(cg_spectatorNoclip, "0");
 SPADES_SETTING(cg_centerMessage);
 SPADES_SETTING(cg_holdAimDownSight);
 SPADES_SETTING(cg_damageIndicators);
+// For tests: the trigger held down (a profile of sustained fire, core_profile)
+DEFINE_SPADES_SETTING(cg_debugHoldFire, "0");
 SPADES_SETTING(cg_corpseDisableGravity);
 
 SPADES_SETTING(cg_killfeedFadeTime);
 
 namespace spades {
 	namespace client {
+
+		void Client::SpatterBlood(const Vector3& pos, const Vector3& vel) {
+			// thin public wrapper for HeadBurstEntity: bloodMarks is private
+			if (bloodMarks)
+				bloodMarks->Spatter(pos, vel, false);
+		}
 
 #pragma mark - World States
 
@@ -181,7 +200,7 @@ namespace spades {
 			Player& p = world->GetLocalPlayer().value();
 
 			World::WeaponRayCastResult res;
-			res = world->WeaponRayCast(p.GetEye(), p.GetFront(), p.GetId());
+			res = world->WeaponRayCast(p.GetToolOrigin(), p.GetToolDirection(), p.GetId());
 
 			IntVector3 col;
 			if (res.hit) {
@@ -192,6 +211,10 @@ namespace spades {
 					col = IntVectorFromColor(
 					  map->GetColorWrapped(res.blockPos.x, res.blockPos.y, res.blockPos.z));
 				}
+			} else if (IsVRActive()) {
+				// In a headset, X at the sky did this by accident, and the fog's
+				// grey looked like the colour resetting itself (a tester's report).
+				return;
 			} else {
 				col = world->GetFogColor();
 			}
@@ -219,6 +242,13 @@ namespace spades {
 
 		void Client::UpdateWorld(float dt, float gameplayDt) {
 			SPADES_MARK_FUNCTION();
+
+			// Mods changed the skin scripts: build the players' skins again.
+			for (std::size_t i = 0; i < clientPlayers.size(); i++) {
+				if (clientPlayers[i] && !clientPlayers[i]->HasCurrentSkins())
+					PlayerObjectSet(static_cast<int>(i));
+			}
+			EnsureClientPlayers();
 
 			stmp::optional<Player&> maybePlayer = world->GetLocalPlayer();
 
@@ -617,6 +647,8 @@ namespace spades {
 			// sending to the server and passing to the player object.
 			PlayerInput inp = playerInput;
 			WeaponInput winp = weapInput;
+			if ((int)cg_debugHoldFire)
+				winp.primary = true;
 
 			bool isToolWeapon = player.IsToolWeapon();
 			bool isWeaponShotgun = weapon.IsReloadSlow();
@@ -668,6 +700,14 @@ namespace spades {
 				// sync secondary input from the ADS toggle state
 				if (isToggleADSMode)
 					winp.secondary = aimingDownSight;
+			}
+
+			// Aim training is shot from where you stand, as a range is: turning,
+			// aiming, crouching and jumping, but no walking up to the targets.
+			if (gui::TrainingHost::Get().IsAim()) {
+				inp.moveForward = inp.moveBackward = false;
+				inp.moveLeft = inp.moveRight = false;
+				inp.sprint = false;
 			}
 
 			// set player input
@@ -734,7 +774,11 @@ namespace spades {
 
 			// send position/orientation updates
 			{
-				float POSITION_UPDATE_RATE = 1.0F;			   // 1/s
+				// Once a second is what an internet server accepts: piqueserver drops
+				// position updates closer than 0.7s apart. The training course's server takes
+				// every one, and simulates you from where it thinks you are, so tell it often.
+				float POSITION_UPDATE_RATE =
+				  gui::TrainingHost::Get().IsActive() ? 1.0F / 30.0F : 1.0F;
 				float ORIENTATION_UPDATE_RATE = 1.0F / 120.0F; // 120/s
 
 				Vector3 curPos = player.GetPosition();
@@ -779,12 +823,51 @@ namespace spades {
 		}
 
 		void Client::PlayerObjectSet(int id) {
+			missingClientPlayers.erase(id); // set anew: worth trying again
+			MakeClientPlayer(id);
+		}
+
+		void Client::MakeClientPlayer(int id) {
+			if (id < 0)
+				return;
+			if (static_cast<std::size_t>(id) >= clientPlayers.size())
+				clientPlayers.resize(static_cast<std::size_t>(id) + 1);
 			if (clientPlayers[id])
 				clientPlayers[id] = nullptr;
 
 			stmp::optional<Player&> p = world->GetPlayer(id);
-			if (p)
+			if (!p)
+				return;
+			// A skin script that fails must not leave a player in the world with
+			// nothing to draw it: everything that draws players takes one for
+			// granted. Logged, and tried again by `EnsureClientPlayers`.
+			try {
 				clientPlayers[id] = Handle<ClientPlayer>::New(*p, *this);
+			} catch (const std::exception& ex) {
+				SPLog("[!] Cannot make the view of player #%d (%s): %s", id,
+				      p->GetName().c_str(), ex.what());
+			}
+		}
+
+		void Client::EnsureClientPlayers() {
+			if (!world)
+				return;
+			const std::size_t slots = world->GetNumPlayerSlots();
+			if (clientPlayers.size() < slots)
+				clientPlayers.resize(slots);
+			for (std::size_t i = 0; i < slots; i++) {
+				if (clientPlayers[i] || !world->GetPlayer(static_cast<unsigned int>(i)))
+					continue;
+				// A player whose view is missing: made now, so it is drawn (a Mac
+				// crashed drawing such a player). Tried once until the player is set
+				// again (a respawn tries anew), so a skin that always fails is not
+				// built and logged every frame.
+				if (!missingClientPlayers.insert(static_cast<int>(i)).second)
+					continue;
+				SPLog("[!] Player #%d is in the world without a view; making it now",
+				      static_cast<int>(i));
+				MakeClientPlayer(static_cast<int>(i));
+			}
 		}
 
 		void Client::PlayerJumped(spades::client::Player& p) {
@@ -905,6 +988,19 @@ namespace spades {
 
 			if (IsPlayerInFirstPerson(playerId)) {
 				localFireVibrationTime = time;
+				if (p.IsLocalPlayer()) {
+					// A shot's kick, by how hard the gun kicks; braced in two
+					// hands the off hand feels it too.
+					float amp = 0.7F, len = 0.05F;
+					switch (p.GetWeaponType()) {
+						case SHOTGUN_WEAPON: amp = 1.0F, len = 0.09F; break;
+						case SMG_WEAPON: amp = 0.5F, len = 0.035F; break;
+						default: amp = 0.85F, len = 0.07F; break;
+					}
+					VRPulse(VRToolHand(), amp, len, VRHapticShape::Kick);
+					if (vrRig.twoHanded)
+						VRPulse(1 - VRToolHand(), amp * 0.5F, len, VRHapticShape::Kick);
+				}
 			} else {
 				// register sound
 				EmitSoundIndicator(p.GetEye(), SoundType::Action);
@@ -1046,8 +1142,17 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			if (!IsMuted()) {
+				// The RPG's cook is a raised tube and a closed sight, not
+				// a pulled pin: the dress pak's own raise sample speaks.
+				const bool rocket = p.IsLocalPlayer() && WeaponDressTierFor(4) >= 1;
+				// RegisterSound takes its path as a plain C string, so the
+				// dress's own path is said through the string's own word.
+				const std::string raised =
+					WeaponDressPath(4, "Sounds/Weapons/Rifle/RaiseLocal.opus");
 				Handle<IAudioChunk> c =
-					audioDevice->RegisterSound("Sounds/Weapons/Grenade/Fire.opus");
+					audioDevice->RegisterSound(rocket
+						? raised.c_str()
+						: "Sounds/Weapons/Grenade/Fire.opus");
 				if (IsPlayerInFirstPerson(p.GetId())) {
 					audioDevice->PlayLocal(c.GetPointerOrNull(),
 						MakeVector3(0.4F, -0.3F, 0.5F), AudioParam());
@@ -1072,8 +1177,24 @@ namespace spades {
 			stmp::optional<const Grenade&> g) {
 			SPADES_MARK_FUNCTION();
 
-			if (g && p.IsLocalPlayer())
+			if (g && p.IsLocalPlayer()) {
 				activeNet->SendGrenade(*g);
+				// A fuse below zero is the RPG's rocket: the word is
+				// already on the wire, and the flying round is drawn
+				// here. The throw's own sound stays in the tube: the
+				// skin plays the launch, the rocket its flight.
+				if (g->GetFuse() < 0.0F) {
+					Handle<IAudioChunk> woosh;
+					if (!IsMuted())
+						woosh = audioDevice->RegisterSound(
+							"WeaponMods/GrenadeRPG/Sounds/Weapons/Rifle/woosh.opus");
+					AddLocalEntity(stmp::make_unique<RocketEntity>(
+						*this, IsMuted() ? nullptr : audioDevice.GetPointerOrNull(),
+						std::move(woosh), g->GetPosition(),
+						g->GetVelocity().Normalize()));
+					return;
+				}
+			}
 
 			if (!IsMuted()) {
 				Handle<IAudioChunk> c =
@@ -1102,8 +1223,11 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			if (!IsMuted()) {
+				const std::string missSound = p.IsLocalPlayer()
+					? WeaponDressPath(3, "Sounds/Weapons/Spade/Miss.opus")
+					: "Sounds/Weapons/Spade/Miss.opus";
 				Handle<IAudioChunk> c =
-					audioDevice->RegisterSound("Sounds/Weapons/Spade/Miss.opus");
+					audioDevice->RegisterSound(missSound.c_str());
 				if (IsPlayerInFirstPerson(p.GetId())) {
 					audioDevice->PlayLocal(c.GetPointerOrNull(),
 						MakeVector3(0.2F, -0.1F, 0.7F), AudioParam());
@@ -1128,6 +1252,8 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			bool isFirstPerson = IsPlayerInFirstPerson(p.GetId());
+			if (isFirstPerson && p.IsLocalPlayer())
+				VRPulse(VRToolHand(), 0.45F, 0.04F);
 			if (isFirstPerson)
 				localFireVibrationTime = time;
 
@@ -1166,9 +1292,13 @@ namespace spades {
 				col = map->GetColorJit(col); // randomize color
 				EmitBlockFragments(shiftedHitPos, IntVectorFromColor(col));
 
+				const char* blockStock = "Sounds/Weapons/Spade/HitBlock.opus";
+				const std::string blockSound = p.IsLocalPlayer()
+					? WeaponDressPath(3, blockStock)
+					: std::string(blockStock);
 				if (!IsMuted()) {
 					Handle<IAudioChunk> c =
-					  audioDevice->RegisterSound("Sounds/Weapons/Spade/HitBlock.opus");
+					  audioDevice->RegisterSound(blockSound.c_str());
 					audioDevice->Play(c.GetPointerOrNull(), shiftedHitPos, AudioParam());
 
 					// register sound
@@ -1264,6 +1394,15 @@ namespace spades {
 			if (victim.IsLocalPlayer()) {
 				lastAliveTime = time;
 
+				// Back in the hand after the respawn (a tester asked): it used to
+				// reset to cg_defaultBlockColor.
+				keptBlockColor = victim.GetBlockColor();
+
+				// Numbers not shown yet are for hits the server most likely
+				// refused: it had us dead first, when both fired at once.
+				damageIndicators.remove_if(
+				  [&](const DamageIndicator& d) { return d.showAt > time; });
+
 				// initialize the look-you-are-dead camera
 				if (followCameraState.enabled && !staffSpectating) {
 					Vector3 o = -victim.GetFront();
@@ -1276,11 +1415,14 @@ namespace spades {
 				}
 
 				// play death sound
-				Handle<IAudioChunk> c = audioDevice->RegisterSound("Sounds/Player/Death.opus");
-				AudioParam param;
-				param.volume = cg_deathSoundGain;
-				param.pitch = victim.IsZombie() ? 0.5F : 1.0F;
-				audioDevice->PlayLocal(c.GetPointerOrNull(), param);
+				// headshot gore: the skull burst sound plays instead
+				if (!(kt == KillTypeHeadshot && cg_headshotGore)) {
+					Handle<IAudioChunk> c = audioDevice->RegisterSound("Sounds/Player/Death.opus");
+					AudioParam param;
+					param.volume = cg_deathSoundGain;
+					param.pitch = victim.IsZombie() ? 0.5F : 1.0F;
+					audioDevice->PlayLocal(c.GetPointerOrNull(), param);
+				}
 
 				// reset hit counter
 				if (kt == KillTypeClassChange)
@@ -1307,7 +1449,8 @@ namespace spades {
 				}
 
 				// play death sound for non local player
-				if (!IsMuted()) {
+				// headshot gore: the skull burst sound plays instead
+				if (!IsMuted() && !(kt == KillTypeHeadshot && cg_headshotGore)) {
 					Handle<IAudioChunk> c = audioDevice->RegisterSound("Sounds/Player/Death.opus");
 
 					AudioParam param;
@@ -1322,6 +1465,19 @@ namespace spades {
 				if (killer.IsLocalPlayer()) {
 					curKills++;
 					curStreak++;
+
+					// Every kill says so (testers asked): the streak sounds start at
+					// two, and the hit sound is the same for a hit that kills.
+					if (cg_killConfirmSound && !IsMuted()) {
+						AudioParam param;
+						param.volume = 0.6F;
+						param.pitch = 1.25F;
+						Handle<IAudioChunk> c =
+						  audioDevice->RegisterSound("Sounds/Feedback/Beep2.opus");
+						audioDevice->PlayLocal(c.GetPointerOrNull(), param);
+					}
+					if (IsVRActive())
+						VRPulse(VRToolHand(), 0.9F, 0.12F);
 					if (kt == KillTypeMelee)
 						meleeKills++;
 					else if (kt == KillTypeGrenade)
@@ -1488,9 +1644,44 @@ namespace spades {
 			if (cg_throwWeapon && victim.IsToolWeapon())
 				SpawnGunProp(victim);
 
-			// create ragdoll corpse
-			if (cg_ragdoll) {
-				auto corp = stmp::make_unique<Corpse>(*renderer, *map, victim, isChristmasOn);
+			// headshot gore: burst the skull into flying chunks
+			if (kt == KillTypeHeadshot && cg_headshotGore) {
+				Vector3 dir;
+				if (killerId != victimId) {
+					dir = (victim.GetPosition() - killer.GetPosition()).Normalize();
+				} else {
+					// suicide: straight-up geyser (the z axis points down)
+					dir = MakeVector3(0, 0, -1);
+				}
+				AddLocalEntity(stmp::make_unique<HeadBurstEntity>(*this, victim.GetEye(), dir));
+			}
+
+				// An explosion in this mode takes the whole body apart: the
+			// four limbs fly with fat chunks of the rest, and no ragdoll
+			// stands in for the torso and the head it blew away.
+			const bool bodyBurst = kt == KillTypeGrenade &&
+			                       GetStoreState().received &&
+			                       (bool)cg_bodyBurstGore;
+			if (bodyBurst) {
+				Vector3 dir;
+				if (killerId != victimId) {
+					dir = (victim.GetPosition() - killer.GetPosition()).Normalize();
+				} else {
+					// the boomer dies on its own blast: a straight-up geyser
+					dir = MakeVector3(0, 0, -1);
+				}
+				AddLocalEntity(stmp::make_unique<BodyBurstEntity>(
+				  *this, victim, victim.GetOrigin() + MakeVector3(0, 0, -0.9F),
+				  dir, &playerOutfits));
+			}
+
+		// create ragdoll corpse
+			if (cg_ragdoll && !bodyBurst) {
+				auto corp = stmp::make_unique<Corpse>(*renderer, *map, victim, isChristmasOn, &playerOutfits);
+
+				// skull burst: hide the ragdoll's head
+				if (kt == KillTypeHeadshot && cg_headshotGore)
+					corp->SetHeadless();
 
 				if (kt == KillTypeGrenade) {
 					corp->AddImpulse(MakeVector3(0, 0, -4.0F - SampleRandomFloat() * 4.0F));
@@ -1605,9 +1796,14 @@ namespace spades {
 				Handle<IAudioChunk> c;
 				AudioParam param;
 
+				const char* meleeStock = "Sounds/Weapons/Spade/HitPlayer.opus";
+				const std::string meleeSound = isMeleeHit && byLocalPlayer
+					? WeaponDressPath(3, meleeStock)
+					: std::string(meleeStock);
+
 				if (!IsMuted()) {
 					if (isMeleeHit) {
-						c = audioDevice->RegisterSound("Sounds/Weapons/Spade/HitPlayer.opus");
+						c = audioDevice->RegisterSound(meleeSound.c_str());
 						audioDevice->Play(c.GetPointerOrNull(), hitPos, param);
 					} else {
 						static constexpr std::array<const char*, 3> snds = {
@@ -1641,16 +1837,21 @@ namespace spades {
 				// the numbers, so the client stops predicting its own. Predicted hits
 				// on a player add up to one number per shot, so the pellets of a
 				// shotgun blast show their total; `DamageMarkerReceived` does the same
-				// for the server's numbers.
+				// for the server's numbers. Not for teammates: with friendly fire off
+				// (pyspades' default, and the protocol does not say) they take nothing,
+				// as the grenade's numbers already knew.
 				if ((bool)cg_damageIndicators && !isMeleeHit &&
-				    !activeNet->ServerReportsDamage()) {
+				    !activeNet->ServerReportsDamage() &&
+				    (!by.IsTeammate(hurtPlayer) || world->IsModeFFA())) {
 					int dmg = by.GetWeapon().GetDamage(type);
 					auto& indicator = hitScanState.indicatorByPlayer[hurtPlayer.GetId()];
 					if (indicator) {
 						indicator->Accumulate(dmg, time);
 					} else {
-						damageIndicators.push_back(DamageIndicator::Make(
-						  hurtPlayer.GetId(), dmg, hitPos, time, true));
+						DamageIndicator damages = DamageIndicator::Make(
+						  hurtPlayer.GetId(), dmg, hitPos, time, true);
+						damages.showAt = time + DamageIndicatorDelay();
+						damageIndicators.push_back(damages);
 						indicator = &damageIndicators.back();
 					}
 				}
@@ -1803,6 +2004,9 @@ namespace spades {
 			// trajectory of the fired bullet (as far as the game physics is concerned), but
 			// displaying it as-is would make it seem like it was fired from a skull gun. Rewrite
 			// the starting point with the visual muzzle point of the current weapon skin.
+			if (static_cast<std::size_t>(p.GetId()) >= clientPlayers.size() ||
+			    !clientPlayers[p.GetId()])
+				return;
 			Handle<ClientPlayer> clientPlayer = clientPlayers[p.GetId()];
 			muzzlePos = isFirstPerson ? clientPlayer->GetMuzzlePositionInFirstPersonView()
 									  : clientPlayer->GetMuzzlePosition();
@@ -1868,6 +2072,59 @@ namespace spades {
 
 		void Client::GrenadeExploded(const Grenade& g) {
 			SPADES_MARK_FUNCTION();
+
+			// A grenade flown in a set of its own lands as its spit:
+			// the pool the server paints is the whole landing, and
+			// the pow of steel would speak for powder that is not
+			// there. AddGrenadeToScene flies the same skin.
+			const int throwerId = g.GetOwnerId();
+			if (throwerId >= 0 &&
+			    static_cast<size_t>(throwerId) < clientPlayers.size()) {
+				ClientPlayer *thrower =
+				  clientPlayers[static_cast<size_t>(throwerId)]
+				    .GetPointerOrNull();
+				if (thrower) {
+					const std::string set = thrower->OutfitFolder();
+					if (!set.empty()) {
+						static const char *const kPaths[2] = {
+						  "Tool/Grenade.kv6", "Grenade/Grenade.kv6"};
+						for (const char *part : kPaths) {
+							if (FileManager::FileExists((set + part).c_str())) {
+								// The spit lands quiet, save the impact sound its
+								// own pak laid at Sounds/Weapons/Grenade: the
+								// splash belongs to the set as much as the skin.
+								// The voice is a plain local ride: a spatial one
+								// off a blockface reads muffled at an ear this
+								// engine keeps behind its screens, so the fall
+								// with distance is held by hand, over the blocks
+								// between the ear and the pool - loudly under
+								// the eye, a whisper across the field, and never
+								// eaten by the walls.
+								if (!IsMuted() && FileManager::FileExists(
+								      "Sounds/Weapons/Grenade/"
+								      "AcidSpitImpact.opus")) {
+									Handle<IAudioChunk> c =
+									  audioDevice->RegisterSound(
+									    "Sounds/Weapons/Grenade/"
+									    "AcidSpitImpact.opus");
+									const float blocks =
+									  (lastSceneDef.viewOrigin - g.GetPosition())
+									    .GetLength();
+									AudioParam param;
+									param.volume =
+									  6.0F / (1.0F + blocks / 10.0F);
+									audioDevice->PlayLocal(c.GetPointerOrNull(),
+									                       param);
+								}
+								if (cg_spitDebug)
+									SPLog("nade of %d landed quiet, a spit",
+									      throwerId);
+								return; // the spit lands quietly
+							}
+						}
+					}
+				}
+			}
 
 			const auto& origin = g.GetPosition();
 
@@ -1987,9 +2244,12 @@ namespace spades {
 
 						// add damage number, unless the server reports the damage it
 						// applied, which then is the only source of the numbers
-						if (!activeNet->ServerReportsDamage())
-							damageIndicators.push_back(DamageIndicator::Make(
-							  player.GetId(), dmg, playerPos, time, false));
+						if (!activeNet->ServerReportsDamage()) {
+							DamageIndicator indicator = DamageIndicator::Make(
+							  player.GetId(), dmg, playerPos, time, false);
+							indicator.showAt = time + DamageIndicatorDelay();
+							damageIndicators.push_back(indicator);
+						}
 
 						// spawn hitmark
 						hitFeedbackIconState = 1.0F;
@@ -2010,6 +2270,8 @@ namespace spades {
 
 		void Client::LocalPlayerHurt(HurtType type, spades::Vector3 source) {
 			SPADES_MARK_FUNCTION();
+
+			VRPulse(-1, 0.9F, 0.15F);
 
 			if (source.GetSquaredLength() < 0.01F) {
 				// should this be handled on the server side?

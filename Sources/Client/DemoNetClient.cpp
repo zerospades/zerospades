@@ -27,6 +27,7 @@
 #include "DaytimeWeather.h"
 #include "DemoNetClient.h"
 #include "Flashlight.h"
+#include "PlayerOutfit.h"
 #include "NetProtocol.h"
 #include "GameMap.h"
 #include "GameMapLoader.h"
@@ -173,6 +174,7 @@ namespace spades {
 				if (status == NetClientStatusConnecting) {
 					int type = reader.GetType();
 					if (type == PacketTypeMapStart) {
+						client->GetPlayerOutfits().MapStarted();
 						auto mapSize = reader.ReadInt();
 						expectedMapSize = mapSize;
 						receivedMapBytes = 0;
@@ -318,6 +320,34 @@ namespace spades {
 						savedPlayerFront.at(idx) = front;
 					}
 				} break;
+				case PacketTypeCompactWorldUpdate: {
+					if (!seekingMode)
+						client->MarkWorldUpdate();
+					if (r.GetNumRemainingBytes() < 2)
+						break;
+					r.ReadShort(); // sequence number: a demo is already in order
+					while (r.GetNumRemainingBytes() >= static_cast<std::size_t>(kCompactWorldEntryBytes)) {
+						CompactWorldEntry e = ReadCompactWorldEntry(r);
+						int idx = e.playerId;
+						if (idx >= properties->GetMaxNumPlayerSlots() ||
+						    idx >= static_cast<int>(savedPlayerPos.size()))
+							continue;
+						bool facing = e.front.GetSquaredLength() > 0.0F;
+						if (GetWorld()) {
+							auto p = GetWorld()->GetPlayer(idx);
+							auto localPlayer = GetLocalPlayerOrNull();
+							if (p && (!localPlayer || &*p != &*localPlayer) && p->IsAlive() &&
+							    !p->IsSpectator()) {
+								p->RepositionPlayer(e.position);
+								if (facing)
+									p->SetOrientation(e.front);
+							}
+						}
+						savedPlayerPos.at(idx) = e.position;
+						if (facing)
+							savedPlayerFront.at(idx) = e.front;
+					}
+				} break;
 				case PacketTypeInputData:
 					if (!GetWorld()) break;
 					{
@@ -361,6 +391,13 @@ namespace spades {
 						float fuse = r.ReadFloat();
 						Vector3 pos = r.ReadVector3();
 						Vector3 vel = r.ReadVector3();
+						// A fuse below zero is the RPG's rocket: no
+						// grenade enters the world, the flying round is
+						// drawn instead.
+						if (fuse < 0.0F) {
+							client->SpawnNetRocket(pos, vel.Normalize());
+							break;
+						}
 						Grenade* g = new Grenade(*GetWorld(), pId, pos, vel, fuse);
 						GetWorld()->AddGrenade(std::unique_ptr<Grenade>{g});
 					}
@@ -540,8 +577,20 @@ namespace spades {
 					} else if (action == BlockActionGrenade) {
 						for (int x = -1; x <= 1; x++)
 						for (int y = -1; y <= 1; y++)
-						for (int z = -1; z <= 1; z++)
+						for (int z = -1; z <= 1; z++) {
+							// The world's floor is never taken: the cube a
+							// grenade unmakes holds above the bedrock.
+							if (pos.z + z >= GetWorld()->GetMap()->GroundDepth())
+								continue;
+							// The marker's ground is never taken either: the
+							// server holds the sphere around the core off every
+							// blast, and the client's own prediction holds the
+							// same word.
+							if (client->GetStoreState().core_zone(
+							      pos.x + x, pos.y + y, pos.z + z))
+								continue;
 							cells.push_back(MakeIntVector3(pos.x + x, pos.y + y, pos.z + z));
+						}
 						GetWorld()->DestroyBlock(cells);
 						if (!seekingMode)
 							client->GrenadeDestroyedBlock(pos);
@@ -934,8 +983,36 @@ namespace spades {
 						default: break; // a sub packet from a newer extension version
 					}
 				} break;
+				case PacketTypeVRPresence: {
+					// VR players' heads and hands replay like any other motion. Poses
+					// are momentary, so a seek skips them; the first one after it
+					// puts the hands back.
+					if (seekingMode || r.GetNumRemainingBytes() < 2 + kVRPosePayloadBytes)
+						break;
+					if (r.ReadByte() != VRSubPose)
+						break;
+					int pId = r.ReadByte();
+					char payload[kVRPosePayloadBytes];
+					for (std::size_t i = 0; i < kVRPosePayloadBytes; i++)
+						payload[i] = static_cast<char>(r.ReadByte());
+					if (GetWorld() && pId < static_cast<int>(GetWorld()->GetNumPlayerSlots()) &&
+					    GetWorld()->GetPlayer(pId))
+						client->VRPoseReceived(pId, vrnet::DecodePose(payload));
+				} break;
 				case PacketTypeFlashlight:
 					ApplyFlashlightPacket(r, *client, flashlightBeams, seekingMode);
+					break;
+				case PacketTypeSmoke:
+					// An event in time: a smoke seeked past is gone by then.
+					if (!seekingMode)
+						ApplySmokePacket(r, *client);
+					break;
+				case PacketTypePlayerOutfit:
+					// State, not an event: applied while seeking too.
+					ApplyPlayerOutfitPacket(r, client->GetPlayerOutfits());
+					break;
+				case PacketTypePieMenu:
+					// A menu is for a player at the keys; a demo has nobody to open it.
 					break;
 				default:
 					SPLog("Demo: dropped unknown packet %d", (int)r.GetType());

@@ -18,18 +18,26 @@
 
  */
 
+#include <chrono>
+#include <functional>
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <sstream>
 
 #include "MainMenu.h"
 #include "MainScreenUI.h"
 #include <Client/Fonts.h>
 #include <Client/IImage.h>
 #include <Client/IRenderer.h>
+#include <Core/FileManager.h>
 #include <Core/Settings.h>
 #include <Core/ShellApi.h>
 #include <Core/Strings.h>
 #include <Gui/MainScreenHelper.h>
+#include <Gui/TrainingHost.h>
+#include <Client/Client.h>
+#include <Training/TrainingModes.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/OfficialMods.h>
 #include <Gui/UpdateChecker.h>
@@ -46,6 +54,17 @@
 DEFINE_SPADES_SETTING(cg_protocolVersion, "3");
 DEFINE_SPADES_SETTING(cg_lastQuickConnectHost, "127.0.0.1");
 DEFINE_SPADES_SETTING(cg_serverlistSort, "16385");
+// For tests: start Training the first time the main menu shows, as a headset
+// with no command line has no other way to be put straight into a game.
+DEFINE_SPADES_SETTING(cg_debugStartTraining, "0");
+// For tests: start Tower Defense the first time the main menu shows.
+DEFINE_SPADES_SETTING(cg_debugStartTowerDefense, "0");
+// Aim training's gun (0 rifle, 1 SMG, 2 shotgun) and whether its targets are
+// outlined, as last picked on Training's page.
+DEFINE_SPADES_SETTING(cg_aimWeapon, "0");
+DEFINE_SPADES_SETTING(cg_aimHighlight, "0");
+// For tests: -1, or an aim scenario to start the first time the menu shows.
+DEFINE_SPADES_SETTING(cg_debugStartAim, "-1");
 
 namespace spades {
 	namespace gui {
@@ -317,6 +336,24 @@ namespace spades {
 				}
 
 				{
+					Handle<ProtocolButton> button = Handle<ProtocolButton>::New(manager);
+					filterExtensionsButton = button.GetPointerOrNull();
+					filterExtensionsButton->SetBounds(
+					    AABB2(contentsLeft + 315.0F, footerPos, 85.0F, 30.0F));
+					filterExtensionsButton->caption = _Tr("MainScreen", "Extensions");
+					filterExtensionsButton->activated = [this](UIElement&) { UpdateServerList(); };
+					filterExtensionsButton->toggle = true;
+					serverPanel->AddChild(filterExtensionsButton);
+				}
+
+				{
+					Handle<ServerExtensionsHint> hint = Handle<ServerExtensionsHint>::New(manager);
+					hint->SetBounds(
+					    AABB2(contentsLeft + 410.0F, footerPos, contentsWidth - 410.0F, 30.0F));
+					serverPanel->AddChild(hint.GetPointerOrNull());
+				}
+
+				{
 					Handle<Field> field = Handle<Field>::New(manager);
 					filterField = field.GetPointerOrNull();
 					filterField->SetBounds(AABB2(contentsLeft + 210.0F, footerPos, 100.0F, 30.0F));
@@ -550,10 +587,11 @@ namespace spades {
 
 				// Tab strip
 				{
-					Handle<SimpleTabStrip> tabStrip = Handle<SimpleTabStrip>::New(manager);
+					Handle<SimpleTabStrip> tabStripH = Handle<SimpleTabStrip>::New(manager);
+					tabStrip = tabStripH.GetPointerOrNull();
 					tabStrip->SetBounds(AABB2(contentsLeft, tabStripPos, contentsWidth, 24.0F));
-					AddChild(tabStrip.GetPointerOrNull());
-					tabStrip->AddItem(_Tr("MainScreen", "Servers"), serverPanel);
+					AddChild(tabStrip);
+					tabStrip->AddItem(_Tr("MainScreen", "Multiplayer"), serverPanel);
 					tabStrip->AddItem(_Tr("MainScreen", "Demos"), demoPanel);
 					// Hide the Mods tab while trying a single mod (--try-mod):
 					// the mod manager is irrelevant and its enabled set is bypassed.
@@ -563,23 +601,18 @@ namespace spades {
 					tabStrip->changed = [this](UIElement& s) { OnTabChanged(s); };
 				}
 
-				// Coming back from an apply-triggered relaunch — open the Mods tab.
-				if (helper->ShouldOpenModsTab()) {
-					serverPanel->visible = false;
-					demoPanel->visible = false;
-					modsPanel->visible = true;
-				}
 			}
 
-			// Footer buttons (always visible, outside panels)
+			// The tabs' footer: back to the home screen, and the settings.
 			{
 				Handle<Button> button = Handle<Button>::New(manager);
-				button->caption = _Tr("MainScreen", "Quit");
+				button->caption = _Tr("MainScreen", "Back");
 				button->hotKeyText = _Tr("Client", "[Esc]");
 				button->SetBounds(
 				    AABB2(contentsLeft + contentsWidth - 100.0F, footerPos, 100.0F, 30.0F));
-				button->activated = [this](UIElement& s) { OnQuitPressed(s); };
+				button->activated = [this](UIElement&) { ShowHome(); };
 				AddChild(button.GetPointerOrNull());
+				tabFooter.push_back(button.GetPointerOrNull());
 			}
 			{
 				Handle<Button> button = Handle<Button>::New(manager);
@@ -588,6 +621,7 @@ namespace spades {
 				    AABB2(contentsLeft + contentsWidth - 212.0F, footerPos, 110.0F, 30.0F));
 				button->activated = [this](UIElement& s) { OnSetupPressed(s); };
 				AddChild(button.GetPointerOrNull());
+				tabFooter.push_back(button.GetPointerOrNull());
 			}
 
 			// Above the title logo: the new release banner, or a small up-to-date
@@ -608,6 +642,120 @@ namespace spades {
 					notice->upToDateCovered = [modsNotice] { return modsNotice->IsShown(); };
 				}
 			}
+			// The home screen: what a game's menu usually is. Training first, since
+			// it is where a new player (and a new VR player above all) should go;
+			// it starts the course straight away (the course is the tutorial).
+			{
+				Handle<TabPanel> homeH = Handle<TabPanel>::New(manager);
+				homePanel = homeH.GetPointerOrNull();
+				homePanel->SetBounds(AABB2(0.0F, 0.0F, sw, sh));
+				AddChild(homePanel);
+
+				struct Entry {
+					std::string caption;
+					std::function<void()> action;
+				};
+				std::vector<Entry> entries;
+				entries.push_back({_Tr("MainScreen", "Training"), [this] { ShowTraining(); }});
+				entries.push_back({_Tr("MainScreen", "Multiplayer"), [this] { ShowTab(0); }});
+				entries.push_back({_Tr("MainScreen", "Demos"), [this] { ShowTab(1); }});
+				if (!helper->IsTryingMod())
+					entries.push_back({_Tr("MainScreen", "Mods"), [this] { ShowTab(2); }});
+				entries.push_back({_Tr("MainScreen", "Editor"), [this] { ShowTab(3); }});
+				entries.push_back(
+				  {_Tr("MainScreen", "Settings"), [this] { OnSetupPressed(*this); }});
+				entries.push_back(
+				  {_Tr("MainScreen", "Credits"), [this] { OnCreditsPressed(*this); }});
+				entries.push_back({_Tr("MainScreen", "Quit"), [this] { OnQuitPressed(*this); }});
+
+				const float bw = std::min(340.0F, sw - 32.0F);
+				const float gap = 8.0F;
+				const float bh = std::max(
+				  30.0F, std::min(42.0F, (sh - tabStripPos - 24.0F) / entries.size() - gap));
+				float y = tabStripPos;
+				for (size_t i = 0; i < entries.size(); i++) {
+					Handle<Button> button = Handle<Button>::New(manager);
+					button->caption = entries[i].caption;
+					button->SetBounds(AABB2((sw - bw) * 0.5F, y, bw, bh));
+					std::function<void()> action = entries[i].action;
+					button->activated = [action](UIElement&) { action(); };
+					homePanel->AddChild(button.GetPointerOrNull());
+					if (i == 0)
+						trainingButton = button.GetPointerOrNull();
+					y += bh + gap;
+				}
+			}
+			// Training's page, the home screen's first button.
+			{
+				Handle<TabPanel> panelH = Handle<TabPanel>::New(manager);
+				trainingPanel = panelH.GetPointerOrNull();
+				trainingPanel->SetBounds(AABB2(0.0F, 0.0F, sw, sh));
+				AddChild(trainingPanel);
+
+				const float bw = std::min(520.0F, sw - 32.0F);
+				const float x = (sw - bw) * 0.5F;
+				const float bh =
+				    std::max(26.0F, std::min(36.0F, (sh - tabStripPos - 40.0F) / 14.0F));
+				const float gap = 6.0F;
+				float y = tabStripPos;
+				auto label = [&](const std::string& text, float h, Vector4 color) {
+					Handle<Label> l = Handle<Label>::New(manager);
+					l->text = text;
+					l->textColor = color;
+					l->alignment = MakeVector2(0.0F, 0.5F);
+					l->SetBounds(AABB2(x, y, bw, h));
+					trainingPanel->AddChild(l.GetPointerOrNull());
+					y += h;
+				};
+				auto button = [&](float bx, float w, std::function<void()> action) {
+					Handle<Button> b = Handle<Button>::New(manager);
+					b->SetBounds(AABB2(bx, y, w, bh));
+					b->activated = [action](UIElement&) { action(); };
+					trainingPanel->AddChild(b.GetPointerOrNull());
+					return b.GetPointerOrNull();
+				};
+
+				tutorialButton = button(x, bw, [this] { StartTraining(); });
+				y += bh + 2.0F;
+				label(_Tr("MainScreen", "The course: moving, shooting, digging, building and "
+				                        "grenades, with a checklist and a timer."),
+				      22.0F, MakeVector4(0.8F, 0.8F, 0.8F, 1.0F));
+				y += 10.0F;
+				label(_Tr("MainScreen", "Aim training: 60 seconds a run"), 26.0F,
+				      MakeVector4(1.0F, 0.85F, 0.3F, 1.0F));
+				for (int i = 0; i < training::kScenarioCount; i++) {
+					scenarioButtons.push_back(button(x, bw, [this, i] { StartAimScenario(i); }));
+					y += bh + gap;
+				}
+				y += 4.0F;
+				const float third = (bw - 2.0F * gap) / 3.0F;
+				for (int w = 0; w < 3; w++) {
+					weaponButtons.push_back(button(x + (third + gap) * w, third, [this, w] {
+						cg_aimWeapon = w;
+						RefreshTrainingPanel();
+					}));
+				}
+				y += bh + gap;
+				highlightButton = button(x, bw, [this] {
+					cg_aimHighlight = (int)cg_aimHighlight ? 0 : 1;
+					RefreshTrainingPanel();
+				});
+				y += bh + gap * 2.0F;
+				label(_Tr("MainScreen", "Tower Defense : hold your ground against "
+								"endless waves of zombies."), 26.0F,
+				      MakeVector4(0.45F, 0.85F, 0.45F, 1.0F));
+				towerDefenseButton = button(x, bw, [this] { StartTowerDefense(); });
+				y += bh + gap;
+				towerDefensePickButton = button(x, bw, [this] { PickTowerDefenseMap(); });
+				y += bh + gap;
+				ui::Button* back = button(x, bw, [this] { ShowHome(); });
+				back->caption = _Tr("MainScreen", "Back");
+			}
+
+			ShowHome();
+			// Coming back from an apply-triggered relaunch: open the Mods tab.
+			if (helper->ShouldOpenModsTab())
+				ShowTab(2);
 
 			// Link icons in the top left corner.
 			{
@@ -683,6 +831,174 @@ namespace spades {
 			currentDemoListModel = model;
 		}
 
+		void MainScreenMainMenu::ShowTraining() {
+			homePanel->visible = false;
+			trainingPanel->visible = true;
+			RefreshTrainingPanel();
+		}
+
+		/** The short name of a map resource: no folder, no suffix. */
+		static std::string TowerDefenseMapName(const std::string& map) {
+			std::string base = map;
+			const size_t slash = base.rfind('/');
+			if (slash != std::string::npos)
+				base = base.substr(slash + 1);
+			const size_t dot = base.rfind('.');
+			if (dot != std::string::npos)
+				base = base.substr(0, dot);
+			return base;
+		}
+		/** The best wave a map stood, read from the record book the
+		    server keeps beside itself: a map and a wave on a line each.
+		    Nothing found reads as none, a missing file the same. */
+		static std::string TowerDefenseBestWave(const std::string& map) {
+			std::ifstream in("towerdefense_scores.txt");
+			if (!in)
+				return "none";
+			const std::string key = map.empty()
+			    ? "Termina_FieldsTD" : TowerDefenseMapName(map);
+			std::string line;
+			while (std::getline(in, line)) {
+				const size_t hash = line.find('#');
+				if (hash != std::string::npos)
+					line.resize(hash);
+				std::istringstream words(line);
+				std::string name;
+				int wave = -1;
+				if (words >> name >> wave && name == key)
+					return std::to_string(wave);
+			}
+			return "none";
+		}
+
+
+		void MainScreenMainMenu::RefreshTrainingPanel() {
+			const auto bests = client::Client::ReadTrainingBests();
+			auto best = [&](const std::string& key) -> float {
+				auto it = bests.find(key);
+				return it == bests.end() ? -1.0F : it->second;
+			};
+			auto clock = [](float sec) {
+				const int s = static_cast<int>(sec + 0.5F);
+				return std::to_string(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + std::to_string(s % 60);
+			};
+			{
+				const float t = best("tutorial 0"), tvr = best("tutorial 1");
+				std::string caption = _Tr("MainScreen", "Tutorial");
+				if (t >= 0.0F || tvr >= 0.0F) {
+					caption += "   (" + _Tr("MainScreen", "best") + " ";
+					if (t >= 0.0F)
+						caption += clock(t);
+					if (tvr >= 0.0F)
+						caption += (t >= 0.0F ? ", VR " : "VR ") + clock(tvr);
+					caption += ")";
+				}
+				tutorialButton->caption = caption;
+			}
+			const int weapon = std::min(std::max((int)cg_aimWeapon, 0), 2);
+			static const char* const blurbs[] = {
+			  "three targets on stands", "one at a time, anywhere", "keep your aim on it",
+			  "strafing targets, full health", "walkers far away"};
+			for (int i = 0; i < (int)scenarioButtons.size(); i++) {
+				std::string caption = client::Client::AimScenarioName(i) + ": " +
+				                      _Tr("MainScreen", blurbs[i]);
+				const float b = best("aim " + std::to_string(i) + " " + std::to_string(weapon));
+				if (b >= 0.0F) {
+					char buf[32];
+					if (training::scored_on_tracking(static_cast<training::Scenario>(i)))
+						std::snprintf(buf, sizeof(buf), "%.0f%%", b / 100.0F);
+					else
+						std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(b));
+					caption += "   (" + _Tr("MainScreen", "best") + " " + buf + ")";
+				}
+				scenarioButtons[i]->caption = caption;
+			}
+			const std::string names[3] = {_Tr("MainScreen", "Rifle"), _Tr("MainScreen", "SMG"),
+			                              _Tr("MainScreen", "Shotgun")};
+			for (int w = 0; w < 3; w++)
+				weaponButtons[w]->caption = w == weapon ? "> " + names[w] + " <" : names[w];
+			highlightButton->caption = (int)cg_aimHighlight
+			                             ? _Tr("MainScreen", "Highlight targets: on")
+			                             : _Tr("MainScreen", "Highlight targets: off");
+			if (towerDefenseButton)
+				towerDefenseButton->caption = _Tr("MainScreen", "Tower Defense - Launch");
+			if (towerDefensePickButton) {
+				const std::string map = TrainingHost::GetTowerDefenseMap();
+				towerDefensePickButton->caption =
+				_Tr("MainScreen", "Current map : ") +
+				(map.empty() ? _Tr("MainScreen", "Termina Fields")
+				 : TowerDefenseMapName(map)) +
+				_Tr("MainScreen", " - best score : ") +
+				TowerDefenseBestWave(map);
+			}
+		}
+
+		void MainScreenMainMenu::StartAimScenario(int scenario) {
+			TrainingHost::Launch launch;
+			launch.mode = training::Mode::Aim;
+			launch.scenario = static_cast<training::Scenario>(
+			  std::min(std::max(scenario, 0), training::kScenarioCount - 1));
+			launch.weapon = std::min(std::max((int)cg_aimWeapon, 0), 2);
+			launch.highlight = (int)cg_aimHighlight != 0;
+			StartTraining(launch);
+		}
+
+		void MainScreenMainMenu::StartTowerDefense() {
+			TrainingHost::Launch launch;
+			launch.mode = training::Mode::TowerDefense;
+			StartTraining(launch);
+		}
+
+		void MainScreenMainMenu::PickTowerDefenseMap() {
+			const std::vector<std::string> roster = TrainingHost::MapRoster();
+			std::vector<std::string> items;
+			items.push_back(_Tr("MainScreen", "Termina Fields"));
+			for (const std::string& map : roster)
+				items.push_back(TowerDefenseMapName(map));
+			const std::string current = TrainingHost::GetTowerDefenseMap();
+			int selected = 0;
+			for (int i = 0; i < (int)roster.size(); i++)
+				if (roster[i] == current)
+					selected = i + 1;
+			ui::ShowDropDownList(*towerDefensePickButton, std::move(items),
+			                     [this, roster](int index) {
+				                     if (index < 0)
+					                     return; // dismissed
+				                     if (index == 0)
+					                     TrainingHost::SetTowerDefenseMap("");
+				                     else if (index - 1 < (int)roster.size())
+						                     TrainingHost::SetTowerDefenseMap(roster[index - 1]);
+				                     RefreshTrainingPanel();
+			                     }, selected);
+		}
+
+		void MainScreenMainMenu::ShowHome() {
+			homePanel->visible = true;
+			if (trainingPanel)
+				trainingPanel->visible = false;
+			tabStrip->visible = false;
+			for (UIElement* e : tabFooter)
+				e->visible = false;
+			serverPanel->visible = false;
+			demoPanel->visible = false;
+			modsPanel->visible = false;
+			editorPanel->visible = false;
+		}
+
+		void MainScreenMainMenu::ShowTab(int index) {
+			homePanel->visible = false;
+			if (trainingPanel)
+				trainingPanel->visible = false;
+			tabStrip->visible = true;
+			for (UIElement* e : tabFooter)
+				e->visible = true;
+			serverPanel->visible = index == 0;
+			demoPanel->visible = index == 1;
+			modsPanel->visible = index == 2;
+			editorPanel->visible = index == 3;
+			OnTabChanged(*this);
+		}
+
 		void MainScreenMainMenu::RefreshVisibleTab() {
 			// The listings are snapshots: re-read whichever one is on screen, both
 			// when its tab is selected and when a subview (game, demo, editor) hands
@@ -699,21 +1015,26 @@ namespace spades {
 
 		MainScreenMainMenuState MainScreenMainMenu::GetState() {
 			MainScreenMainMenuState state;
-			if (demoPanel->visible)
+			if (homePanel->visible || (trainingPanel && trainingPanel->visible))
+				state.activeTabIndex = -1;
+			else if (serverPanel->visible)
+				state.activeTabIndex = 0;
+			else if (demoPanel->visible)
 				state.activeTabIndex = 1;
 			else if (modsPanel->visible)
 				state.activeTabIndex = 2;
+			else if (editorPanel->visible)
+				state.activeTabIndex = 3;
 			return state;
 		}
 
 		void MainScreenMainMenu::SetState(const MainScreenMainMenuState& state) {
-			serverPanel->visible = state.activeTabIndex == 0;
-			demoPanel->visible = state.activeTabIndex == 1;
-			modsPanel->visible = state.activeTabIndex == 2;
-
 			// A restored tab is populated by the same path a clicked one is: the
 			// constructor only fills the server list.
-			OnTabChanged(*this);
+			if (state.activeTabIndex < 0)
+				ShowHome();
+			else
+				ShowTab(state.activeTabIndex);
 		}
 
 		void MainScreenMainMenu::LoadModList() {
@@ -772,8 +1093,8 @@ namespace spades {
 			const OfficialModsChecker::Result check = OfficialModsChecker::Get().GetResult();
 			modsCheckState = static_cast<int>(check.state);
 			if (modsApplyButton != nullptr) {
-				// Toggles already persist; Apply only restarts to make pending
-				// changes live, so it's actionable only when something changed.
+				// Toggles already persist; Apply makes pending changes live, so
+				// it's actionable only when something changed.
 				modsApplyButton->enable = modsDirty && !modsDownloading;
 			}
 			if (modsDownloading) {
@@ -791,7 +1112,7 @@ namespace spades {
 			}
 			if (modsDirty) {
 				modsStatusLabel->text =
-				    _Tr("MainScreen", "Press 'Apply changes' to restart and apply your mods.");
+				    _Tr("MainScreen", "Press 'Apply changes' to apply your mods.");
 				return;
 			}
 			std::string installed = modsHelper->GetInstalledOfficialVersion();
@@ -878,17 +1199,57 @@ namespace spades {
 			UpdateModsStatus();
 		}
 
-		// Apply = restart now so the enabled set is mounted. Toggles are already
-		// saved, so this just relaunches straight back into the Mods tab.
+		// Apply = mount the enabled set. Toggles are already saved. The change
+		// takes effect in place when every file it touches can be reloaded, and
+		// otherwise relaunches straight back into the Mods tab.
 		void MainScreenMainMenu::OnApplyModsPressed(UIElement&) {
 			if (modsDownloading)
 				return;
-			helper->RelaunchForMods();
+			std::string error;
+			const ModApplyResult result = helper->ApplyMods(error);
+			// Mods turned off on the way, their scripts not building: said first,
+			// and before a restart once it is read.
+			auto turnedOff = [this, &error](std::function<void()> then) {
+				Handle<AlertScreen> al = Handle<AlertScreen>::New(
+				  this,
+				  _Tr("MainScreen", "Turned off, as their scripts don't build:") + " " + error,
+				  240.0F, true);
+				if (then)
+					al->closed = [then](UIElement&) { then(); };
+				al->Run();
+			};
+			switch (result) {
+				case ModApplyResult::Applied:
+					modsDirty = false;
+					LoadModList();
+					modsStatusLabel->text = _Tr("MainScreen", "Mods applied.");
+					if (!error.empty())
+						turnedOff(nullptr);
+					break;
+				case ModApplyResult::NeedsRestart:
+					if (error.empty())
+						helper->RelaunchForMods();
+					else
+						turnedOff([this] { helper->RelaunchForMods(); });
+					break;
+				case ModApplyResult::Refused: {
+					// The previous set is enabled again, so nothing is pending.
+					modsDirty = false;
+					LoadModList();
+					Handle<AlertScreen> al = Handle<AlertScreen>::New(
+					    this,
+					    _Tr("MainScreen", "These mods were not applied: their scripts don't build.") +
+					      "\n\n" + error,
+					    200.0F, true);
+					al->Run();
+					break;
+				}
+			}
 		}
 
 		void MainScreenMainMenu::OnResetModsPressed(UIElement&) {
 			Handle<ConfirmScreen> cs = Handle<ConfirmScreen>::New(
-			    this, _Tr("MainScreen", "Disable all mods? This takes effect after a restart."),
+			    this, _Tr("MainScreen", "Disable all mods? This takes effect on Apply."),
 			    200.0F, true);
 			cs->closed = [this](UIElement& s) { OnResetConfirmed(s); };
 			cs->Run();
@@ -905,7 +1266,7 @@ namespace spades {
 		}
 
 		// Clicking a row toggles the mod in the enabled set. The change is saved
-		// immediately and takes effect the next time the game starts.
+		// immediately and takes effect on Apply.
 		void MainScreenMainMenu::OnModToggle(const std::string& modName) {
 			if (modsDownloading)
 				return;
@@ -1141,6 +1502,7 @@ namespace spades {
 			bool filterProtocol3 = filterProtocol3Button->toggled;
 			bool filterProtocol4 = filterProtocol4Button->toggled;
 			bool filterFull = filterFullButton->toggled;
+			bool filterExtensions = filterExtensionsButton->toggled;
 			std::string filterText = filterField->GetText();
 			std::vector<Handle<MainScreenServerItem>> list2;
 			for (const Handle<MainScreenServerItem>& item : list) {
@@ -1149,6 +1511,8 @@ namespace spades {
 				if (filterProtocol4 && (item->GetProtocol() != "0.76"))
 					continue;
 				if (filterFull && (item->GetNumPlayers() >= item->GetMaxPlayers()))
+					continue;
+				if (filterExtensions && item->GetExtensions().empty())
 					continue;
 				if (filterText.size() > 0) {
 					if (!(StringContainsCaseInsensitive(item->GetName(), filterText) ||
@@ -1285,7 +1649,9 @@ namespace spades {
 
 		void MainScreenMainMenu::HotKey(const std::string& key) {
 			if (IsEnabled() && key == "Enter") {
-				if (demoPanel->visible) {
+				if (homePanel->visible || trainingPanel->visible) {
+					// Nothing is selected on the home screen.
+				} else if (demoPanel->visible) {
 					PlaySelectedDemo();
 				} else if (editorPanel->visible) {
 					editorPanel->SubmitDefault();
@@ -1293,15 +1659,88 @@ namespace spades {
 					Connect();
 				}
 			} else if (IsEnabled() && key == "Escape") {
-				ConfirmQuit();
+				if (homePanel->visible)
+					ConfirmQuit();
+				else
+					ShowHome();
 			} else {
 				UIElement::HotKey(key);
+			}
+		}
+
+		void MainScreenMainMenu::StartTraining(const TrainingHost::Launch& launch) {
+			if (trainingStarting)
+				return;
+			std::string msg = TrainingHost::Get().Start(launch);
+			if (!msg.empty()) {
+				Handle<AlertScreen> al = Handle<AlertScreen>::New(this, msg, 200.0F, true);
+				al->Run();
+				return;
+			}
+			trainingStarting = true;
+			trainingStartedAt = std::chrono::duration<double>(
+			                      std::chrono::steady_clock::now().time_since_epoch())
+			                      .count();
+		}
+
+		void MainScreenMainMenu::PollTraining() {
+			if (!trainingStarting)
+				return;
+			TrainingHost& host = TrainingHost::Get();
+			const auto state = host.GetState();
+			const double now = std::chrono::duration<double>(
+			                     std::chrono::steady_clock::now().time_since_epoch())
+			                     .count();
+			if (state == TrainingHost::State::Ready) {
+				trainingStarting = false;
+				std::string msg = helper->ConnectServer(
+				  "127.0.0.1:" + std::to_string(host.GetPort()), 3, "Training");
+				if (!msg.empty()) {
+					host.Stop();
+					Handle<AlertScreen> al = Handle<AlertScreen>::New(this, msg, 200.0F, true);
+					al->Run();
+				}
+			} else if (state == TrainingHost::State::Failed || now - trainingStartedAt > 30.0) {
+				trainingStarting = false;
+				std::string why = host.GetError();
+				host.Stop();
+				if (why.empty())
+					why = _Tr("MainScreen", "The course did not start in time.");
+				Handle<AlertScreen> al = Handle<AlertScreen>::New(
+				  this, _Tr("MainScreen", "Could not start the training course:\n{0}", why),
+				  260.0F, true);
+				al->Run();
 			}
 		}
 
 		void MainScreenMainMenu::Render() {
 			CheckServerList();
 			CheckModsRefresh();
+			static bool debugTrainingStarted = false;
+			if ((int)cg_debugStartTraining && !debugTrainingStarted) {
+				debugTrainingStarted = true;
+				StartTraining();
+			}
+			static bool debugAimStarted = false;
+			if ((int)cg_debugStartAim >= 0 && !debugAimStarted) {
+				debugAimStarted = true;
+				StartAimScenario((int)cg_debugStartAim);
+			}
+			static bool debugTowerDefenseStarted = false;
+			if ((int)cg_debugStartTowerDefense && !debugTowerDefenseStarted) {
+				debugTowerDefenseStarted = true;
+				StartTowerDefense();
+			}
+			// Whichever page is up: the course started from the home screen is
+			// waited for and joined from here.
+			PollTraining();
+			if (trainingButton) {
+				trainingButton->caption = trainingStarting
+				                            ? _Tr("MainScreen", "Starting the course...")
+				                            : _Tr("MainScreen", "Training");
+			}
+			if (trainingStarting && tutorialButton)
+				tutorialButton->caption = _Tr("MainScreen", "Starting...");
 			UIElement::Render();
 
 			// check for client error message.

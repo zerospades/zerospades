@@ -20,8 +20,8 @@
 
 #pragma once
 
-#include <algorithm>
-#include <memory>
+#include <cstdint>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -55,6 +55,7 @@ namespace spades {
 			int numPlayers;
 			int maxPlayers;
 			bool favorite;
+			std::string extensionKey;
 			/** The server lists that report this server; empty for a LAN server. */
 			std::vector<MainScreenServerListReport> sources;
 
@@ -78,6 +79,8 @@ namespace spades {
 			int GetNumPlayers() const { return numPlayers; }
 			int GetMaxPlayers() const { return maxPlayers; }
 			bool IsFavorite() const { return favorite; }
+			/** The extensions this server was seen with when last joined, none if never (ServerExtensionLog.h). */
+			std::vector<std::uint8_t> GetExtensions() const;
 			void SetFavorite(bool favorite) { this->favorite = favorite; }
 			const std::vector<MainScreenServerListReport>& GetSources() const { return sources; }
 			void SetSources(std::vector<MainScreenServerListReport> s) { sources = std::move(s); }

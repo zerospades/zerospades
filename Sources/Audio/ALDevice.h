@@ -35,6 +35,8 @@ namespace spades {
 
 			std::map<std::string, ALAudioChunk*> chunks;
 			ALAudioChunk* CreateChunk(const char* name);
+			/** A chunk of silence, for a sound that cannot be loaded. */
+			ALAudioChunk* CreateSilentChunk();
 
 		public:
 			ALDevice();
@@ -47,6 +49,7 @@ namespace spades {
 			static std::vector<std::string> DeviceList();
 
 			void ClearCache() override;
+			void ReloadResources(const ResourceChanges&) override;
 
 			void SetGameMap(client::GameMap*) override;
 

@@ -40,6 +40,9 @@
 #include "TCGameMode.h"
 #include "PieMenu.h"
 #include "Teamplay.h"
+#include "PlayerOutfit.h"
+#include "PieMenuView.h"
+#include "SentryEntity.h"
 #include "Weapon.h"
 #include "World.h"
 #include <Core/CP437.h>
@@ -52,6 +55,8 @@
 #include <Core/Settings.h>
 #include <Core/Strings.h>
 #include <Core/TMPUtils.h>
+#include "ServerExtensionLog.h"
+#include "Smoke.h"
 
 DEFINE_SPADES_SETTING(cg_unicode, "1");
 
@@ -304,6 +309,7 @@ namespace spades {
 			timeOfDay.reset();
 			customKickReasonString.clear();
 			serverExtensions.clear();
+			extensionLogKey = ServerExtensionKey(hostname.ToString(false));
 
 			peer = enet_host_connect(host, &addr, 1, protocolVersion);
 			if (peer == NULL)
@@ -458,6 +464,7 @@ namespace spades {
 
 						if (type != PacketTypeMapStart)
 							SPRaise("Unexpected packet: %d", type);
+						client->GetPlayerOutfits().MapStarted();
 
 						auto mapSize = reader.ReadInt();
 						SPLog("Map size advertised by the server: %lu", (unsigned long)mapSize);
@@ -589,10 +596,14 @@ namespace spades {
 		void NetClient::CaptureKickReason(spades::client::NetPacketReader& r) {
 			std::string msg = StripNewlines(TrimSpaces(r.ReadRemainingString()));
 			customKickReasonString = msg.substr(0, kKickReasonMaxBytes);
+			customKickReasonTime = std::chrono::steady_clock::now();
 		}
 
 		std::string NetClient::DisconnectReasonString(uint32_t num) {
-			if (!customKickReasonString.empty())
+			// A kick's reason comes just before the kick. Server chat from long
+			// before (a wave's countdown) is not why the connection ended.
+			if (!customKickReasonString.empty() &&
+			    std::chrono::steady_clock::now() - customKickReasonTime < std::chrono::seconds(3))
 				return customKickReasonString;
 
 			switch (num) {
@@ -615,9 +626,13 @@ namespace spades {
 				case ExtensionTypePieMenu: return "Pie Menu";
 				case ExtensionTypeFlashlight: return "Flashlight";
 				case ExtensionTypeDaytimeWeather: return "Daytime and Weather";
+				case ExtensionTypePlayerOutfit: return "Player Outfit";
 				case ExtensionTypePlayerLimit: return "Player Limit";
 				case ExtensionTypeMessageTypes: return "Message Types";
 				case ExtensionTypeKickReason: return "Kick Reason";
+				case ExtensionTypeVRPresence: return "VR Presence";
+				case ExtensionTypeCompactWorldUpdate: return "Compact World Update";
+				case ExtensionTypeSmoke: return "Smoke";
 				default: return _Tr("NetClient", "Unknown (ID {0})", ToString(id));
 			}
 		}
@@ -693,6 +708,10 @@ namespace spades {
 						return false;
 					HandlePieMenuPacket(r);
 					return true;
+				case PacketTypeVRPresence:
+					// A pose is about a player in the current world; before the world
+					// exists there is nobody to put it on, and the next one is 50ms away.
+					return status != NetClientStatusConnected;
 				case PacketTypeFlashlight:
 					// The Connecting stage rejects anything but MapStart, so a Flashlight
 					// packet is applied here; later, it waits for the world like the rest.
@@ -703,6 +722,13 @@ namespace spades {
 				case PacketTypeDaytimeWeather:
 					// A Sky needs no world and applies on arrival, whatever the stage.
 					HandleDaytimeWeatherPacket(r);
+					return true;
+				case PacketTypePlayerOutfit:
+					// Outfits belong to player ids, not to a world: applied on arrival,
+					// whatever the stage. Team Outfits comes as soon as the extension is
+					// agreed, which can be before the map; a Set Outfit before the
+					// Existing Player it goes with.
+					HandlePlayerOutfitPacket(r);
 					return true;
 				case PacketTypeVersionGet: {
 					if (r.GetNumRemainingBytes() > 0) {
@@ -725,7 +751,11 @@ namespace spades {
 					// after StateData, and StateData never arrives when the server kicks
 					// before sending the map). Peek so non-kick chat falls through with
 					// an untouched reader cursor.
-					if (r.GetNumRemainingBytes() >= 2 &&
+					// Only before we're Connected: this runs for every packet, and once
+					// in the game the same id and type are the server's own chat (a
+					// server's announcements and command replies), which was all
+					// swallowed here. The Connected handler keeps it as the kick reason.
+					if (status != NetClientStatusConnected && r.GetNumRemainingBytes() >= 2 &&
 						r.Peek(0) == kServerPlayerId && r.Peek(1) == ChatTypeSystem) {
 						r.ReadByte(); // playerId
 						r.ReadByte(); // chat type
@@ -770,6 +800,63 @@ namespace spades {
 			}
 
 			SendSupportedExtensions();
+
+			// For the server list: what this server and this client both have
+			std::vector<std::uint8_t> shared;
+			for (const auto& e : serverExtensions)
+				if (e.supportedByClient)
+					shared.push_back(e.id);
+			RecordServerExtensions(extensionLogKey, shared);
+		}
+
+		void NetClient::HandleVRPresencePacket(spades::client::NetPacketReader& r) {
+			SPADES_MARK_FUNCTION();
+
+			// Same rule as Teamplay: only what the handshake agreed to.
+			if (!HasExtension(ExtensionTypeVRPresence) || r.GetNumRemainingBytes() < 1)
+				return;
+
+			switch (r.ReadByte()) {
+				case VRSubPose: {
+					// A short pose is dropped, never read past: the next arrives in 50ms,
+					// while reading past the end would take the connection down.
+					if (r.GetNumRemainingBytes() < 1 + kVRPosePayloadBytes)
+						return;
+					int playerId = r.ReadByte();
+					char payload[kVRPosePayloadBytes];
+					for (std::size_t i = 0; i < kVRPosePayloadBytes; i++)
+						payload[i] = static_cast<char>(r.ReadByte());
+					if (!GetPlayerOrNull(playerId))
+						return;
+					client->VRPoseReceived(playerId, vrnet::DecodePose(payload));
+					break;
+				}
+				case VRSubConfig: {
+					if (r.GetNumRemainingBytes() < 2)
+						return;
+					std::uint8_t flags = r.ReadByte();
+					std::uint8_t rate = r.ReadByte();
+					client->VRPresenceConfigured(flags, rate);
+					break;
+				}
+				default:
+					// A sub packet from a newer version of the extension.
+					break;
+			}
+		}
+
+		void NetClient::SendVRPose(const VRNetPose& pose) {
+			SPADES_MARK_FUNCTION();
+			if (!IsVRPresenceAvailable() || !peer)
+				return;
+			std::vector<char> data;
+			data.reserve(2 + kVRPosePayloadBytes);
+			data.push_back(static_cast<char>(PacketTypeVRPresence));
+			data.push_back(static_cast<char>(VRSubPose));
+			vrnet::EncodePose(data, pose);
+			enet_peer_send(peer, 0,
+			               enet_packet_create(data.data(), data.size(),
+			                                  ENET_PACKET_FLAG_UNSEQUENCED));
 		}
 
 		void NetClient::HandleTeamplayPacket(spades::client::NetPacketReader& r) {
@@ -941,6 +1028,28 @@ namespace spades {
 			ApplyFlashlightPacket(r, *client, flashlightBeams, false);
 		}
 
+		void NetClient::HandleSmokePacket(spades::client::NetPacketReader& r) {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypeSmoke)) {
+				SPLog("Ignoring a Smoke packet from a server that did not negotiate "
+				      "the extension");
+				return;
+			}
+			ApplySmokePacket(r, *client);
+		}
+
+		void NetClient::HandlePlayerOutfitPacket(spades::client::NetPacketReader& r) {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypePlayerOutfit)) {
+				SPLog("Ignoring a Player Outfit packet from a server that did not "
+				      "negotiate the extension");
+				return;
+			}
+			ApplyPlayerOutfitPacket(r, client->GetPlayerOutfits());
+		}
+
 		void NetClient::HandleDaytimeWeatherPacket(spades::client::NetPacketReader& r) {
 			SPADES_MARK_FUNCTION();
 
@@ -963,7 +1072,9 @@ namespace spades {
 				case PacketTypeTeamplay: HandleTeamplayPacket(r); break;
 				case PacketTypePieMenu: HandlePieMenuPacket(r); break;
 				case PacketTypeDamageMarker: HandleDamageMarkerPacket(r); break;
+				case PacketTypeVRPresence: HandleVRPresencePacket(r); break;
 				case PacketTypeFlashlight: HandleFlashlightPacket(r); break;
+				case PacketTypeSmoke: HandleSmokePacket(r); break;
 				case PacketTypePositionData: {
 					Player& p = GetLocalPlayer();
 					if (r.GetLength() != 13) {
@@ -1024,6 +1135,38 @@ namespace spades {
 					}
 					SPAssert(r.ReadRemainingData().empty());
 				} break;
+				case PacketTypeCompactWorldUpdate: {
+					// What a World Update does, for the players listed (see ReadCompactWorldEntry).
+					if (r.GetNumRemainingBytes() < 2)
+						break;
+					{
+						int seq = r.ReadShort();
+						if (!IsNewerCompactSeq(seq, lastCompactSeq))
+							break; // overtaken by a newer one (it comes unsequenced)
+						lastCompactSeq = seq;
+					}
+					client->MarkWorldUpdate();
+					while (r.GetNumRemainingBytes() >= static_cast<std::size_t>(kCompactWorldEntryBytes)) {
+						CompactWorldEntry e = ReadCompactWorldEntry(r);
+						int idx = e.playerId;
+						if (idx >= properties->GetMaxNumPlayerSlots() ||
+						    idx >= static_cast<int>(savedPlayerPos.size()))
+							continue;
+						bool facing = e.front.GetSquaredLength() > 0.0F;
+						if (GetWorld()) {
+							auto p = GetWorld()->GetPlayer(idx);
+							if (p && p != GetWorld()->GetLocalPlayer() && p->IsAlive() &&
+							    !p->IsSpectator()) {
+								p->RepositionPlayer(e.position);
+								if (facing)
+									p->SetOrientation(e.front);
+							}
+						}
+						savedPlayerPos.at(idx) = e.position;
+						if (facing)
+							savedPlayerFront.at(idx) = e.front;
+					}
+				} break;
 				case PacketTypeInputData:
 					if (!GetWorld())
 						break;
@@ -1069,6 +1212,13 @@ namespace spades {
 						float fuse = r.ReadFloat();
 						Vector3 pos = r.ReadVector3();
 						Vector3 vel = r.ReadVector3();
+						// A fuse below zero is the RPG's rocket: no
+						// grenade enters the world, the flying round is
+						// drawn instead.
+						if (fuse < 0.0F) {
+							client->SpawnNetRocket(pos, vel.Normalize());
+							break;
+						}
 						Grenade* g = new Grenade(*GetWorld(), pId, pos, vel, fuse);
 						GetWorld()->AddGrenade(std::unique_ptr<Grenade>{g});
 					}
@@ -1203,6 +1353,9 @@ namespace spades {
 						blockColor.x = Clamp((int)cg_defaultBlockColorR, 0, 255);
 						blockColor.y = Clamp((int)cg_defaultBlockColorG, 0, 255);
 						blockColor.z = Clamp((int)cg_defaultBlockColorB, 0, 255);
+						// The colour held at death, back after the respawn.
+						if (auto kept = client->GetKeptBlockColor())
+							blockColor = *kept;
 						pRef.SetHeldBlockColor(blockColor);
 						SendHeldBlockColor(); // ensure block color is synchronized
 					}
@@ -1226,7 +1379,10 @@ namespace spades {
 						} else {
 							GetWorld()->CreateBlock(pos, p->GetBlockColor());
 							if (!GetWorld()->GetMap()->IsSolidWrapped(pos.x, pos.y, pos.z)) {
-								p->UseBlocks(1);
+								// The Tower Defense range spends no block on a
+								// placement: the count stands at fifty.
+								if (!client->GetStoreState().received)
+									p->UseBlocks(1);
 								if (p->IsLocalPlayer())
 									client->RegisterPlacedBlocks(1);
 							}
@@ -1246,8 +1402,20 @@ namespace spades {
 					} else if (action == BlockActionGrenade) {
 						for (int x = -1; x <= 1; x++)
 						for (int y = -1; y <= 1; y++)
-						for (int z = -1; z <= 1; z++)
+						for (int z = -1; z <= 1; z++) {
+							// The world's floor is never taken: the cube a
+							// grenade unmakes holds above the bedrock.
+							if (pos.z + z >= GetWorld()->GetMap()->GroundDepth())
+								continue;
+							// The marker's ground is never taken either: the
+							// server holds the sphere around the core off every
+							// blast, and the client's own prediction holds the
+							// same word.
+							if (client->GetStoreState().core_zone(
+							      pos.x + x, pos.y + y, pos.z + z))
+								continue;
 							cells.push_back(MakeIntVector3(pos.x + x, pos.y + y, pos.z + z));
+						}
 						GetWorld()->DestroyBlock(cells);
 						client->GrenadeDestroyedBlock(pos);
 					}
@@ -1268,7 +1436,10 @@ namespace spades {
 
 					if (p) {
 						int blocks = static_cast<int>(cells.size());
-						p->UseBlocks(blocks);
+						// A line of blocks spends none on the Tower Defense
+						// range either.
+						if (!client->GetStoreState().received)
+							p->UseBlocks(blocks);
 						if (p->IsLocalPlayer())
 							client->RegisterPlacedBlocks(blocks);
 						client->PlayerCreatedBlock(*p);
@@ -1394,8 +1565,12 @@ namespace spades {
 					std::string msg = StripNewlines(TrimSpaces(r.ReadRemainingString()));
 
 					if (type == ChatTypeSystem) {
-						// playerId 255 is the kick-reason channel, already consumed by
-						// HandleHandshakePackets before we get here.
+						// From playerId 255 it may be the reason for a kick that
+						// follows: kept for the disconnect screen, and shown as well.
+						if (playerId == kServerPlayerId) {
+							customKickReasonString = msg.substr(0, kKickReasonMaxBytes);
+							customKickReasonTime = std::chrono::steady_clock::now();
+						}
 						client->ServerSentMessage(false, msg);
 
 						// Speculate the best game properties based on the server generated messages
@@ -1419,10 +1594,12 @@ namespace spades {
 				} break;
 				case PacketTypeMapStart: {
 					// next map!
+					lastCompactSeq = -1;
 					if (protocolVersion == 4)
 						SendMapCached();
 
 					client->SetWorld(NULL);
+					client->GetPlayerOutfits().MapStarted();
 
 					auto mapSize = r.ReadInt();
 					SPLog("Map size advertised by the server: %lu", (unsigned long)mapSize);
@@ -1862,6 +2039,12 @@ namespace spades {
 		void NetClient::SendChat(std::string text, bool global) {
 			SPADES_MARK_FUNCTION();
 
+			// the fork's local toy commands (/turretlocal, /sentrylocal)
+			// are not the server's to hear: drawn, spawned and fired by
+			// this client alone, never a byte on the wire
+			if (client && SentryEntity::TryLocalCommand(*client, text))
+				return;
+
 			NetPacketWriter w(PacketTypeChatMessage);
 			w.WriteByte((uint8_t)GetLocalPlayer().GetId());
 			w.WriteByte((uint8_t)(global ? 0 : 1));
@@ -1872,6 +2055,11 @@ namespace spades {
 
 		void NetClient::SendChatUTF8(const std::string& text, bool global) {
 			SPADES_MARK_FUNCTION();
+
+			// the local toy commands stay local here too, whatever their
+			// colour codes
+			if (client && SentryEntity::TryLocalCommand(*client, text))
+				return;
 
 			// Only printable ASCII reads the same in CP437 and UTF-8: a control byte
 			// is a symbol in CP437 but a colour code in UTF-8, so a line holding one
@@ -1969,6 +2157,9 @@ namespace spades {
 
 			osInfo.append(" | " ZEROSPADES_VER_STR);
 			osInfo.append(" (" + archInfo + ")");
+			// In a headset, which kind: "PCVR" or "QuestVR".
+			if (*VRClientTag())
+				osInfo.append(std::string(" ") + VRClientTag());
 
 			NetPacketWriter w(PacketTypeVersionSend);
 			w.WriteByte((uint8_t)'o');
@@ -2355,6 +2546,7 @@ namespace spades {
 
 			WriteInitialTeamplayDemoState();
 			WriteInitialFlashlightDemoState();
+			WriteInitialPlayerOutfitDemoState();
 			WriteInitialDaytimeWeatherDemoState();
 
 			SPLog("Initial demo state written successfully");
@@ -2416,6 +2608,36 @@ namespace spades {
 
 				const auto& data = w.GetData();
 				demoRecorder->RecordPacket(data.data(), data.size());
+			}
+		}
+
+		void NetClient::WriteInitialPlayerOutfitDemoState() {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypePlayerOutfit))
+				return;
+
+			// The outfits in force, as the server sends them to a player joining now.
+			const PlayerOutfits& outfits = client->GetPlayerOutfits();
+			auto record = [this](NetPacketWriter& w) {
+				const auto& data = w.GetData();
+				demoRecorder->RecordPacket(data.data(), data.size());
+			};
+			{
+				NetPacketWriter w(PacketTypePlayerOutfit);
+				w.WriteByte(PlayerOutfits::kSubTeamOutfits);
+				for (const auto& entry : outfits.GetTeamOutfits()) {
+					w.WriteByte(static_cast<std::uint8_t>(entry.first));
+					w.WriteByte(static_cast<std::uint8_t>(entry.second));
+				}
+				record(w);
+			}
+			for (const auto& entry : outfits.GetPlayerOutfits()) {
+				NetPacketWriter w(PacketTypePlayerOutfit);
+				w.WriteByte(PlayerOutfits::kSubSetOutfit);
+				w.WriteByte(static_cast<std::uint8_t>(entry.first));
+				w.WriteByte(static_cast<std::uint8_t>(entry.second));
+				record(w);
 			}
 		}
 

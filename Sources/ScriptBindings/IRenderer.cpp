@@ -583,6 +583,12 @@ namespace spades {
 						                              asFUNCTION(AddImagePlane),
 						                              asCALL_CDECL_OBJLAST);
 						manager->CheckError(r);
+						r = eng->RegisterObjectMethod("Renderer",
+						                              "void AddImagePlane(Image@+, const Vector3& "
+						                              "in, const Vector3& in, const Vector3& in)",
+						                              asFUNCTION(AddImagePlane),
+						                              asCALL_CDECL_OBJLAST);
+						manager->CheckError(r);
 						r =
 						  eng->RegisterObjectMethod("Renderer", "void EndScene()",
 						                            asMETHOD(IRenderer, EndScene), asCALL_THISCALL);

@@ -298,6 +298,12 @@ namespace spades {
 			imageManager->ClearCache();
 		}
 
+		void GLRenderer::ReloadResources(const ResourceChanges& changes) {
+			SPADES_MARK_FUNCTION();
+			imageManager->ReloadResources(changes);
+			modelManager->ReloadResources(changes);
+		}
+
 		Handle<client::IImage> GLRenderer::CreateImage(spades::Bitmap& bmp) {
 			SPADES_MARK_FUNCTION();
 			return GLImage::FromBitmap(bmp, device.GetPointerOrNull()).Cast<client::IImage>();
@@ -439,12 +445,9 @@ namespace spades {
 			Matrix4 mat = sceneDef.ToOpenGLProjectionMatrix();
 
 			if (settings.r_temporalAA && temporalAAFilter) {
-				float jitterX = 1.0F / GetRenderWidth();
-				float jitterY = 1.0F / GetRenderHeight();
-				Vector2 jitter = temporalAAFilter->GetProjectionMatrixJitter();
-				jitterX *= jitter.x * 1.3F;
-				jitterY *= jitter.y * 1.3F;
-				mat = Matrix4::Translate(jitterX, jitterY, 0.0F) * mat;
+				const Vector2 jitter =
+				  temporalAAFilter->NextJitter(GetRenderWidth(), GetRenderHeight());
+				mat = Matrix4::Translate(jitter.x, jitter.y, 0.0F) * mat;
 			}
 
 			projectionMatrix = mat;
@@ -559,7 +562,9 @@ namespace spades {
 		}
 
 		void GLRenderer::AddLight(const client::DynamicLightParam& light) {
-			if (!settings.r_dlights)
+			// With the dynamic lights off, only the ones that must show (the
+			// flashlights), where the GPU can draw them.
+			if (!settings.r_dlights && !(light.alwaysLit && settings.r_dlightsSupported))
 				return;
 
 			GLDynamicLight glLight(light);
@@ -800,7 +805,7 @@ namespace spades {
 				ssaoBuffer.Release();
 			}
 
-			if (settings.r_dlights) {
+			if (settings.r_dlights || !lights.empty()) {
 				GLProfiler::Context p(*profiler, "Dynamic Light Pass [%d light(s)]",
 									  (int)lights.size());
 
@@ -949,7 +954,7 @@ namespace spades {
 					ambientShadowRenderer->Update();
 				if (mapOccupancy)
 					mapOccupancy->Update();
-				if (settings.r_dlights) {
+				if (settings.r_dlights || !lights.empty()) {
 					// Made on first use: they need float textures, which nothing else
 					// asks for unless HDR is on.
 					if (!dynamicLightTable)
@@ -969,7 +974,7 @@ namespace spades {
 
 			{
 				GLProfiler::Context p(*profiler, "Dynamic Light Occlusion Maps");
-				if (settings.r_dlights)
+				if (settings.r_dlights || !lights.empty())
 					dynamicLightOcclusionMaps->Render(lights, *dynamicLightTable);
 			}
 

@@ -1,3 +1,9 @@
+# The Tower Defense server (Training/Server.h) and the training course, run by
+# Gui/TrainingHost.cpp on a thread of the game. Before the
+# include_directories() below, so its own target sees only the paths it
+# asks for.
+add_subdirectory(Training)
+
 set(OS_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 
 file(GLOB AUDIO_FILES Audio/*.cpp Audio/*.h)
@@ -7,6 +13,11 @@ file(GLOB CLIENT_FILES Client/*.cpp Client/*.h)
 file(GLOB CORE_FILES Core/*.c Core/*.cpp Core/*.h)
 file(GLOB DRAW_GL_FILES Draw/OpenGL/*.cpp Draw/OpenGL/*.h)
 file(GLOB DRAW_SW_FILES Draw/SW/*.cpp Draw/SW/*.h)
+# The VR client decodes a headset player's pose with these (XrCaps needs no
+# OpenXR; OpenXRSystem is empty without USE_OPENXR).
+file(GLOB VR_FILES VR/*.cpp VR/*.h)
+# TemporalAAJitter feeds GLTemporalAAFilter's subpixel jitter.
+set(DRAW_AA_FILES Draw/TemporalAAJitter.cpp Draw/TemporalAAJitter.h)
 file(GLOB ENET_FILES ENet/*.c ENet/*.h)
 file(GLOB ENET_INCLUDE ENet/include/enet/*.h)
 file(GLOB GUI_FILES Gui/*.cpp Gui/*.h)
@@ -60,7 +71,7 @@ endif()
 
 add_executable(ZeroSpades
 	${AUDIO_FILES} ${AUDIO_AL_FILES} ${BINPACK_FILES} ${CLIENT_FILES}
-	${CORE_FILES} ${PLATFORM_FILES} ${DRAW_GL_FILES} ${DRAW_SW_FILES} ${ENET_FILES}
+	${CORE_FILES} ${PLATFORM_FILES} ${DRAW_GL_FILES} ${DRAW_SW_FILES} ${DRAW_AA_FILES} ${VR_FILES} ${ENET_FILES}
 	${ENET_INCLUDE} ${GUI_FILES} ${GUI_COMPONENTS_FILES} ${GUI_UTILS_FILES} ${GUI_UI_FILES} ${IMPORTS_FILES} ${KISS_FILES}
 	${JSON_FILES} ${JSON_INCLUDE} ${UNZIP_FILES} ${SCRIPTBINDING_FILES}
 	${RESOURCE_FILES})
@@ -133,6 +144,9 @@ endif()
 
 add_dependencies(ZeroSpades Angelscript Angelscript_addons)
 
+# The Tower Defense server the game hosts on a thread (Gui/TrainingHost.cpp).
+target_link_libraries(ZeroSpades training_server)
+
 if(WIN32)
 	source_group("Resources" ${RESOURCE_FILES})
 	foreach(LIB ${SDL2_LIBRARY} ${SDL2_IMAGE_LIBRARY})
@@ -171,6 +185,8 @@ source_group("Core" FILES ${CORE_FILES})
 source_group("Platform-specific" FILES ${PLATFORM_FILES})
 source_group("Draw\\OpenGL" FILES ${DRAW_GL_FILES})
 source_group("Draw\\SW" FILES ${DRAW_SW_FILES})
+source_group("Draw" FILES ${DRAW_AA_FILES})
+source_group("VR" FILES ${VR_FILES})
 source_group("libs\\Enet" FILES ${ENET_FILES})
 source_group("libs\\Enet\\include" FILES ${ENET_INCLUDE})
 source_group("Gui" FILES ${GUI_FILES})

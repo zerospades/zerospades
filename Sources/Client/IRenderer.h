@@ -31,6 +31,7 @@
 
 namespace spades {
 	class Bitmap;
+	class ResourceChanges;
 	class VoxelModel;
 	namespace client {
 		class GameMap;
@@ -143,6 +144,11 @@ namespace spades {
 			 * See the existing code for usage. */
 			std::array<Vector3, 3> spotAxis;
 
+			/** Drawn even with the dynamic lights (`r_dlights`) off, as a
+			 * flashlight is: a quality level must not leave a player blind at
+			 * night. */
+			bool alwaysLit = false;
+
 			/** The projected image for a spotlight. */
 			IImage* image = nullptr; // TODO: Replace this raw pointer with something
 
@@ -166,6 +172,8 @@ namespace spades {
 			/** The resolution the scene is rendered at, or `0` when it is the screen's. */
 			int renderWidth = 0;
 			int renderHeight = 0;
+			/** Whether presenting waits for the vertical blank: "on", "off" or "adaptive". */
+			std::string vsync;
 		};
 
 		/**
@@ -215,6 +223,13 @@ namespace spades {
 			 * implementation may partially or completely ignore the request.
 			 */
 			virtual void ClearCache() {}
+
+			/**
+			 * Reloads, in place, the models and images loaded via `RegisterModel`
+			 * and `RegisterImage` from a file in `changes`, so their holders see the
+			 * new content. One that fails to load keeps its old content.
+			 */
+			virtual void ReloadResources(const ResourceChanges& changes) {}
 
 			virtual Handle<IImage> CreateImage(Bitmap&) = 0;
 			virtual Handle<IModel> CreateModel(VoxelModel&) = 0;
@@ -355,6 +370,48 @@ namespace spades {
 			 * tells the software renderer apart.
 			 */
 			virtual RendererInfo GetRendererInfo();
+
+			/**
+			 * Chooses which 2D surface subsequent 2D drawing goes to in a
+			 * headset frame: 0 is the panel in front of the head, 1 is the
+			 * panel on the wrist, 2 and 3 each eye's picture, 4 and 5 each
+			 * eye's picture again for what only the headset should show (the
+			 * comfort vignette and blink: the window's preview of the left eye
+			 * is taken between the two). While canvas 1 is chosen, ScreenWidth()
+			 * and ScreenHeight() return its size. Returns false (and
+			 * changes nothing) when the renderer has no such surface, which
+			 * is every renderer outside a headset frame.
+			 */
+			virtual bool SetVRCanvas(int canvas) { return canvas == 0; }
+
+
+			/**
+			 * In a headset: how long the GPU took over the last frame's eyes, and
+			 * the fraction of the eyes' full size they are drawn at. False when
+			 * there is nothing to report.
+			 */
+			/**
+			 * In a headset: draw one more view this frame, square, from `origin`
+			 * looking along `forward` with a `fov` (radians) field of view, for a
+			 * rifle scope. Asked for each frame it is wanted, between StartScene and
+			 * EndScene. The picture is GetVRScopeImage(), for the 2D layer.
+			 */
+			virtual void SetVRScopeView(const Vector3& origin, const Vector3& right,
+			                            const Vector3& up, const Vector3& forward, float fov) {
+				(void)origin;
+				(void)right;
+				(void)up;
+				(void)forward;
+				(void)fov;
+			}
+			/** The scope's picture this frame (top row first), or null. */
+			virtual IImage* GetVRScopeImage() { return nullptr; }
+
+			virtual bool GetVRFrameStats(float& gpuMilliseconds, float& resolutionScale) {
+				(void)gpuMilliseconds;
+				(void)resolutionScale;
+				return false;
+			}
 
 			/** Finalizes a frame. */
 			virtual void FrameDone() = 0;
