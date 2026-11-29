@@ -18,6 +18,12 @@
 
  */
 
+#include <cstdint>
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 #include "GLFlatMapRenderer.h"
 #include "GLImage.h"
 #include "GLRenderer.h"
@@ -27,14 +33,28 @@
 
 namespace spades {
 	namespace draw {
+		namespace {
+			/** Index of the lowest set bit of `v`, which must not be zero. */
+			inline int LowestSetBit(std::uint64_t v) {
+#if defined(_MSC_VER)
+				unsigned long index;
+				if (_BitScanForward(&index, (unsigned long)v))
+					return (int)index;
+				_BitScanForward(&index, (unsigned long)(v >> 32));
+				return (int)index + 32;
+#else
+				return __builtin_ctzll(v);
+#endif
+			}
+		} // namespace
+
 		GLFlatMapRenderer::GLFlatMapRenderer(GLRenderer& r, client::GameMap& m)
 		    : renderer(r), map(m) {
 			SPADES_MARK_FUNCTION();
 
 			chunkRows = m.Height() >> ChunkBits;
 			chunkCols = m.Width() >> ChunkBits;
-			for (int i = 0; i < chunkRows * chunkCols; i++)
-				chunkInvalid.push_back(false);
+			chunkInvalid.assign((size_t)chunkRows * chunkCols, false);
 			hasDirtyChunks = false;
 
 			Handle<Bitmap> bmp(GenerateBitmap(0, 0, m.Width(), m.Height()), false);
@@ -51,25 +71,22 @@ namespace spades {
 		Bitmap* GLFlatMapRenderer::GenerateBitmap(int mx, int my, int w, int h) {
 			SPADES_MARK_FUNCTION();
 			auto bmp = Handle<Bitmap>::New(w, h);
-			try {
-				uint32_t* pixels = bmp->GetPixels();
+			uint32_t* const pixels = bmp->GetPixels();
+			client::GameMap* const gameMap = map.GetPointerOrNull();
 
-				for (int y = 0; y < h; y++) {
-					for (int x = 0; x < w; x++) {
-						int px = mx + x, py = my + y;
-						for (int z = 0; z < 64; z++) { // int z = 2
-							if (map->IsSolid(px, py, z)) {
-								uint32_t col = map->GetColor(px, py, z);
-								col |= 0xFF000000UL;
-								*pixels = col;
-								break;
-							}
-						}
-						pixels++;
-					}
+			// x is the outer loop so that the map is read along y, which is how its
+			// columns are laid out in memory. The bitmap is small enough to be written
+			// across rows without missing the cache.
+			for (int x = 0; x < w; x++) {
+				uint32_t* out = pixels + x;
+				for (int y = 0; y < h; y++, out += w) {
+					// Bit `z` of a column is set when the block at depth `z` is solid, so
+					// the lowest set bit is the topmost solid block.
+					const std::uint64_t column = gameMap->GetSolidMap(mx + x, my + y);
+					if (column == 0)
+						continue;
+					*out = gameMap->GetColor(mx + x, my + y, LowestSetBit(column)) | 0xFF000000UL;
 				}
-			} catch (...) {
-				throw;
 			}
 			return std::move(bmp).Unmanage();
 		}
