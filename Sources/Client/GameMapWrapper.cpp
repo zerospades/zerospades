@@ -18,11 +18,16 @@
 
  */
 
+#include <cstdint>
 #include <cstring>
 #include <deque>
 #include <queue>
 #include <set>
 #include <vector>
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 #include "GameMap.h"
 #include "GameMapWrapper.h"
@@ -31,6 +36,37 @@
 
 namespace spades {
 	namespace client {
+		namespace {
+			/** Index of the highest set bit of `v`, which must not be zero. */
+			inline int HighestSetBit(std::uint64_t v) {
+#if defined(_MSC_VER)
+				unsigned long index;
+				const unsigned long high = (unsigned long)(v >> 32);
+				if (high) {
+					_BitScanReverse(&index, high);
+					return (int)index + 32;
+				}
+				_BitScanReverse(&index, (unsigned long)v);
+				return (int)index;
+#else
+				return 63 - __builtin_clzll(v);
+#endif
+			}
+
+			/** Index of the lowest set bit of `v`, which must not be zero. */
+			inline int LowestSetBit(std::uint64_t v) {
+#if defined(_MSC_VER)
+				unsigned long index;
+				if (_BitScanForward(&index, (unsigned long)v))
+					return (int)index;
+				_BitScanForward(&index, (unsigned long)(v >> 32));
+				return (int)index + 32;
+#else
+				return __builtin_ctzll(v);
+#endif
+			}
+		} // namespace
+
 		GameMapWrapper::GameMapWrapper(GameMap& mp) : map(mp) {
 			SPADES_MARK_FUNCTION();
 
@@ -50,24 +86,72 @@ namespace spades {
 			Stopwatch stopwatch;
 
 			GameMap& m = map;
-			memset(linkMap.get(), 0, width * height * depth);
 
-			for (int x = 0; x < width; x++)
-			for (int y = 0; y < height; y++)
-				SetLink(x, y, depth - 1, Root);
+			// Bit `z` of a column of the map is set when the block at depth `z` is solid.
+			// The ground reaches the layer above the lowest one in one step.
+			SPAssert(depth >= 2 && depth <= 64);
+			const int bottom = depth - 2;
+			const std::uint64_t layers = (1ULL << (bottom + 1)) - 1; // layers 0 to `bottom`
+			const std::uint64_t aboveBottom = (1ULL << bottom) - 1;  // layers 0 to `bottom - 1`
 
-			std::deque<CellPos> queue(width * height * 2);
+			// Most of the solid blocks are in an unbroken run up from the bottom of their
+			// column, and a block in the run can only be reached the shortest way from the
+			// block below it. These need no search: the run is linked in one go and
+			// recorded in `grounded`, a column of bits like the map's.
+			std::vector<std::uint64_t> grounded((std::size_t)width * height);
+			for (int x = 0; x < width; x++) {
+				for (int y = 0; y < height; y++) {
+					const std::uint64_t solid = m.GetSolidMap(x, y);
 
-			for (int x = 0; x < width; x++)
-			for (int y = 0; y < height; y++)
-			if (m.IsSolid(x, y, depth - 2)) {
-				SetLink(x, y, depth - 2, PositiveZ);
-				queue.push_back(CellPos(x, y, depth - 2));
+					// The run is layers `first` to `bottom`; none if `first > bottom`.
+					int first = bottom + 1;
+					if ((solid >> bottom) & 1) {
+						const std::uint64_t air = ~solid & aboveBottom;
+						first = air ? HighestSetBit(air) + 1 : 0;
+					}
+					grounded[(std::size_t)x * height + y] = layers & (~0ULL << first);
+
+					uint8_t* const column = linkMap.get() + ((std::size_t)x * height + y) * depth;
+					memset(column, Invalid, first);
+					memset(column + first, PositiveZ, bottom + 1 - first);
+					column[depth - 1] = Root;
+				}
 			}
 
-			while (!queue.empty()) {
-				CellPos p = queue.front();
-				queue.pop_front();
+			// What is left are the blocks above air in their column. Those next to a
+			// grounded block hang from it, and the rest are reached through those.
+			std::vector<CellPos> queue;
+			std::size_t head = 0;
+
+			for (int x = 0; x < width; x++) {
+				for (int y = 0; y < height; y++) {
+					const std::size_t index = (std::size_t)x * height + y;
+					std::uint64_t loose = m.GetSolidMap(x, y) & ~grounded[index] & layers;
+					if (!loose)
+						continue;
+
+					const std::uint64_t grounding[4] = {
+					  x > 0 ? grounded[index - height] : 0,          // the block at x - 1
+					  x < width - 1 ? grounded[index + height] : 0,  // the block at x + 1
+					  y > 0 ? grounded[index - 1] : 0,               // the block at y - 1
+					  y < height - 1 ? grounded[index + 1] : 0};     // the block at y + 1
+					const LinkType links[4] = {NegativeX, PositiveX, NegativeY, PositiveY};
+
+					for (int side = 0; side < 4; side++) {
+						std::uint64_t bits = loose & grounding[side];
+						loose &= ~bits;
+						while (bits) {
+							const int z = LowestSetBit(bits);
+							bits &= bits - 1;
+							SetLink(x, y, z, links[side]);
+							queue.push_back(CellPos(x, y, z));
+						}
+					}
+				}
+			}
+
+			while (head < queue.size()) {
+				const CellPos p = queue[head++];
 
 				int x = p.x, y = p.y, z = p.z;
 
