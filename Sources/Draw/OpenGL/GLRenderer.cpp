@@ -332,6 +332,7 @@ namespace spades {
 			delete mapShadowRenderer;
 			mapShadowRenderer = NULL;
 			waterRenderer.reset();
+			mapOccupancy.reset();
 			delete ambientShadowRenderer;
 			ambientShadowRenderer = NULL;
 
