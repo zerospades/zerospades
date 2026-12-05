@@ -37,7 +37,7 @@
 #include "ClientUI.h"
 #include "Corpse.h"
 #include "FallingBlock.h"
-#include "GunProp.h"
+#include "GunDebris.h"
 #include "HurtRingView.h"
 #include "ILocalEntity.h"
 #include "MapView.h"
@@ -55,7 +55,7 @@
 DEFINE_SPADES_SETTING(cg_ragdoll, "1");
 SPADES_SETTING(cg_blood);
 DEFINE_SPADES_SETTING(cg_ejectBrass, "1");
-DEFINE_SPADES_SETTING(cg_ejectBrassLifetime, "1");
+DEFINE_SPADES_SETTING(cg_ejectBrassLifetime, "0.5");
 DEFINE_SPADES_SETTING(cg_throwWeapon, "1");
 DEFINE_SPADES_SETTING(cg_throwWeaponLifetime, "1");
 DEFINE_SPADES_SETTING(cg_hitFeedbackSoundGain, "0.2");
@@ -1201,22 +1201,20 @@ namespace spades {
 					break;
 				default: break;
 			}
+			
 			if (!modelName)
 				return;
 
 			Handle<IModel> model = renderer->RegisterModel(modelName);
-
+			Handle<IAudioChunk> bounce = audioDevice->RegisterSound("Sounds/Misc/BlockBounce.opus");
+			
 			// derive the scale from the model's size so every model ends up the same size
 			const AABB3 bounds = model->GetBoundingBox();
 			const Vector3 modelSize = bounds.max - bounds.min;
-			const float longestSide = std::max(modelSize.x, std::max(modelSize.y, modelSize.z));
+			const float longestSide = modelSize.GetChebyshevLength();
 			if (longestSide <= 0.0F)
 				return;
 			const float scale = targetSize / longestSide;
-
-			Handle<IAudioChunk> bounce = audioDevice->RegisterSound("Sounds/Misc/BlockBounce.opus");
-
-			Vector3 color = ConvertColorRGB(p.GetColor());
 
 			// start where the tool is held
 			const Vector3 right = p.GetRight();
@@ -1230,10 +1228,12 @@ namespace spades {
 			vel.x += (SampleRandomFloat() - SampleRandomFloat()) * 2.0F;
 			vel.y += (SampleRandomFloat() - SampleRandomFloat()) * 2.0F;
 			vel.z -= 2.0F + SampleRandomFloat() * 2.0F;
+			
+			const Vector3 color = ConvertColorRGB(p.GetColor());
 
 			float lifetime = std::max((float)cg_throwWeaponLifetime, 0.1F);
-			auto ent = stmp::make_unique<GunProp>(*this,
-				model, bounce, color, scale, mat, vel, lifetime);
+			const auto params = GunDebris::Params::Prop(bounce, color, scale, lifetime);
+			auto ent = stmp::make_unique<GunDebris>(*this, model, mat, vel, params);
 			AddLocalEntity(std::move(ent));
 		}
 		

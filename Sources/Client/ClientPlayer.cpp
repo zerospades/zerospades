@@ -27,7 +27,7 @@
 #include "Client.h"
 #include "ClientPlayer.h"
 #include "GameMap.h"
-#include "GunCasing.h"
+#include "GunDebris.h"
 #include "IAudioChunk.h"
 #include "IAudioDevice.h"
 #include "IImage.h"
@@ -1850,11 +1850,15 @@ namespace spades {
 
 				if (weaponType == SHOTGUN_WEAPON)
 					vel *= 0.5F;
-				
-				float lifetime = std::max((float)cg_ejectBrassLifetime, 0.1F);
-				auto ent = stmp::make_unique<GunCasing>(&client,
-					model.GetPointerOrNull(), snd.GetPointerOrNull(),
-					snd2.GetPointerOrNull(), origin, o, vel, lifetime);
+
+				const Vector3 flyDir = vel * 10.0F;
+				const Vector3 casingRight = Vector3::Cross(o, MakeVector3(0, 0, 1)).Normalize();
+				const Vector3 casingUp = Vector3::Cross(casingRight, o);
+				const Matrix4 mat = Matrix4::FromAxis(casingRight, o, casingUp, origin);
+
+				const float lifetime = std::max((float)cg_ejectBrassLifetime, 0.1F);
+				const auto params = GunDebris::Params::Casing(snd, snd2, lifetime);
+				auto ent = stmp::make_unique<GunDebris>(client, model, mat, flyDir, params);
 				client.AddLocalEntity(std::move(ent));
 			}
 		}
