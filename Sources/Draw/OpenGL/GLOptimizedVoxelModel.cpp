@@ -59,7 +59,7 @@ namespace spades {
 			else
 				renderer.RegisterProgram("Shaders/OpenGL/OptimizedVoxelModelOverlay.program");
 			renderer.RegisterProgram("Shaders/OpenGL/OptimizedVoxelModelOverlayOutlines.program");
-			renderer.RegisterImage("Gfx/AmbientOcclusion.png");
+			renderer.RegisterImage("Textures/AmbientOcclusion.png");
 		}
 		GLOptimizedVoxelModel::GLOptimizedVoxelModel(VoxelModel* m, GLRenderer& r)
 			: renderer{r}, device{r.GetGLDevice()} {
@@ -81,7 +81,7 @@ namespace spades {
 			else
 				overlayProgram = renderer.RegisterProgram("Shaders/OpenGL/OptimizedVoxelModelOverlay.program");
 			overlayOutlineProgram = renderer.RegisterProgram("Shaders/OpenGL/OptimizedVoxelModelOverlayOutlines.program");
-			aoImage = renderer.RegisterImage("Gfx/AmbientOcclusion.png").Cast<GLImage>();
+			aoImage = renderer.RegisterImage("Textures/AmbientOcclusion.png").Cast<GLImage>();
 
 			buffer = device.GenBuffer();
 			device.BindBuffer(IGLDevice::ArrayBuffer, buffer);

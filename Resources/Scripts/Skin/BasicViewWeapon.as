@@ -296,7 +296,7 @@ namespace spades {
 			@sightImage = r.RegisterImage("Gfx/Sight.tga");
 			@dotSightImage = r.RegisterImage("Gfx/SightDot.tga");
 			@reflexImage = r.RegisterImage("Gfx/SightReflex.png");
-			@ballImage = r.RegisterImage("Gfx/Ball.png");
+			@ballImage = r.RegisterImage("Textures/Ball.png");
 
 			time = -1.0F;
 			localFireVibration = 0.0F;

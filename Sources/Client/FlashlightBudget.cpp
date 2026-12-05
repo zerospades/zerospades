@@ -119,7 +119,7 @@ namespace spades {
 			const Vector3 position = hit.hitPos + normal * kGlowLift;
 
 			// Added onto the scene: a zero alpha keeps what is underneath.
-			Handle<IImage> image = renderer.RegisterImage("Gfx/Ball.png");
+			Handle<IImage> image = renderer.RegisterImage("Textures/Ball.png");
 			renderer.SetColorAlphaPremultiplied(MakeVector4(color.x, color.y, color.z, 0.0F));
 			renderer.AddSprite(*image, position, radius, 0.0F);
 		}

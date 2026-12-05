@@ -44,7 +44,7 @@ namespace spades {
 			renderer.RegisterProgram("Shaders/OpenGL/BasicBlockDepthOnly.program");
 			renderer.RegisterProgram("Shaders/OpenGL/BasicBlockDynamicLit.program");
 			renderer.RegisterProgram("Shaders/OpenGL/BackFaceBlock.program");
-			renderer.RegisterImage("Gfx/AmbientOcclusion.png");
+			renderer.RegisterImage("Textures/AmbientOcclusion.png");
 		}
 
 		GLMapRenderer::GLMapRenderer(client::GameMap* m, GLRenderer& r)
@@ -72,7 +72,7 @@ namespace spades {
 			dlightProgram = renderer.RegisterProgram("Shaders/OpenGL/BasicBlockDynamicLit.program");
 			backfaceProgram = renderer.RegisterProgram("Shaders/OpenGL/BackFaceBlock.program");
 			outlinesProgram = renderer.RegisterProgram("Shaders/OpenGL/BasicBlockOutlines.program");
-			aoImage = renderer.RegisterImage("Gfx/AmbientOcclusion.png").Cast<GLImage>();
+			aoImage = renderer.RegisterImage("Textures/AmbientOcclusion.png").Cast<GLImage>();
 
 			static const uint8_t squareVertices[] = {0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1};
 			squareVertexBuffer = device.GenBuffer();

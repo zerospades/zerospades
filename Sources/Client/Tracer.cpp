@@ -38,7 +38,7 @@ namespace spades {
 
 			firstUpdate = true;
 
-			image = client.GetRenderer().RegisterImage("Gfx/Ball.png");
+			image = client.GetRenderer().RegisterImage("Textures/Ball.png");
 		}
 
 		bool Tracer::Update(float dt) {

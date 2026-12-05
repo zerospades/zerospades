@@ -424,13 +424,13 @@ namespace spades {
 			renderer->RegisterImage("Gfx/Killfeed/k-Noscope.png");
 			renderer->RegisterImage("Gfx/Killfeed/l-Domination.png");
 			renderer->RegisterImage("Gfx/Killfeed/m-Revenge.png");
-			renderer->RegisterImage("Gfx/Ball.png");
 			renderer->RegisterImage("Gfx/HurtRing.png");
 			renderer->RegisterImage("Gfx/HurtSprite.png");
-			renderer->RegisterImage("Gfx/Glare.png");
 			renderer->RegisterImage("Gfx/SightReflex.png");
-			renderer->RegisterImage("Gfx/Spotlight.jpg");
+			renderer->RegisterImage("Textures/Ball.png");
 			renderer->RegisterImage("Textures/Fluid.png");
+			renderer->RegisterImage("Textures/Glare.png");
+			renderer->RegisterImage("Textures/Spotlight.jpg");
 			renderer->RegisterImage("Textures/WaterExpl.png");
 
 			// load sounds
@@ -1377,7 +1377,7 @@ namespace spades {
 
 			// add teamamate coord
 			if (!global && !p.IsSpectator() && p.IsAlive()) {
-				std::string coord = mapView->ToGrid(p.GetPosition().GetXY());		
+				std::string coord = mapView->ToGrid(p.GetPosition().GetXY());
 				s += " ";
 				s += ChatWindow::ColoredMessage("(" + coord + ")", MsgColorGreen);
 			}

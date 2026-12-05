@@ -821,7 +821,7 @@ namespace spades {
 			light.color = beam.GetColor() * (fadeIn * (r_hdr ? 3.0F : 1.5F));
 			light.spotAngle = beam.GetConeAngle();
 			light.spotAxis = GetFlashlightAxes();
-			Handle<IImage> img = renderer.RegisterImage("Gfx/Spotlight.jpg");
+			Handle<IImage> img = renderer.RegisterImage("Textures/Spotlight.jpg");
 			light.image = img.GetPointerOrNull();
 
 			// Lit as a spotlight or as a glow where it lands, once every lamp is known

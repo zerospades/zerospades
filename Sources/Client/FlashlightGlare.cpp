@@ -44,7 +44,7 @@ namespace spades {
 			 * `1 - exp(-2 * (0.05 / (r + 0.05))^2 * (1 - r^2)^2)`, plus up to one
 			 * level of noise, over white.
 			 */
-			const char* const kGlareImage = "Gfx/Glare.png";
+			const char* const kGlareImage = "Textures/Glare.png";
 
 			/**
 			 * One layer of the glare, drawn centred on the lamp. `radius` is in screen
