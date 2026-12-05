@@ -110,14 +110,13 @@ namespace spades {
 			if (distance >= reach)
 				return;
 
-			// Falling off over its reach as the spotlight does, and as wide as its cone
-			// is where it lands
+			// Falling off over its reach as the spotlight does, and as wide as its cone is where it lands
 			const float reachLeft = 1.0F - distance / reach;
 			const Vector3 color = beam.glowColor * (reachLeft * reachLeft * kGlowStrength);
-			const float radius =
-			  std::max(distance * std::tan(light.spotAngle * 0.5F), kMinGlowRadius);
-			const Vector3 position =
-			  hit.hitPos + MakeVector3(hit.normal.x, hit.normal.y, hit.normal.z) * kGlowLift;
+			const float radius = std::max(distance * std::tan(light.spotAngle * 0.5F), kMinGlowRadius);
+
+			const Vector3 normal = MakeVector3(hit.normal);
+			const Vector3 position = hit.hitPos + normal * kGlowLift;
 
 			// Added onto the scene: a zero alpha keeps what is underneath.
 			Handle<IImage> image = renderer.RegisterImage("Gfx/Ball.png");
