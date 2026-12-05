@@ -372,6 +372,7 @@ namespace spades {
 			SPLog("Disconnected");
 
 			RemoveAllLocalEntities();
+			SmokeSpriteEntity::Unload();
 			bloodMarks.reset();
 
 			renderer->SetGameMap(nullptr);

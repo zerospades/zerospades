@@ -34,12 +34,16 @@ namespace spades {
 			float frame;
 			float fps;
 			Type type;
+			int variant;
 			static IImage& GetSequence(int i, IRenderer* r, Type);
 
 		public:
 			SmokeSpriteEntity(Client& cli, Vector4 color, float fps, Type type = Type::Steady);
 
 			static void Preload(IRenderer*);
+
+			/** Releases the generated images. Must be called before the renderer is destroyed. */
+			static void Unload();
 
 			bool Update(float dt) override;
 		};
