@@ -239,6 +239,7 @@ namespace spades {
 			SetGameMap(nullptr);
 			temporalAAFilter.reset();
 			fogFilter2.reset();
+			ditherPattern = nullptr;
 			delete autoExposureFilter;
 			autoExposureFilter = NULL;
 			delete lensDustFilter;
@@ -285,6 +286,25 @@ namespace spades {
 		Handle<client::IImage> GLRenderer::RegisterImage(const char* filename) {
 			SPADES_MARK_FUNCTION();
 			return imageManager->RegisterImage(filename);
+		}
+
+		GLImage& GLRenderer::GetDitherPattern() {
+			SPADES_MARK_FUNCTION();
+
+			if (!ditherPattern) {
+				// Gray level of each texel, row by row
+				static const uint8_t levels[16] = {
+				    0,   135, 33,  168,
+				    204, 120, 237, 102,
+				    51,  186, 15,  153,
+				    255, 120, 222, 84
+				};
+				Handle<Bitmap> bmp = Handle<Bitmap>::New(4, 4);
+				for (int i = 0; i < 16; i++)
+					bmp->GetPixels()[i] = levels[i] * 0x10101U | 0xFF000000U;
+				ditherPattern = GLImage::FromBitmap(*bmp, device.GetPointerOrNull());
+			}
+			return *ditherPattern;
 		}
 
 		Handle<client::IModel> GLRenderer::RegisterModel(const char* filename) {

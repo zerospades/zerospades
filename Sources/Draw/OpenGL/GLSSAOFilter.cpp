@@ -40,7 +40,6 @@ namespace spades {
 		    : renderer(renderer), settings(renderer.GetSettings()) {
 			ssaoProgram = renderer.RegisterProgram("Shaders/OpenGL/PostFilters/SSAO.program");
 			bilateralProgram = renderer.RegisterProgram("Shaders/OpenGL/PostFilters/BilateralFilter.program");
-			ditherPattern = renderer.RegisterImage("Gfx/DitherPattern4x4.png").Cast<GLImage>();
 		}
 
 		GLColorBuffer GLSSAOFilter::GenerateRawSSAOImage(int width, int height) {
@@ -110,7 +109,7 @@ namespace spades {
 
 				dev.ActiveTexture(1);
 				ditherTexture.SetValue(1);
-				ditherPattern->Bind(IGLDevice::Texture2D);
+				renderer.GetDitherPattern().Bind(IGLDevice::Texture2D);
 				dev.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMagFilter,
 				                 IGLDevice::Nearest);
 				dev.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMinFilter,

@@ -28,11 +28,9 @@ namespace spades {
 	namespace draw {
 		class GLRenderer;
 		class GLProgram;
-		class GLImage;
 		class GLFogFilter2 {
 			GLRenderer &renderer;
 			GLProgram *lens;
-			Handle<GLImage> ditherPattern;
 			IGLDevice::UInteger noiseTex;
 			/**
 			 * The recorded value of `GLRenderer::GetFrameNumber()` of when `noiseTex` was updated

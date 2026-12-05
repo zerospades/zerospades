@@ -37,6 +37,7 @@ namespace spades {
 		class GLShader;
 		class GLProgram;
 		class GLProgramManager;
+		class GLImage;
 		class GLImageManager;
 		class GLMapRenderer;
 		class GLModelManager;
@@ -94,6 +95,7 @@ namespace spades {
 
 			GLProgramManager* programManager;
 			GLImageManager* imageManager;
+			Handle<GLImage> ditherPattern;
 			GLModelManager* modelManager;
 
 			// TODO: get rid of these abominations called raw pointers
@@ -202,6 +204,9 @@ namespace spades {
 
 			Handle<client::IImage> CreateImage(Bitmap&) override;
 			Handle<client::IModel> CreateModel(VoxelModel&) override;
+
+			/** The 4x4 ordered dither texture shared by the filters. Created on first use. */
+			GLImage& GetDitherPattern();
 
 			GLProgram* RegisterProgram(const std::string& name);
 			GLShader* RegisterShader(const std::string& name);

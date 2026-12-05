@@ -43,7 +43,6 @@ namespace spades {
 	namespace draw {
 		GLFogFilter2::GLFogFilter2(GLRenderer& renderer) : renderer(renderer) {
 			lens = renderer.RegisterProgram("Shaders/OpenGL/PostFilters/Fog2.program");
-			ditherPattern = renderer.RegisterImage("Gfx/DitherPattern4x4.png").Cast<GLImage>();
 
 			IGLDevice& dev = renderer.GetGLDevice();
 			noiseTex = dev.GenTexture();
@@ -234,7 +233,7 @@ namespace spades {
 			dev.BindTexture(IGLDevice::Texture2D, renderer.GetMapShadowRenderer()->GetTexture());
 
 			dev.ActiveTexture(3);
-			ditherPattern->Bind(IGLDevice::Texture2D);
+			renderer.GetDitherPattern().Bind(IGLDevice::Texture2D);
 			dev.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMagFilter, IGLDevice::Nearest);
 			dev.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMinFilter, IGLDevice::Nearest);
 
