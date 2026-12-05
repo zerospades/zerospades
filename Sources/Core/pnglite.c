@@ -257,11 +257,16 @@ int png_open_write(png_t* png, png_write_callback_t write_fun, void* user_pointe
 	png->write_fun = write_fun;
 	png->read_fun = 0;
 	png->user_pointer = user_pointer;
+	png->compression_level = Z_DEFAULT_COMPRESSION;
 
 	if (!write_fun && !user_pointer)
 		return PNG_WRONG_ARGUMENTS;
 
 	return PNG_NO_ERROR;
+}
+
+void pnglite_set_compression_level(png_t* png, int level) {
+	png->compression_level = (level >= 0 && level <= 9) ? level : Z_DEFAULT_COMPRESSION;
 }
 
 int png_open(png_t* png, png_read_callback_t read_fun, void* user_pointer) {
@@ -453,7 +458,7 @@ static int png_write_idats(png_t* png, unsigned char* data) {
 	memcpy(chunk, "IDAT", 4);
 
 	written = chunk_size;
-	compress(chunk + 4, &written, data, size);
+	compress2(chunk + 4, &written, data, size, png->compression_level);
 
 	crc = crc32(0L, Z_NULL, 0);
 	crc = crc32(crc, chunk, (unsigned)written + 4);

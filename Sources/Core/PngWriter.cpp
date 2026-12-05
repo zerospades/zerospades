@@ -26,6 +26,10 @@
 #include "IStream.h"
 
 #include "pnglite.h"
+#include <Core/Settings.h>
+
+// zlib level for saved PNGs: 0 (no compression) to 9 (smallest). 6 is the zlib default.
+DEFINE_SPADES_SETTING(core_pngCompressionLevel, "3");
 
 namespace {
 	unsigned WriteCallback(void* input, std::size_t size, std::size_t numel, void* user_ptr) {
@@ -66,6 +70,7 @@ namespace spades {
 			png_t png_s;
 			if ((err = png_open_write(&png_s, &WriteCallback, stream)))
 				SPRaise("Error while png_open_write: %s", png_error_string(err));
+			pnglite_set_compression_level(&png_s, core_pngCompressionLevel);
 
 			const std::size_t width = bmp->GetWidth();
 			const std::size_t height = bmp->GetHeight();

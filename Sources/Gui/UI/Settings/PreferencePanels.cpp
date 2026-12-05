@@ -552,6 +552,12 @@ namespace spades {
 			                       {"PNG", "JPEG"}, {"png", "jpeg"});
 			l.AddSliderField(_Tr("Preferences", "JPEG Quality"), "core_jpegQuality", 1, 100, 1,
 			                 NumberFormatter(0, "%"));
+			l.AddSliderField(_Tr("Preferences", "PNG Compression"), "core_pngCompressionLevel", 0, 9, 1,
+			                 NumberFormatter(0, ""));
+			l.AddHelp(_Tr("Preferences",
+				"Compression level for PNG screenshots. Lower is faster but makes bigger "
+				"files; higher is slower but smaller. The image quality is the same."));
+			l.AddBadgeNew();
 			l.AddToggleField(_Tr("Preferences", "Enable Startup Window"), "cl_showStartupWindow");
 			l.AddHelp(_Tr("Preferences",
 				"Shows the setup window every time you start the game. When off, goes "

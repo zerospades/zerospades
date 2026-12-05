@@ -96,6 +96,9 @@ typedef struct {
 
 	unsigned char* readbuf;
 	unsigned readbuflen;
+
+	/* zlib level used when writing (0-9, or -1 for the zlib default). */
+	int compression_level;
 } png_t;
 
 /*
@@ -170,6 +173,14 @@ int png_open(png_t* png, png_read_callback_t read_fun, void* user_pointer);
 
 int png_open_read(png_t* png, png_read_callback_t read_fun, void* user_pointer);
 int png_open_write(png_t* png, png_write_callback_t write_fun, void* user_pointer);
+
+/*
+    Function: pnglite_set_compression_level
+
+    Sets the zlib compression level used by png_set_data. Call it after png_open_write.
+    Levels outside 0-9 select the zlib default.
+*/
+void pnglite_set_compression_level(png_t* png, int level);
 
 /*
     Function: png_print_info
