@@ -67,20 +67,40 @@ namespace spades {
 			if ((err = png_open_write(&png_s, &WriteCallback, stream)))
 				SPRaise("Error while png_open_write: %s", png_error_string(err));
 
-			// Create flipped buffer
-			std::vector<std::uint8_t> buf(bmp->GetWidth() * bmp->GetHeight() * 4);
-			{
-				std::uint32_t* pixels = bmp->GetPixels();
-				auto width = bmp->GetWidth();
-				auto rowLengthBytes = width * sizeof(std::uint8_t) * 4;
+			const std::size_t width = bmp->GetWidth();
+			const std::size_t height = bmp->GetHeight();
+			const std::uint8_t* pixels = reinterpret_cast<const std::uint8_t*>(bmp->GetPixels());
 
-				for (long y = bmp->GetHeight() - 1; y >= 0; --y) {
-					std::memcpy(&buf[y * rowLengthBytes], pixels, rowLengthBytes);
-					pixels += width;
+			// Fully opaque images (screenshots) are stored as RGB: the alpha
+			// channel would only add useless data to compress.
+			bool opaque = true;
+			for (std::size_t i = 0; i < width * height; ++i) {
+				if (pixels[i * 4 + 3] != 255) {
+					opaque = false;
+					break;
 				}
 			}
+
+			// Create flipped buffer, dropping the alpha channel if it is unused
+			const std::size_t channels = opaque ? 3 : 4;
+			const std::size_t dstRowBytes = width * channels;
+			std::vector<std::uint8_t> buf(dstRowBytes * height);
+			for (std::size_t y = 0; y < height; ++y) {
+				const std::uint8_t* src = pixels + y * width * 4;
+				std::uint8_t* dst = &buf[(height - 1 - y) * dstRowBytes];
+				if (opaque) {
+					for (std::size_t x = 0; x < width; ++x) {
+						dst[x * 3 + 0] = src[x * 4 + 0];
+						dst[x * 3 + 1] = src[x * 4 + 1];
+						dst[x * 3 + 2] = src[x * 4 + 2];
+					}
+				} else {
+					std::memcpy(dst, src, dstRowBytes);
+				}
+			}
+
 			if ((err = png_set_data(&png_s, bmp->GetWidth(), bmp->GetHeight(), 8,
-			                        PNG_TRUECOLOR_ALPHA, buf.data()))) {
+			                        opaque ? PNG_TRUECOLOR : PNG_TRUECOLOR_ALPHA, buf.data()))) {
 				SPRaise("Error while png_set_data: %s", png_error_string(err));
 			}
 		}
