@@ -638,8 +638,11 @@ namespace spades {
 			projectionMatrix = sceneDef.ToVulkanProjectionMatrix();
 
 			// Temporal AA: the main view a sub-pixel off each frame (GL's
-			// BuildProjectionMatrix), in normalized device coordinates
-			if ((int)r_temporalAA && temporalAAFilter && renderWidth > 0 && renderHeight > 0) {
+			// BuildProjectionMatrix), in normalized device coordinates. A still image
+			// is not jittered: the jitter differs from frame to frame and only the
+			// temporal filter, which it skips, takes it back out.
+			if ((int)r_temporalAA && temporalAAFilter && renderWidth > 0 && renderHeight > 0 &&
+			    !sceneDef.stillImage) {
 				const Vector2 jitter = temporalAAFilter->NextJitter(renderWidth, renderHeight);
 				projectionMatrix = Matrix4::Translate(jitter.x, jitter.y, 0.0F) * projectionMatrix;
 			}
@@ -1431,6 +1434,8 @@ namespace spades {
 				if (dt > 0.1f) dt = 0.1f; // Cap dt to avoid large jumps
 				if (dt < 0.0f) dt = 0.0f; // Handle timer wrap-around
 				if (lastTime == 0) dt = 0.0f; // No animation on the first frame
+				// No time passes in a still image: nothing adapts to it or moves on.
+				if (sceneDef.stillImage) dt = 0.0f;
 				lastDt = dt;
 
 				// Update water simulation
@@ -1746,10 +1751,12 @@ namespace spades {
 			if (sceneUsedInThisFrame) {
 				// Present the image (already rendered in EndScene)
 				VkSemaphore waitSemaphores[] = {renderFinishedSemaphore};
-						device->PresentImage(currentImageIndex, waitSemaphores, 1);
-				
-						lastTime = sceneDef.time;
-						sceneUsedInThisFrame = false;			} else {
+				device->PresentImage(currentImageIndex, waitSemaphores, 1);
+
+				if (!sceneDef.stillImage)
+					lastTime = sceneDef.time;
+				sceneUsedInThisFrame = false;
+			} else {
 				// 2D-only rendering (like loading screen) - need to record and submit command buffer
 
 				// Wait for the previous frame using this semaphore slot
@@ -1834,7 +1841,8 @@ namespace spades {
 			// kills the device.
 			VkSemaphore waitSemaphores[] = {renderFinishedSemaphore};
 			device->PresentImage(currentImageIndex, waitSemaphores, 1);
-			lastTime = sceneDef.time;
+			if (!sceneDef.stillImage)
+				lastTime = sceneDef.time;
 			sceneUsedInThisFrame = false;
 
 			return bmp;
@@ -2463,9 +2471,10 @@ namespace spades {
 		// If we're rendering a 3D scene, render it to the offscreen framebuffer first
 		if (sceneUsedInThisFrame && framebufferManager) {
 			// Use fog color for solid pass (which may be black if fog shadow is
-			// enabled). Always linearized for the same reason as the mirror
-			// clear above: the offscreen target is linear in every mode.
-			Vector3 bgColor = GetFogColorForSolidPass();
+			// enabled), or the scene's backdrop where it names one. Always
+			// linearized for the same reason as the mirror clear above: the
+			// offscreen target is linear in every mode.
+			Vector3 bgColor = sceneDef.backdrop ? *sceneDef.backdrop : GetFogColorForSolidPass();
 			bgColor *= bgColor; // linearize
 
 			VkClearValue clearValues[2];
@@ -2516,7 +2525,9 @@ namespace spades {
 			// VulkanFogFilter's): r_fogShadow != 0 AND not (Fog2 active).
 			const bool useFog2Pass = settings.UsesFog2();
 			const bool useFog1Pass = ((int)settings.r_fogShadow != 0) && !useFog2Pass;
-			if (!useFog1Pass)
+			// A scene's backdrop is shown where nothing is drawn, in place of the
+			// sky, which GL does not draw either; the clear above put it there.
+			if (!useFog1Pass && !sceneDef.backdrop)
 				RenderSky(commandBuffer);
 
 			// Render map
@@ -2979,8 +2990,16 @@ namespace spades {
 				advanceChain();
 			}
 
+			// From here on, a filter that takes a pixel from its neighbours, adds light
+			// across the image, or keeps anything from one frame for the next is
+			// skipped in a still image (see `SceneDefinition::stillImage`); one that
+			// takes each pixel alone runs, holding any state it adapts. The outlines
+			// are part of the scene, as GL draws them into it.
+			const bool stillImage = GetSceneDef().stillImage;
+
 			// Depth of Field
-			if ((int)r_depthOfField && depthOfFieldFilter && currentInput && currentOutput) {
+			if ((int)r_depthOfField && !stillImage && depthOfFieldFilter && currentInput &&
+			    currentOutput) {
 				const client::SceneDefinition& def = GetSceneDef();
 				if (def.depthOfFieldFocalLength > 0.0f || def.blurVignette > 0.0f) {
 					depthOfFieldFilter->Filter(commandBuffer, currentInput, currentOutput);
@@ -2993,8 +3012,8 @@ namespace spades {
 			// which case currentInput passes through unchanged.
 			{
 				const client::SceneDefinition& def = GetSceneDef();
-				if ((float)r_cameraBlur > 0.0f && !def.denyCameraBlur && cameraBlurFilter &&
-				    currentInput && currentOutput) {
+				if ((float)r_cameraBlur > 0.0f && !def.denyCameraBlur && !stillImage &&
+				    cameraBlurFilter && currentInput && currentOutput) {
 					float intensity = std::min((float)r_cameraBlur * 0.2f, 1.0f);
 					if (cameraBlurFilter->Apply(commandBuffer, currentInput, currentOutput,
 					                            intensity, def.radialBlur))
@@ -3015,19 +3034,21 @@ namespace spades {
 			}
 
 			// Temporal AA, after the camera blur and before the bloom as in GL
-			if ((int)r_temporalAA && temporalAAFilter && currentInput && currentOutput) {
+			if ((int)r_temporalAA && !stillImage && temporalAAFilter && currentInput &&
+			    currentOutput) {
 				temporalAAFilter->Filter(commandBuffer, currentInput, currentOutput);
 				advanceChain();
 			}
 
 			// Bloom
-			if ((int)settings.r_bloom && bloomFilter && currentInput && currentOutput) {
+			if ((int)settings.r_bloom && !stillImage && bloomFilter && currentInput &&
+			    currentOutput) {
 				bloomFilter->Filter(commandBuffer, currentInput, currentOutput);
 				advanceChain();
 			}
 
 			// FXAA
-			if ((int)r_fxaa && fxaaFilter && currentInput && currentOutput) {
+			if ((int)r_fxaa && !stillImage && fxaaFilter && currentInput && currentOutput) {
 				fxaaFilter->Filter(commandBuffer, currentInput, currentOutput);
 				advanceChain();
 			}
@@ -3035,13 +3056,15 @@ namespace spades {
 			// Sun lens flare. Runs after FXAA (so the flare quads aren't
 			// smeared by anti-aliasing) and before auto-exposure (so the
 			// bright sun contributes to the histogram, mirroring GL).
-			if ((int)r_lensFlare && lensFlareFilter && currentInput && currentOutput) {
+			if ((int)r_lensFlare && !stillImage && lensFlareFilter && currentInput &&
+			    currentOutput) {
 				lensFlareFilter->Filter(commandBuffer, currentInput, currentOutput);
 				advanceChain();
 			}
 
 			// Auto-exposure + tonemap (HDR only) — runs LAST, sampling the
-			// fully composed scene to compute its gain.
+			// fully composed scene to compute its gain. At no time passed (a still
+			// image's `lastDt`) the exposure holds.
 			if ((int)settings.r_hdr && autoExposureFilter && currentInput && currentOutput) {
 				autoExposureFilter->Filter(commandBuffer, currentInput, currentOutput, lastDt);
 				advanceChain();
