@@ -47,6 +47,58 @@ namespace spades {
 		VulkanOptimizedVoxelModel::PipelineCache VulkanOptimizedVoxelModel::sharedPipeline;
 		int VulkanOptimizedVoxelModel::pipelineRefCount = 0;
 
+		void VulkanOptimizedVoxelModel::GetVertexInput(
+		  VkVertexInputBindingDescription& binding,
+		  std::array<VkVertexInputAttributeDescription, 5>& attributes) {
+			binding = {};
+			attributes = {};
+			binding.binding = 0;
+			binding.stride = sizeof(Vertex);
+			binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+
+			// Position (location 0)
+			attributes[0].binding = 0;
+			attributes[0].location = 0;
+			attributes[0].format = VK_FORMAT_R16G16B16A16_UINT;
+			attributes[0].offset = offsetof(Vertex, x);
+
+			// Color (location 1)
+			attributes[1].binding = 0;
+			attributes[1].location = 1;
+			attributes[1].format = VK_FORMAT_R8G8B8_UINT;
+			attributes[1].offset = offsetof(Vertex, colorR);
+
+			// Normal (location 2)
+			attributes[2].binding = 0;
+			attributes[2].location = 2;
+			attributes[2].format = VK_FORMAT_R8G8B8_SINT;
+			attributes[2].offset = offsetof(Vertex, nx);
+
+			// aoX (location 3) and aoY (location 4) are the fourth bytes of the
+			// colour's and the normal's words. They live on separate non-adjacent
+			// offsets so we bind them as two R8_UINT attributes rather than one
+			// packed R8G8.
+			attributes[3].binding = 0;
+			attributes[3].location = 3;
+			attributes[3].format = VK_FORMAT_R8_UINT;
+			attributes[3].offset = offsetof(Vertex, aoX);
+
+			attributes[4].binding = 0;
+			attributes[4].location = 4;
+			attributes[4].format = VK_FORMAT_R8_UINT;
+			attributes[4].offset = offsetof(Vertex, aoY);
+		}
+
+		bool VulkanOptimizedVoxelModel::BindGeometry(VkCommandBuffer commandBuffer) {
+			if (!vertexBuffer || !indexBuffer || numIndices == 0)
+				return false;
+			VkBuffer vb = vertexBuffer->GetBuffer();
+			VkDeviceSize offsets[] = {0};
+			vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vb, offsets);
+			vkCmdBindIndexBuffer(commandBuffer, indexBuffer->GetBuffer(), 0, VK_INDEX_TYPE_UINT32);
+			return true;
+		}
+
 		void VulkanOptimizedVoxelModel::PreloadShaders(VulkanRenderer& renderer) {
 			SPADES_MARK_FUNCTION();
 			SPLog("Preloading Vulkan model shaders");
@@ -954,44 +1006,9 @@ namespace spades {
 			VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
 
 			// Vertex input state
-			VkVertexInputBindingDescription bindingDescription{};
-			bindingDescription.binding = 0;
-			bindingDescription.stride = sizeof(Vertex);
-			bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-			std::array<VkVertexInputAttributeDescription, 5> attributeDescriptions{};
-
-			// Position (location 0)
-			attributeDescriptions[0].binding = 0;
-			attributeDescriptions[0].location = 0;
-			attributeDescriptions[0].format = VK_FORMAT_R16G16B16A16_UINT;
-			attributeDescriptions[0].offset = offsetof(Vertex, x);
-
-			// Color (location 1)
-			attributeDescriptions[1].binding = 0;
-			attributeDescriptions[1].location = 1;
-			attributeDescriptions[1].format = VK_FORMAT_R8G8B8_UINT;
-			attributeDescriptions[1].offset = offsetof(Vertex, colorR);
-
-			// Normal (location 2)
-			attributeDescriptions[2].binding = 0;
-			attributeDescriptions[2].location = 2;
-			attributeDescriptions[2].format = VK_FORMAT_R8G8B8_SINT;
-			attributeDescriptions[2].offset = offsetof(Vertex, nx);
-
-			// aoX (location 3) and aoY (location 4) are the fourth bytes of the
-			// colour's and the normal's words. They live on separate non-adjacent
-			// offsets so we bind them as two R8_UINT attributes rather than one
-			// packed R8G8.
-			attributeDescriptions[3].binding = 0;
-			attributeDescriptions[3].location = 3;
-			attributeDescriptions[3].format = VK_FORMAT_R8_UINT;
-			attributeDescriptions[3].offset = offsetof(Vertex, aoX);
-
-			attributeDescriptions[4].binding = 0;
-			attributeDescriptions[4].location = 4;
-			attributeDescriptions[4].format = VK_FORMAT_R8_UINT;
-			attributeDescriptions[4].offset = offsetof(Vertex, aoY);
+			VkVertexInputBindingDescription bindingDescription;
+			std::array<VkVertexInputAttributeDescription, 5> attributeDescriptions;
+			GetVertexInput(bindingDescription, attributeDescriptions);
 
 			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
 			vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;

@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "VulkanPushConstants.h"
 
 #include <vector>
@@ -188,6 +190,15 @@ namespace spades {
 			                        bool ghostPass) override;
 			void RenderXRayPass(VkCommandBuffer commandBuffer,
 			                    std::vector<client::ModelRenderParam> params) override;
+
+			/** The vertex layout of every model's pipelines */
+			static void GetVertexInput(VkVertexInputBindingDescription&,
+			                           std::array<VkVertexInputAttributeDescription, 5>&);
+			/** Binds the model's vertices and indices; false when it has none */
+			bool BindGeometry(VkCommandBuffer);
+			uint32_t GetIndexCount() const { return vertexBuffer && indexBuffer ? numIndices : 0; }
+			/** Added to every vertex's position, as the shaders do */
+			Vector3 GetOrigin() const { return origin; }
 
 			IntVector3 GetDimensions() override { return dimensions; }
 			AABB3 GetBoundingBox() override { return boundingBox; }
