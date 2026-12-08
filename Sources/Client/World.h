@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <list>
 #include <map>
@@ -56,7 +57,12 @@ namespace spades {
 			struct Team {
 				IntVector3 color;
 				std::string name;
+				/** Set by the server alone, through Teams and Scores. */
+				int score = 0;
 			};
+			/** The team id of the spectators. Every other id up to it can be a team
+			 * when Teams and Scores is negotiated. */
+			static constexpr int SpectatorTeamId = 255;
 			struct PlayerPersistent {
 				std::string name;
 				int score;
@@ -72,7 +78,15 @@ namespace spades {
 			std::unique_ptr<GameMapWrapper> mapWrapper;
 			float time = 0.0F;
 			IntVector3 fogColor;
-			Team teams[3];
+			/** One slot per team id byte. Without Teams and Scores only `0` and `1`
+			 * are teams, and every other id shares the spectators' slot. */
+			std::array<Team, 256> teams;
+
+			// Teams and Scores
+			bool teamsAndScores = false;
+			int numListedTeams = 2;
+			int numTeamEntries = 0;
+			unsigned int scoreTarget = 0;
 
 			std::shared_ptr<GameProperties> gameProperties;
 
@@ -140,8 +154,8 @@ namespace spades {
 			void SetMode(std::unique_ptr<IGameMode>);
 
 			Team& GetTeam(int t) {
-				if (t >= 2 || t < 0) // spectator
-					return teams[2];
+				if (t < 0 || IsSpectatorTeam(t))
+					return teams[SpectatorTeamId];
 				return teams[t];
 			}
 			std::string GetTeamName(int t) { return GetTeam(t).name; }
@@ -151,6 +165,37 @@ namespace spades {
 			bool IsTeamZombie(int t);
 
 			bool IsModeFFA();
+
+			/** Whether the Teams and Scores extension is negotiated: the server then
+			 * sets every score, and any team id but the spectators' is a team. */
+			bool HasTeamsAndScores() const { return teamsAndScores; }
+			void SetTeamsAndScores(bool enabled);
+
+			bool IsSpectatorTeam(int t) const {
+				return teamsAndScores ? t == SpectatorTeamId : t >= 2;
+			}
+
+			/** The Teams packet: `listed` teams on the scoreboard, `0` for `SOLO`,
+			 * out of `entries` teams that were given a colour and a name. */
+			void SetTeamCounts(int listed, int entries) {
+				numListedTeams = listed;
+				numTeamEntries = entries;
+			}
+			/** How many teams the Teams packet described; `0` without one. */
+			int GetNumTeamEntries() const { return numTeamEntries; }
+			/** How many teams the scoreboard lists. `SOLO` lists its one team. */
+			int GetNumListedTeams() const { return std::max(numListedTeams, 1); }
+			bool IsTeamListed(int t) const { return t >= 0 && t < GetNumListedTeams(); }
+			/** A team whose players the scoreboard, and the join and leave messages,
+			 * leave out. The spectators are not one. */
+			bool IsTeamUnlisted(int t) const { return !IsSpectatorTeam(t) && !IsTeamListed(t); }
+			/** `SOLO`: the players of team `0` are nobody's teammates. */
+			bool IsSolo() const { return teamsAndScores && numListedTeams == 0; }
+			bool AreTeammates(int t1, int t2) const { return t1 == t2 && !(IsSolo() && t1 == 0); }
+
+			/** The score that wins, shown only. `0`: none. */
+			unsigned int GetScoreTarget() const { return scoreTarget; }
+			void SetScoreTarget(unsigned int target) { scoreTarget = target; }
 
 			PlayerPersistent& GetPlayerPersistent(int index);
 			std::string GetPlayerName(int index) { return GetPlayerPersistent(index).name; }
