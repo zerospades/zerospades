@@ -24,6 +24,7 @@
 #include <Client/GameMap.h>
 #include <Core/Bitmap.h>
 #include <Core/Debug.h>
+#include <Draw/FlatMapBitmap.h>
 
 namespace spades {
 	namespace draw {
@@ -49,25 +50,7 @@ namespace spades {
 
 		Bitmap* GLFlatMapRenderer::GenerateBitmap(int mx, int my, int w, int h) {
 			SPADES_MARK_FUNCTION();
-			auto bmp = Handle<Bitmap>::New(w, h);
-			uint32_t* const pixels = bmp->GetPixels();
-			client::GameMap* const gameMap = map.GetPointerOrNull();
-
-			// x is the outer loop so that the map is read along y, which is how its
-			// columns are laid out in memory. The bitmap is small enough to be written
-			// across rows without missing the cache.
-			for (int x = 0; x < w; x++) {
-				uint32_t* out = pixels + x;
-				for (int y = 0; y < h; y++, out += w) {
-					// Bit `z` of a column is set when the block at depth `z` is solid, so
-					// the lowest set bit is the topmost solid block.
-					const std::uint64_t column = gameMap->GetSolidMap(mx + x, my + y);
-					if (column == 0)
-						continue;
-					*out = gameMap->GetColor(mx + x, my + y, LowestSetBit(column)) | 0xFF000000UL;
-				}
-			}
-			return std::move(bmp).Unmanage();
+			return GenerateFlatMapBitmap(*map, mx, my, w, h).Unmanage();
 		}
 
 		void GLFlatMapRenderer::GameMapChanged(int x, int y, int z, client::GameMap& map) {
