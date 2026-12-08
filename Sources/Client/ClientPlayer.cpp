@@ -345,6 +345,12 @@ namespace spades {
 			// the rest of this class: marking only some members makes clang warn
 			// about all the others.)
 			bool IsRendererSW() const { return base->IsRendererSW(); }
+
+			void ClearCache() { OnProhibitedAction(); }
+			void BeginClippingCircle(const Vector2&, float) { OnProhibitedAction(); }
+			void EndClippingCircle() { OnProhibitedAction(); }
+			void BeginClippingRect(const AABB2&) { OnProhibitedAction(); }
+			void EndClippingRect() { OnProhibitedAction(); }
 		};
 
 		namespace {

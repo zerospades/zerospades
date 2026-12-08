@@ -297,6 +297,8 @@ namespace spades {
 			float ScreenWidth() override;
 			float ScreenHeight() override;
 			float ScreenPixelRatio() override;
+			float UIScale() override { return 1.0F; }
+			bool IsRendererSW() const override { return false; }
 
 			client::RendererInfo GetRendererInfo() override;
 

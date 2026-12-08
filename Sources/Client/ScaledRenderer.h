@@ -159,6 +159,17 @@ namespace spades {
 			}
 			void EndClippingRect() override { base->EndClippingRect(); }
 
+			/**
+			 * The matrix ends in 2D units. It is scaled whole, depth included, as
+			 * the backends turn the model's normals with it and a scale along the
+			 * screen alone would bend them.
+			 */
+			void DrawModelOverlay(IModel& model, const ModelOverlayParam& param) override {
+				ModelOverlayParam p = param;
+				p.matrix = Matrix4::Scale(scale) * param.matrix;
+				base->DrawModelOverlay(model, p);
+			}
+
 			bool IsRendererSW() const override { return base->IsRendererSW(); }
 			RendererInfo GetRendererInfo() override { return base->GetRendererInfo(); }
 
