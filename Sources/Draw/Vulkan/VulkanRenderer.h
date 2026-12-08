@@ -111,6 +111,9 @@ namespace spades {
 
 			// Vulkan rendering resources
 			std::vector<VkCommandBuffer> commandBuffers;
+			/** Per swapchain image, what a frame records once its 2D layer is
+			 * drawn: the scene onto the swapchain image, then the 2D layer */
+			std::vector<VkCommandBuffer> presentCommandBuffers;
 			VkRenderPass renderPass;
 			// Variant of renderPass for 2D-only frames (no scene blit): clears the
 			// swapchain colour from an UNDEFINED initial layout instead of LOADing it
@@ -298,6 +301,14 @@ namespace spades {
 			 * frame that follows draws into that image instead of acquiring one */
 			bool frameImageHeld{false};
 
+			/** What the scene of this frame left to bring onto the swapchain image,
+			 * and the filter to scale it with */
+			Handle<VulkanImage> presentBlitSource;
+			VkFilter presentBlitFilter{VK_FILTER_LINEAR};
+
+			/** This frame is already on screen: ReadBitmap presented it */
+			bool framePresented{false};
+
 			/** The filtered scene of the frame's last submission, read back from its
 			 * colour target once that submission is done */
 			Handle<Bitmap> ReadSceneColor();
@@ -308,6 +319,13 @@ namespace spades {
 			                                    VkMemoryPropertyFlags fallback);
 
 			void RecordCommandBuffer(uint32_t imageIndex);
+			/** Records the scene's blit onto the swapchain image and the 2D layer
+			 * over it, and, given a buffer, copies the finished image into it */
+			void RecordPresentCommandBuffer(uint32_t imageIndex, VkBuffer readback);
+			/** Submits what is left of the frame and presents it. Given a buffer,
+			 * waits for the frame and leaves the swapchain image's pixels in it.
+			 * False when there was no image to draw into. */
+			bool PresentFrame(VkBuffer readback);
 			void Record2DCommandBuffer(uint32_t imageIndex);
 
 			// Sky gradient rendering

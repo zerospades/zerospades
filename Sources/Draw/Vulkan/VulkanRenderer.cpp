@@ -508,6 +508,14 @@ namespace spades {
 				SPRaise("Failed to allocate command buffers (error code: %d)", result);
 			}
 
+			presentCommandBuffers.resize(commandBuffers.size());
+			result = vkAllocateCommandBuffers(device->GetDevice(), &allocInfo,
+			                                  presentCommandBuffers.data());
+			if (result != VK_SUCCESS) {
+				presentCommandBuffers.clear();
+				SPRaise("Failed to allocate command buffers (error code: %d)", result);
+			}
+
 		}
 
 		void VulkanRenderer::CleanupVulkanResources() {
@@ -518,6 +526,13 @@ namespace spades {
 					static_cast<uint32_t>(commandBuffers.size()), commandBuffers.data());
 				commandBuffers.clear();
 			}
+			if (!presentCommandBuffers.empty() && vkDevice != VK_NULL_HANDLE) {
+				vkFreeCommandBuffers(vkDevice, device->GetCommandPool(),
+					static_cast<uint32_t>(presentCommandBuffers.size()),
+					presentCommandBuffers.data());
+				presentCommandBuffers.clear();
+			}
+			presentBlitSource = Handle<VulkanImage>();
 
 			for (auto framebuffer : swapchainFramebuffers) {
 				if (framebuffer != VK_NULL_HANDLE && vkDevice != VK_NULL_HANDLE) {
@@ -568,6 +583,13 @@ namespace spades {
 				static_cast<uint32_t>(commandBuffers.size()), commandBuffers.data());
 			commandBuffers.clear();
 		}
+		if (!presentCommandBuffers.empty()) {
+			vkFreeCommandBuffers(vkDevice, device->GetCommandPool(),
+				static_cast<uint32_t>(presentCommandBuffers.size()),
+				presentCommandBuffers.data());
+			presentCommandBuffers.clear();
+		}
+		presentBlitSource = Handle<VulkanImage>();
 
 		// Destroy swapchain framebuffers (reference stale image views).
 		for (auto fb : swapchainFramebuffers) {
@@ -1444,45 +1466,24 @@ namespace spades {
 				}
 			}
 
-			// Reset the fence for this frame slot (waited on in StartScene)
-			vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
+			// The scene goes ahead on its own. What brings it onto the swapchain
+			// image, under the 2D layer drawn after this, is submitted with that
+			// layer (PresentFrame), and that submission waits for the image and
+			// signals the frame slot's fence. A scene drawn for EndSceneToBitmap
+			// is the frame's last submission: it signals the fence itself.
+			if (sceneToBitmap)
+				vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
 
-			// Record command buffer for this frame
 			RecordCommandBuffer(currentImageIndex);
 
-			// Submit command buffer
 			VkSubmitInfo submitInfo{};
 			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-
-			VkSemaphore waitSemaphores[] = {imageAvailableSemaphore};
-			// The acquired swapchain image is first written by a barrier + blit at
-			// TRANSFER, which is EARLIER in the pipeline than
-			// COLOR_ATTACHMENT_OUTPUT. Waiting only at the later stage lets that
-			// write run before the acquire semaphore is signalled, which
-			// validation reports as a WRITE_AFTER_READ hazard against
-			// vkAcquireNextImageKHR. Wait at the transfer stage too.
-			VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_TRANSFER_BIT |
-			                                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-			submitInfo.waitSemaphoreCount = 1;
-			submitInfo.pWaitSemaphores = waitSemaphores;
-			submitInfo.pWaitDstStageMask = waitStages;
-
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &commandBuffers[currentImageIndex];
 
-			VkSemaphore signalSemaphores[] = {renderFinishedSemaphore};
-			submitInfo.signalSemaphoreCount = 1;
-			submitInfo.pSignalSemaphores = signalSemaphores;
-
-			// A scene drawn for EndSceneToBitmap never reaches the swapchain
-			// image: it neither waits for the image nor readies it to present,
-			// and the image is kept, acquired, for the frame that follows.
-			if (sceneToBitmap) {
-				submitInfo.waitSemaphoreCount = 0;
-				submitInfo.signalSemaphoreCount = 0;
-			}
-
-			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrameSlot]);
+			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo,
+			                                sceneToBitmap ? inFlightFences[currentFrameSlot]
+			                                              : VK_NULL_HANDLE);
 			HandleSubmitResult(result, "scene");
 
 			frameImageHeld = sceneToBitmap;
@@ -1748,18 +1749,24 @@ namespace spades {
 				return;
 			}
 
-			if (sceneUsedInThisFrame) {
-				// Present the image (already rendered in EndScene)
-				VkSemaphore waitSemaphores[] = {renderFinishedSemaphore};
-				device->PresentImage(currentImageIndex, waitSemaphores, 1);
+			if (!framePresented)
+				PresentFrame(VK_NULL_HANDLE);
+			framePresented = false;
 
-				if (!sceneDef.stillImage)
-					lastTime = sceneDef.time;
-				sceneUsedInThisFrame = false;
-			} else {
-				// 2D-only rendering (like loading screen) - need to record and submit command buffer
+			// Release all temporary images back to the pool for reuse next frame
+			if (temporaryImagePool) {
+				temporaryImagePool->ReleaseAll();
+			}
+			frameImageUnavailable = false;
+		}
 
-				// Wait for the previous frame using this semaphore slot
+		bool VulkanRenderer::PresentFrame(VkBuffer readback) {
+			SPADES_MARK_FUNCTION();
+
+			const bool withScene = sceneUsedInThisFrame;
+			if (!withScene) {
+				// 2D only (a loading screen, a menu): the frame finds its image now.
+				// Wait for the previous frame using this semaphore slot.
 				currentFrameSlot = device->GetCurrentFrame();
 				vkWaitForFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot], VK_TRUE, UINT64_MAX);
 
@@ -1773,25 +1780,31 @@ namespace spades {
 					// Everything the frame queued goes with it
 					if (imageRenderer) { imageRenderer->Discard(); }
 					pendingMultiplyColors.clear();
-					if (temporaryImagePool) { temporaryImagePool->ReleaseAll(); }
-					frameImageUnavailable = false;
-					return;
+					return false;
 				}
 
 				// Same per-image hazard guard as the scene path (see StartScene).
 				WaitForImageInFlight();
+			}
 
-				vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
+			vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
 
-				// Record command buffer with the batched 2D images
+			// A 2D-only frame records what the scene would have (uploads, and the
+			// resources kept to placeholders) ahead of its 2D layer
+			VkCommandBuffer submitted[2];
+			uint32_t numSubmitted = 0;
+			if (!withScene) {
 				RecordCommandBuffer(currentImageIndex);
+				submitted[numSubmitted++] = commandBuffers[currentImageIndex];
+			}
+			RecordPresentCommandBuffer(currentImageIndex, readback);
+			submitted[numSubmitted++] = presentCommandBuffers[currentImageIndex];
 
-				// Submit command buffer
-				VkSubmitInfo submitInfo{};
-				submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+			VkSubmitInfo submitInfo{};
+			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 
-				VkSemaphore waitSemaphores[] = {imageAvailableSemaphore};
-				// The acquired swapchain image is first written by a barrier + blit at
+			VkSemaphore waitSemaphores[] = {imageAvailableSemaphore};
+			// The acquired swapchain image is first written by a barrier + blit at
 			// TRANSFER, which is EARLIER in the pipeline than
 			// COLOR_ATTACHMENT_OUTPUT. Waiting only at the later stage lets that
 			// write run before the acquire semaphore is signalled, which
@@ -1799,52 +1812,87 @@ namespace spades {
 			// vkAcquireNextImageKHR. Wait at the transfer stage too.
 			VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_TRANSFER_BIT |
 			                                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-				submitInfo.waitSemaphoreCount = 1;
-				submitInfo.pWaitSemaphores = waitSemaphores;
-				submitInfo.pWaitDstStageMask = waitStages;
+			submitInfo.waitSemaphoreCount = 1;
+			submitInfo.pWaitSemaphores = waitSemaphores;
+			submitInfo.pWaitDstStageMask = waitStages;
 
-				submitInfo.commandBufferCount = 1;
-				submitInfo.pCommandBuffers = &commandBuffers[currentImageIndex];
+			submitInfo.commandBufferCount = numSubmitted;
+			submitInfo.pCommandBuffers = submitted;
 
-				VkSemaphore signalSemaphores[] = {renderFinishedSemaphore};
-				submitInfo.signalSemaphoreCount = 1;
-				submitInfo.pSignalSemaphores = signalSemaphores;
+			VkSemaphore signalSemaphores[] = {renderFinishedSemaphore};
+			submitInfo.signalSemaphoreCount = 1;
+			submitInfo.pSignalSemaphores = signalSemaphores;
 
-				VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrameSlot]);
-				HandleSubmitResult(result, "2D");
+			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrameSlot]);
+			HandleSubmitResult(result, withScene ? "present" : "2D");
 
-				// Present the image with proper synchronization
-				device->PresentImage(currentImageIndex, signalSemaphores, 1);
-			}
+			if (readback != VK_NULL_HANDLE)
+				vkWaitForFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot],
+				                VK_TRUE, UINT64_MAX);
 
-			// Release all temporary images back to the pool for reuse next frame
-			if (temporaryImagePool) {
-				temporaryImagePool->ReleaseAll();
-			}
-			frameImageUnavailable = false;
+			// Present the image with proper synchronization
+			device->PresentImage(currentImageIndex, signalSemaphores, 1);
+
+			if (withScene && !sceneDef.stillImage)
+				lastTime = sceneDef.time;
+			sceneUsedInThisFrame = false;
+			presentBlitSource = Handle<VulkanImage>();
+			return true;
 		}
 
 		Handle<Bitmap> VulkanRenderer::ReadBitmap() {
 			SPADES_MARK_FUNCTION();
+			EnsureSceneNotStarted();
 
-			if (!framebufferManager || !sceneUsedInThisFrame)
+			// As GL's, what is on screen: the scene and the 2D layer over it. The
+			// frame is presented on the way, and Flip has nothing left to do.
+			if (!inited || framePresented)
 				return Handle<Bitmap>();
 
-			Handle<Bitmap> bmp = ReadSceneColor();
-			if (!bmp)
+			if (!device->IsSwapchainReadable()) {
+				// The surface does not let the image be read: the scene alone
+				Handle<Bitmap> bmp;
+				if (sceneUsedInThisFrame && framebufferManager)
+					bmp = ReadSceneColor();
+				framePresented = true;
+				PresentFrame(VK_NULL_HANDLE);
 				return bmp;
+			}
 
-			// Present the swapchain image acquired by StartScene. Without this
-			// the screenshot path leaks an acquired-but-never-presented image
-			// every call, exhausting the swapchain pool after a few shots and
-			// stalling the next vkAcquireNextImageKHR until the GPU watchdog
-			// kills the device.
-			VkSemaphore waitSemaphores[] = {renderFinishedSemaphore};
-			device->PresentImage(currentImageIndex, waitSemaphores, 1);
-			if (!sceneDef.stillImage)
-				lastTime = sceneDef.time;
-			sceneUsedInThisFrame = false;
+			const VkExtent2D extent = device->GetSwapchainExtent();
+			const int width = (int)extent.width;
+			const int height = (int)extent.height;
+			Handle<VulkanBuffer> stagingBuffer(
+			    new VulkanBuffer(device, (VkDeviceSize)width * height * 4,
+			                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+			                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+			    false);
 
+			framePresented = true;
+			if (!PresentFrame(stagingBuffer->GetBuffer()))
+				return Handle<Bitmap>();
+
+			auto bmp = Handle<Bitmap>::New(width, height);
+			uint32_t* pixels = bmp->GetPixels();
+			const uint8_t* src = reinterpret_cast<const uint8_t*>(stagingBuffer->Map());
+
+			// The bytes are as shown (an sRGB swapchain stores them encoded).
+			// The bitmap's first row is the bottom one, as GL reads them.
+			VkFormat fmt = device->GetSwapchainImageFormat();
+			const bool bgra = fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_B8G8R8A8_UNORM;
+			for (int y = 0; y < height; y++) {
+				const uint8_t* row = src + (size_t)(height - 1 - y) * width * 4;
+				uint32_t* out = pixels + (size_t)y * width;
+				for (int x = 0; x < width; x++) {
+					const uint8_t* p = row + x * 4;
+					uint32_t r = bgra ? p[2] : p[0];
+					uint32_t g = p[1];
+					uint32_t b = bgra ? p[0] : p[2];
+					out[x] = r | (g << 8) | (b << 16) | 0xff000000u;
+				}
+			}
+			stagingBuffer->Unmap();
 			return bmp;
 		}
 
@@ -3111,83 +3159,12 @@ namespace spades {
 				}
 			}
 
-			// Transition blit source from SHADER_READ_ONLY to TRANSFER_SRC
-			VkImageMemoryBarrier barrier1{};
-			barrier1.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			barrier1.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier1.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			barrier1.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier1.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier1.image = blitSrc->GetImage();
-			barrier1.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			barrier1.subresourceRange.baseMipLevel = 0;
-			barrier1.subresourceRange.levelCount = 1;
-			barrier1.subresourceRange.baseArrayLayer = 0;
-			barrier1.subresourceRange.layerCount = 1;
-			barrier1.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-			barrier1.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &barrier1);
-
-			// Transition swapchain image for transfer destination
-			VkImageMemoryBarrier barrier2{};
-			barrier2.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			barrier2.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			barrier2.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			barrier2.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier2.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier2.image = device->GetSwapchainImage(imageIndex);
-			barrier2.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			barrier2.subresourceRange.baseMipLevel = 0;
-			barrier2.subresourceRange.levelCount = 1;
-			barrier2.subresourceRange.baseArrayLayer = 0;
-			barrier2.subresourceRange.layerCount = 1;
-			barrier2.srcAccessMask = 0;
-			barrier2.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-			// TOP_OF_PIPE as the source scope would mean "wait for nothing", so
-			// this layout transition could run before the acquire semaphore has
-			// been waited on -- a write to an image the presentation engine may
-			// still be reading. Scoping it to TRANSFER puts it after the wait,
-			// which the submit performs at TRANSFER | COLOR_ATTACHMENT_OUTPUT.
-			if (!sceneToBitmap)
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &barrier2);
-
-			// Blit final post-process image to swapchain
-			VkImageBlit blitRegion{};
-			blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			blitRegion.srcSubresource.layerCount = 1;
-			blitRegion.srcOffsets[0] = {0, 0, 0};
-			blitRegion.srcOffsets[1] = {(int32_t)blitSrc->GetWidth(),
-			                            (int32_t)blitSrc->GetHeight(), 1};
-			blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			blitRegion.dstSubresource.layerCount = 1;
-			blitRegion.dstOffsets[0] = {0, 0, 0};
-			blitRegion.dstOffsets[1] = {static_cast<int32_t>(device->GetSwapchainExtent().width),
-			                            static_cast<int32_t>(device->GetSwapchainExtent().height), 1};
-
-			if (!sceneToBitmap)
-			vkCmdBlitImage(commandBuffer,
-				blitSrc->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-				device->GetSwapchainImage(imageIndex), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-				1, &blitRegion, blitFilter);
-
-			// If the bicubic pass ran, currentInput was never transitioned to
-			// TRANSFER_SRC; do it now for the screenshot mirror copy below.
-			if (blitSrc != currentInput) {
-				VkImageMemoryBarrier miBarrier = barrier1;
-				miBarrier.image = currentInput->GetImage();
-				vkCmdPipelineBarrier(commandBuffer,
-					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-					VK_PIPELINE_STAGE_TRANSFER_BIT,
-					0, 0, nullptr, 0, nullptr, 1, &miBarrier);
-			}
+			// What reaches the swapchain image goes there once the frame's 2D
+			// layer is drawn too, which is after EndScene: see
+			// RecordPresentCommandBuffer. A scene drawn for EndSceneToBitmap
+			// never goes there.
+			presentBlitSource = sceneToBitmap ? Handle<VulkanImage>() : Handle<VulkanImage>(blitSrc);
+			presentBlitFilter = blitFilter;
 
 			// Mirror the final post-process result into renderColorImage so
 			// ReadBitmap (screenshot capture) sees what the player sees. The
@@ -3196,6 +3173,21 @@ namespace spades {
 			// frame lives in the temp image and renderColorImage still holds
 			// the pre-post-process scene. Skip this copy if no filter ran.
 			if (currentInput != offscreenColor.GetPointerOrNull()) {
+				VkImageMemoryBarrier toSrc{};
+				toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+				toSrc.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+				toSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				toSrc.image = currentInput->GetImage();
+				toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+				toSrc.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+				toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+				vkCmdPipelineBarrier(commandBuffer,
+					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+					VK_PIPELINE_STAGE_TRANSFER_BIT,
+					0, 0, nullptr, 0, nullptr, 1, &toSrc);
+
 				VkImageMemoryBarrier toDst{};
 				toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 				toDst.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -3236,43 +3228,126 @@ namespace spades {
 					VK_PIPELINE_STAGE_TRANSFER_BIT,
 					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 					0, 0, nullptr, 0, nullptr, 1, &toRead);
+			
+				VkImageMemoryBarrier backToRead = toSrc;
+				backToRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+				backToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				backToRead.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+				backToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+				vkCmdPipelineBarrier(commandBuffer,
+					VK_PIPELINE_STAGE_TRANSFER_BIT,
+					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+					0, 0, nullptr, 0, nullptr, 1, &backToRead);
 			}
 
-			// Transition currentInput back to SHADER_READ_ONLY for next frame
-			barrier1.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			barrier1.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier1.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			barrier1.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &barrier1);
-
-			// Transition swapchain image to color attachment for UI rendering.
-			// The UI pass LOADs it, a colour-attachment read, before drawing over
-			// it, so the blit and the transition must be visible to both.
-			barrier2.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			barrier2.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			barrier2.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			barrier2.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-			                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-			if (!sceneToBitmap)
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &barrier2);
 		}
 
 		// The picture EndSceneToBitmap reads is the scene alone, filtered, in
 		// the scene's colour target: none of the 2D layer, nor the glares and
 		// tints drawn over the finished frame, and nothing on the swapchain.
-		if (sceneToBitmap) {
-			if (glareRenderer)
-				glareRenderer->Clear();
-			vkEndCommandBuffer(commandBuffer);
+		if (sceneToBitmap && glareRenderer)
+			glareRenderer->Clear();
+
+		vkEndCommandBuffer(commandBuffer);
+	}
+
+	void VulkanRenderer::RecordPresentCommandBuffer(uint32_t imageIndex, VkBuffer readback) {
+		SPADES_MARK_FUNCTION();
+
+		// The images the 2D layer made since the scene was recorded
+		FlushPendingUploads();
+
+		VkCommandBuffer commandBuffer = presentCommandBuffers[imageIndex];
+
+		VkCommandBufferBeginInfo beginInfo{};
+		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+		if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+			SPLog("Warning: Failed to begin recording command buffer");
 			return;
+		}
+
+		const VkImage swapchainImage = device->GetSwapchainImage(imageIndex);
+		const VkExtent2D swapchainExtent = device->GetSwapchainExtent();
+		const bool withScene = sceneUsedInThisFrame && presentBlitSource;
+
+		if (withScene) {
+			VulkanImage* blitSrc = presentBlitSource.GetPointerOrNull();
+
+			// The scene's submission, ahead of this one on the queue, last wrote
+			// the image by rendering into it or copying to it
+			VkImageMemoryBarrier srcBarrier{};
+			srcBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			srcBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			srcBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			srcBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			srcBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			srcBarrier.image = blitSrc->GetImage();
+			srcBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			srcBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+			                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+			srcBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+				    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &srcBarrier);
+
+			// TOP_OF_PIPE as the source scope would mean "wait for nothing", so
+			// this layout transition could run before the acquire semaphore has
+			// been waited on -- a write to an image the presentation engine may
+			// still be reading. Scoping it to TRANSFER puts it after the wait,
+			// which the submit performs at TRANSFER | COLOR_ATTACHMENT_OUTPUT.
+			VkImageMemoryBarrier dstBarrier{};
+			dstBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			dstBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			dstBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			dstBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			dstBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			dstBarrier.image = swapchainImage;
+			dstBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			dstBarrier.srcAccessMask = 0;
+			dstBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &dstBarrier);
+
+			VkImageBlit blitRegion{};
+			blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+			blitRegion.srcSubresource.layerCount = 1;
+			blitRegion.srcOffsets[1] = {(int32_t)blitSrc->GetWidth(),
+			                            (int32_t)blitSrc->GetHeight(), 1};
+			blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+			blitRegion.dstSubresource.layerCount = 1;
+			blitRegion.dstOffsets[1] = {(int32_t)swapchainExtent.width,
+			                            (int32_t)swapchainExtent.height, 1};
+			vkCmdBlitImage(commandBuffer,
+				blitSrc->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				1, &blitRegion, presentBlitFilter);
+
+			// Back to where the next frame's filters expect it
+			srcBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			srcBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			srcBarrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+			srcBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &srcBarrier);
+
+			// The UI pass LOADs the image, a colour-attachment read, before
+			// drawing over it, so the blit and the transition must be visible to
+			// both.
+			dstBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			dstBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			dstBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			dstBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+			                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &dstBarrier);
 		}
 
 		// Begin swapchain render pass for 2D UI rendering.
@@ -3284,19 +3359,19 @@ namespace spades {
 
 		VkRenderPassBeginInfo swapchainRenderPassInfo{};
 		swapchainRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-		swapchainRenderPassInfo.renderPass = sceneUsedInThisFrame ? renderPass : renderPass2D;
+		swapchainRenderPassInfo.renderPass = withScene ? renderPass : renderPass2D;
 		swapchainRenderPassInfo.framebuffer = swapchainFramebuffers[imageIndex];
 		swapchainRenderPassInfo.renderArea.offset = {0, 0};
-		swapchainRenderPassInfo.renderArea.extent = device->GetSwapchainExtent();
-		swapchainRenderPassInfo.clearValueCount = sceneUsedInThisFrame ? 0 : 1;
-		swapchainRenderPassInfo.pClearValues = sceneUsedInThisFrame ? nullptr : &swapchainClearValue;
+		swapchainRenderPassInfo.renderArea.extent = swapchainExtent;
+		swapchainRenderPassInfo.clearValueCount = withScene ? 0 : 1;
+		swapchainRenderPassInfo.pClearValues = withScene ? nullptr : &swapchainClearValue;
 
 		vkCmdBeginRenderPass(commandBuffer, &swapchainRenderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 
 		// The glares go onto the finished frame ahead of the 2D drawing, as in GL,
 		// with the scene's depth still there to keep the first-person view on top.
 		if (glareRenderer) {
-			if (sceneUsedInThisFrame)
+			if (withScene)
 				glareRenderer->Render(commandBuffer, currentFrameSlot);
 			glareRenderer->Clear();
 		}
@@ -3311,8 +3386,50 @@ namespace spades {
 
 		vkCmdEndRenderPass(commandBuffer);
 
-			vkEndCommandBuffer(commandBuffer);
+		// A screenshot: the image as it is shown, 2D layer and all
+		if (readback != VK_NULL_HANDLE) {
+			VkImageMemoryBarrier toSrc{};
+			toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			toSrc.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+			toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			toSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toSrc.image = swapchainImage;
+			toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			toSrc.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &toSrc);
+
+			VkBufferImageCopy region{};
+			region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+			region.imageSubresource.layerCount = 1;
+			region.imageExtent = {swapchainExtent.width, swapchainExtent.height, 1};
+			vkCmdCopyImageToBuffer(commandBuffer, swapchainImage,
+			                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &region);
+
+			toSrc.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			toSrc.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+			toSrc.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+			toSrc.dstAccessMask = 0;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &toSrc);
+
+			VkMemoryBarrier toHost{};
+			toHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+			toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+				0, 1, &toHost, 0, nullptr, 0, nullptr);
 		}
+
+		vkEndCommandBuffer(commandBuffer);
+	}
 
 		void VulkanRenderer::CreateSkyPipeline() {
 			SPADES_MARK_FUNCTION();
