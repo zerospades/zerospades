@@ -75,6 +75,11 @@ namespace spades {
 			flying = false;
 		}
 
+		void EditorCamera::LookFrom(float newDistance) {
+			distance = std::max(kMinDistance, std::min(kMaxDistance, newDistance));
+			flying = false;
+		}
+
 		void EditorCamera::FlyToFrame(const Vector3& centre, float size) {
 			flyTarget = centre;
 			flyDistance =

@@ -59,6 +59,7 @@
 #include <Gui/AutomationOptions.h>
 #include <Gui/ConsoleScreen.h>
 #include <Gui/ModsScreenHelper.h>
+#include <Gui/ServerLists.h>
 #include <Gui/StartupScreen.h>
 #include <Gui/FileTypeRegistration.h>
 #include <Gui/DocumentTypes.h>
@@ -508,6 +509,8 @@ int main(int argc, char** argv) {
 	// with no window and none of the game's start-up.
 	if (commandLine.kv6Tools)
 		return spades::RunKV6Tools(commandLine.kv6ToolsArguments);
+	if (commandLine.checkServerLists)
+		return spades::gui::CheckServerLists() == 0 ? 0 : 1;
 
 	if (commandLine.printHelp) {
 		spades::PrintCommandLineHelp(argv[0], commandLine.debugTools);
@@ -538,6 +541,11 @@ int main(int argc, char** argv) {
 	spades::g_openDocumentPath = commandLine.openDocument;
 	spades::gui::Automation().screenshotQuitAfter = commandLine.screenshotQuitAfter;
 	spades::gui::Automation().editorReferences = commandLine.editorReferences;
+	spades::gui::Automation().editorDistance = commandLine.editorDistance;
+	spades::gui::Automation().editorRender = commandLine.editorRender;
+	spades::gui::Automation().editorRenderBackground = commandLine.editorRenderBackground;
+	spades::gui::Automation().editorRenderTransparent = commandLine.editorRenderTransparent;
+	spades::gui::Automation().editorRenderFrames = commandLine.editorRenderFrames;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 
@@ -729,6 +737,10 @@ int main(int argc, char** argv) {
 				      ov.first.c_str(), ov.second.c_str());
 			}
 		}
+
+		// What a newer version than any before brings to this configuration,
+		// after the overrides, so that it reads the settings as overridden.
+		spades::gui::RunVersionMigrations();
 
 		// record the absolute executable path (overwrites any stale value from
 		// a previous launch, then gets flushed back to the config at shutdown).
@@ -1007,8 +1019,7 @@ int main(int argc, char** argv) {
 		SDL_InitSubSystem(SDL_INIT_VIDEO);
 		if (SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 			_Tr("Main", "ZeroSpades Fatal Error").c_str(), msg.c_str(), nullptr)) {
-			// showing dialog failed.
-			// TODO: do appropriate action
+			fprintf(stderr, "[Fatal] %s\n", ex.what());
 		}
 	}
 

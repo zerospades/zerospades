@@ -75,12 +75,6 @@ namespace spades {
 		 * order is trust order: a later list cannot rename a server, or change the
 		 * game version used to connect to it, by claiming a newer report.
 		 *
-		 * Each merged entry gets `sources`: one object per list that reports the
-		 * server, in list order, with `list` (its index in `lists`) and that
-		 * list's own `players_current` and `players_max` (clamped the same way;
-		 * the highest if the list repeats the server). Any `sources` the lists
-		 * sent is replaced.
-		 *
 		 * Entries without a string `identifier` are dropped, and so is anything in
 		 * `lists` that is not an array. The result keeps the order in which
 		 * servers first appear.

@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include <Core/Math.h>
 
 namespace spades {
@@ -67,6 +69,42 @@ namespace spades {
 
 			bool denyCameraBlur;
 
+			/**
+			 * The frame is a still image of the scene, not one of a sequence. Each
+			 * pixel then shows what is at that pixel and nothing else: no filter
+			 * spreads light across the image (bloom, lens flare, depth of field,
+			 * camera blur, anti-aliasing filters), and nothing differs from one
+			 * such frame to the next (no jitter, no noise). The frame neither reads
+			 * nor advances what the renderer carries from frame to frame (temporal
+			 * anti-aliasing history, exposure adaptation), so the frames around it
+			 * are as they would be without it. Multisampling and the tone mapping,
+			 * which take each pixel alone, still apply. So does what is the same
+			 * whatever is behind the scene: its ambient occlusion, which goes by
+			 * depth, and the scaling of a scene drawn at another size than the
+			 * screen's.
+			 *
+			 * This holds of a scene drawn without the world (`skipWorld`), which is
+			 * what asks for it. The fog a map casts shadows in (`r_fogShadow`) is
+			 * part of a map's scene, not a filter over it, and is drawn as ever,
+			 * its grain changing with each frame.
+			 *
+			 * Two such frames of one scene on two backdrops differ only where the
+			 * backdrop shows, which is what the model editor's images are lifted
+			 * by.
+			 */
+			bool stillImage;
+
+			/**
+			 * What is shown where nothing of the scene is drawn, in place of the fog
+			 * colour, which still fogs what is drawn and still lights it. Without
+			 * it the fog colour shows there, as in the game.
+			 *
+			 * For a scene drawn without the world (`skipWorld`): behind a map, the
+			 * sky and the fog that fills it are the map's, which a backdrop is not
+			 * promised to replace.
+			 */
+			std::optional<Vector3> backdrop;
+
 			float blurVignette;
 			float globalBlur;
 			float saturation;
@@ -102,6 +140,7 @@ namespace spades {
 				depthOfFieldNearBlurStrength = 1.0F;
 				depthOfFieldFarBlurStrength = 0.0F;
 				denyCameraBlur = true;
+				stillImage = false;
 				time = 0;
 				blurVignette = 0.0F;
 				globalBlur = 0.0F;
@@ -112,6 +151,7 @@ namespace spades {
 			}
 
 			Matrix4 ToOpenGLProjectionMatrix() const;
+			Matrix4 ToVulkanProjectionMatrix() const;
 			Matrix4 ToViewMatrix() const;
 		};
 	} // namespace client

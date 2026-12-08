@@ -48,7 +48,15 @@ namespace spades {
 
 			GLColorBuffer output = input.GetManager()->CreateBufferHandle();
 
+			// Sharpening takes each pixel from its neighbours, which a still image
+			// leaves out (see `SceneDefinition::stillImage`); the grading below
+			// takes each pixel alone and stays, as for a scene without the bloom
+			// a still image leaves out too.
+			const bool stillImage = renderer.GetSceneDef().stillImage;
+			const bool bloom = settings.r_bloom && !stillImage;
 			float sharpeningFinalGainValue = Clamp((float)settings.r_sharpen, 0.0F, 1.0F);
+			if (stillImage)
+				sharpeningFinalGainValue = 0.0F;
 			GLColorBuffer blurredInput = input;
 
 			if (sharpeningFinalGainValue > 0.0F) {
@@ -114,7 +122,7 @@ namespace spades {
 			if (settings.r_hdr) {
 				// when HDR is enabled ACES tone mapping is applied first, so
 				// lower enhancement value is required
-				if (settings.r_bloom) {
+				if (bloom) {
 					saturation.SetValue(0.8F * def.saturation * settings.r_saturation);
 					enhancement.SetValue(0.1F);
 				} else {
@@ -122,7 +130,7 @@ namespace spades {
 					enhancement.SetValue(0.0F);
 				}
 			} else {
-				if (settings.r_bloom) {
+				if (bloom) {
 					// make image sharper
 					saturation.SetValue(0.85F * def.saturation * settings.r_saturation);
 					enhancement.SetValue(0.7f);
