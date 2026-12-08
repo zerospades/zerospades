@@ -73,6 +73,7 @@ namespace spades {
 			StandardPreferenceLayouterModel(std::vector<Handle<ui::UIElement>> items)
 			    : items(std::move(items)) {}
 			int GetNumRows() override { return static_cast<int>(items.size()); }
+			void Append(Handle<ui::UIElement> item) { items.push_back(std::move(item)); }
 			Handle<ui::UIElement> CreateElement(int row) override { return items[row]; }
 		};
 
@@ -89,6 +90,12 @@ namespace spades {
 
 			std::vector<HeadingNavEntry> headings;
 			std::vector<std::string> rowHelp; // help text per row; empty = row clears the help box
+
+			// The list the rows are shown in and what it reads them from, once
+			// `FinishLayout` has made them, and how many rows they have been given.
+			ui::ListView* list = nullptr; // weak; a child of `parent`
+			Handle<StandardPreferenceLayouterModel> model;
+			std::size_t laidOutRows = 0;
 
 			void OnKeyBound(ui::UIElement& sender);
 			ui::UIElement* CreateItem();
@@ -132,6 +139,9 @@ namespace spades {
 			                    bool enabled = true);
 			void AddPlusMinusField(const std::string& caption, const std::string& configName,
 			                       bool enabled = true);
+			/** An ON/OFF row for a state that is not a config item's. */
+			void AddSwitchField(const std::string& caption, std::function<bool()> isOn,
+			                    std::function<void(bool)> turn);
 			void AddButtonField(const std::string& caption, const std::string& btnCaption,
 			                    ui::EventHandler handler, bool enabled = true);
 			void AddTargetPreview();
@@ -145,6 +155,12 @@ namespace spades {
 			void AddHelp(const std::string& text);
 
 			void FinishLayout();
+
+			/**
+			 * Shows the rows added since the layout was finished, under those
+			 * that were there. Only the end of the list can grow this way.
+			 */
+			void LayoutAddedRows();
 		};
 	} // namespace gui
 } // namespace spades

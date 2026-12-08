@@ -280,6 +280,19 @@ namespace spades {
 		bool ConfigSimpleToggleButton::IsSelected() { return static_cast<int>(config) == value; }
 		void ConfigSimpleToggleButton::SetValue() { config = value; }
 
+		// -- ConfigSwitchButton --
+
+		ConfigSwitchButton::ConfigSwitchButton(ui::UIManager* manager, const std::string& caption,
+		                                       std::function<bool()> isSelected,
+		                                       std::function<void()> select)
+		    : ConfigToggleButtonBase(manager, caption), isSelected(std::move(isSelected)),
+		      select(std::move(select)) {
+			toggled = this->isSelected();
+		}
+
+		bool ConfigSwitchButton::IsSelected() { return isSelected(); }
+		void ConfigSwitchButton::SetValue() { select(); }
+
 		// -- ConfigSimpleToggleStringButton --
 
 		ConfigSimpleToggleStringButton::ConfigSimpleToggleStringButton(
