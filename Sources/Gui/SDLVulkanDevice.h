@@ -53,6 +53,7 @@ namespace spades {
 			// Swapchain
 			VkSwapchainKHR swapchain;
 			VkFormat swapchainImageFormat;
+			bool swapchainReadable = false;
 			VkExtent2D swapchainExtent;
 			/** How the swapchain presents, as chosen from `r_vsync`. */
 			VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
@@ -152,6 +153,8 @@ namespace spades {
 			VkSwapchainKHR GetSwapchain() const { return swapchain; }
 			VkFormat GetSwapchainImageFormat() const { return swapchainImageFormat; }
 			VkExtent2D GetSwapchainExtent() const { return swapchainExtent; }
+			/** Whether the swapchain's images can be copied from (screenshots) */
+			bool IsSwapchainReadable() const { return swapchainReadable; }
 			VkPresentModeKHR GetPresentMode() const { return presentMode; }
 			const std::vector<VkImageView>& GetSwapchainImageViews() const { return swapchainImageViews; }
 			VkImage GetSwapchainImage(uint32_t index) const { return swapchainImages[index]; }

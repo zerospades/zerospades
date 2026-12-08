@@ -759,6 +759,13 @@ namespace spades {
 				createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 			}
 
+			// A screenshot reads the image as it is shown, where the surface lets
+			// it be read
+			swapchainReadable =
+			  (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+			if (swapchainReadable)
+				createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
 			uint32_t queueFamilyIndices[] = {graphicsQueueFamily, presentQueueFamily};
 			if (graphicsQueueFamily != presentQueueFamily) {
 				createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
