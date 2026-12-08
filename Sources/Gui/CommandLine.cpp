@@ -229,6 +229,14 @@ namespace spades {
 					   return "--screenshot-quit takes a number of seconds, not " + v[0];
 				   return std::string();
 			   }},
+			  {"--check-server-lists", nullptr, nullptr, 0, true,
+			   "check, without the network or the settings, how\n"
+			   "server lists are read, kept from one version to the\n"
+			   "next and merged, then quit: 0 if all is well",
+			   [](CommandLine& c, const std::vector<std::string>&) {
+				   c.checkServerLists = true;
+				   return std::string();
+			   }},
 			  // Takes every argument after it as its own: see ParseCommandLine.
 			  {"--kv6-tools", nullptr, "COMMAND [ARGS...]", 0, true,
 			   "read and edit a KV6 model without opening the game\n"

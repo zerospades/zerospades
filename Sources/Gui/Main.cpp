@@ -509,6 +509,8 @@ int main(int argc, char** argv) {
 	// with no window and none of the game's start-up.
 	if (commandLine.kv6Tools)
 		return spades::RunKV6Tools(commandLine.kv6ToolsArguments);
+	if (commandLine.checkServerLists)
+		return spades::gui::CheckServerLists() == 0 ? 0 : 1;
 
 	if (commandLine.printHelp) {
 		spades::PrintCommandLineHelp(argv[0], commandLine.debugTools);

@@ -78,6 +78,8 @@ namespace spades {
 		bool printVersion = false;
 		bool registerFileTypes = false;
 		bool unregisterFileTypes = false;
+		/** Check how server lists are read, kept and merged (--check-server-lists). */
+		bool checkServerLists = false;
 		/** The arguments of --kv6-tools, which takes all that follow it. */
 		bool kv6Tools = false;
 		std::vector<std::string> kv6ToolsArguments;
