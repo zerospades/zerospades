@@ -133,6 +133,10 @@ namespace spades {
 			std::string s;
 			s.reserve(msg.size());
 			for (size_t i = 0; i < msg.size(); i++) {
+				if (msg[i] == MsgColorTeam) {
+					i++; // and its team
+					continue;
+				}
 				if (msg[i] >= 1 && msg[i] <= MsgColorMax) {
 					// An image takes the byte after it as its kind, when that names
 					// one; otherwise the byte is text, as Draw reads it.
@@ -152,8 +156,11 @@ namespace spades {
 				case 0: return ColoredMessage(msg, MsgColorTeam1);
 				case 1: return ColoredMessage(msg, MsgColorTeam2);
 				case 2: return ColoredMessage(msg, MsgColorTeam3);
-				default: return msg;
+				default: break;
 			}
+			if (team < 0 || team >= World::SpectatorTeamId)
+				return msg;
+			return MsgColorTeam + ColoredMessage(msg, static_cast<char>(team + 1));
 		}
 
 		Vector4 ChatWindow::GetColor(char c) {
@@ -272,6 +279,14 @@ namespace spades {
 						// new line
 						tx = 0.0F;
 						ty += lh;
+					} else if (msg[i] == MsgColorTeam) {
+						if (i + 1 < msg.size()) {
+							World* w = client ? client->GetWorld() : NULL;
+							int team = static_cast<uint8_t>(msg[++i]) - 1;
+							if (w && !w->IsSpectatorTeam(team))
+								color = ConvertColorRGBA(w->GetTeamColor(team));
+							color.w = fade;
+						}
 					} else if (msg[i] >= 1 && msg[i] <= MsgColorMax) {
 						if (msg[i] == MsgImage) {
 							IImage* img = NULL;

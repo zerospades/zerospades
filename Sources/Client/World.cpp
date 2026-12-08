@@ -489,7 +489,20 @@ namespace spades {
 			return name == "zombie" || name == "zombies";
 		}
 
+		void World::SetTeamsAndScores(bool enabled) {
+			if (enabled == teamsAndScores)
+				return;
+			teamsAndScores = enabled;
+
+			// A team the server never described still needs a colour.
+			for (int t = 2; enabled && t < SpectatorTeamId; t++)
+				teams[t].color = MakeIntVector3(128, 128, 128);
+		}
+
 		bool World::IsModeFFA() {
+			// Only the Teams packet says so; two teams may look alike.
+			if (teamsAndScores)
+				return IsSolo();
 			if (gameProperties->isGameModeFFA)
 				return true; // if this fails we check for color matching
 			return teams[0].color == teams[1].color;

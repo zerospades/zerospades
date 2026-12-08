@@ -390,13 +390,16 @@ namespace spades {
 				}
 			}
 
-			std::string msg = _Tr("Client", "Player {0} has left",
-								  chatWindow->TeamColorMessage(p.GetName(), p.GetTeamId()));
-			if (wasDominated)
-				msg += _Tr("Client", " (ragequit)");
-			NetLog("%s", ChatWindow::StripFormatting(msg).c_str());
-			scriptedUI->RecordChatLog(msg, ConvertColorRGBA(p.GetColor()));
-			chatWindow->AddMessage(msg);
+			// A player on an unlisted team leaves as they came, unannounced.
+			if (!world->IsTeamUnlisted(p.GetTeamId())) {
+				std::string msg = _Tr("Client", "Player {0} has left",
+									  chatWindow->TeamColorMessage(p.GetName(), p.GetTeamId()));
+				if (wasDominated)
+					msg += _Tr("Client", " (ragequit)");
+				NetLog("%s", ChatWindow::StripFormatting(msg).c_str());
+				scriptedUI->RecordChatLog(msg, ConvertColorRGBA(p.GetColor()));
+				chatWindow->AddMessage(msg);
+			}
 
 			// remove player streaks from the killStreaks map
 			for (auto it = killStreaks.begin(); it != killStreaks.end();) {
