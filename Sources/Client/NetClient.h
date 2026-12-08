@@ -110,6 +110,7 @@ namespace spades {
 			  {ExtensionTypePieMenu, 1},
 			  {ExtensionTypeFlashlight, 1},
 			  {ExtensionTypeDaytimeWeather, 1},
+			  {ExtensionTypeTeamsAndScores, 1},
 			  {ExtensionTypePlayerLimit, 1},
 			  {ExtensionTypeMessageTypes, 1},
 			  {ExtensionTypeKickReason, 1}};
@@ -158,6 +159,7 @@ namespace spades {
 			void HandleDamageMarkerPacket(NetPacketReader&);
 			void HandleFlashlightPacket(NetPacketReader&);
 			void HandleDaytimeWeatherPacket(NetPacketReader&);
+			void HandleTeamsAndScoresPacket(NetPacketReader&);
 
 			/** Whether the server negotiated the given extension during the handshake. */
 			bool HasExtension(NetExtensionType type) const {
@@ -206,6 +208,16 @@ namespace spades {
 			/** Writes the Sky in force, which the server sent before the recording
 			 * started. Nothing without the extension. */
 			void WriteInitialDaytimeWeatherDemoState();
+
+			/** Writes the Teams packet of the map, if it had one, and every score.
+			 * Nothing without the extension. */
+			void WriteInitialTeamsAndScoresDemoState();
+
+			/** Writes an empty Scores packet after a recorded Map Start. It changes
+			 * nothing, and tells the replay that the server sets the scores, which
+			 * no packet of the server's may say before the first score changes.
+			 * Nothing without the extension. */
+			void RecordTeamsAndScoresMapStart();
 
 			void SendMapCached();
 			void SendVersion();
