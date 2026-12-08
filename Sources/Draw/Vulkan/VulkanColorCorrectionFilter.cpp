@@ -411,11 +411,17 @@ namespace spades {
 			// with a coefficient that depends on HDR/Bloom (see
 			// GLColorCorrectionFilter.cpp:114-133).
 			const client::SceneDefinition& def = renderer.GetSceneDef();
+			// Sharpening takes each pixel from its neighbours, which a still image
+			// leaves out (see `SceneDefinition::stillImage`); the grading takes each
+			// pixel alone and stays, as for a scene without the bloom a still image
+			// leaves out too.
+			const bool stillImage = def.stillImage;
+			const bool bloom = (int)renderer.GetSettings().r_bloom && !stillImage;
 			float satCvar = (float)r_saturation * def.saturation;
 			float enhancement;
 			float saturation;
 			if ((int)renderer.GetSettings().r_hdr) {
-				if ((int)renderer.GetSettings().r_bloom) {
+				if (bloom) {
 					saturation  = 0.8f * satCvar;
 					enhancement = 0.1f;
 				} else {
@@ -423,7 +429,7 @@ namespace spades {
 					enhancement = 0.0f;
 				}
 			} else {
-				if ((int)renderer.GetSettings().r_bloom) {
+				if (bloom) {
 					saturation  = 0.85f * satCvar;
 					enhancement = 0.7f;
 				} else {
@@ -449,7 +455,8 @@ namespace spades {
 			}
 			const float sharpening =
 			  std::max(std::sqrt(fogLuminance) * 2.7F, (int)r_temporalAA ? 1.5F : 0.0F);
-			const float sharpeningFinalGain = Clamp((float)r_sharpen, 0.0F, 1.0F);
+			const float sharpeningFinalGain =
+			  stillImage ? 0.0F : Clamp((float)r_sharpen, 0.0F, 1.0F);
 
 			uint32_t w = static_cast<uint32_t>(output->GetWidth());
 			uint32_t h = static_cast<uint32_t>(output->GetHeight());
@@ -460,8 +467,10 @@ namespace spades {
 			    {1.0F / (float)input->GetHeight(), 0.0F, 0.0F, 0.0F}
 			};
 
-			// The tint eases towards the scene's fog, as GL's.
-			smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
+			// The tint eases towards the scene's fog, as GL's; not in a still image,
+			// in which no time passes.
+			if (!stillImage)
+				smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
 
 			// The horizontal half of the sharpening's blur, in its own pass
 			Handle<VulkanImage> blurred;
