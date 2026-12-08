@@ -49,36 +49,83 @@
 // model drawn without `drawOutline` or a ghost, which GL draws no outline for.
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-layout(location = 0) in vec2 texCoord;
+// The scene's outlines: black where the depth jumps, drawn over the opaque
+// scene in a colour-only pass of its own before the water, the ghosts' colour
+// aside, and every sprite, as GL draws its outlines with the opaque scene.
+// Blended as (0, 0, 0, alpha) with ONE_MINUS_SRC_ALPHA, so the scene goes
+// towards black by alpha. Nothing at or below the water's surface is outlined.
+
 layout(location = 0) out vec4 fragColor;
 
-layout(set = 0, binding = 0) uniform sampler2D colorTexture;
-layout(set = 0, binding = 1) uniform sampler2D depthTexture;
-layout(set = 0, binding = 2) uniform usampler2D stencilTexture;
+layout(set = 0, binding = 0) uniform sampler2D depthTexture;
+layout(set = 0, binding = 1) uniform usampler2D stencilTexture;
+// The waves' heights (VulkanWaterRenderer's), read under r_water 2 and 3 only
+layout(set = 0, binding = 2) uniform sampler2DArray waveTextureArray;
+
+#include "../WaterSurface.glsl"
 
 // kStencilBitNoOutline in VulkanSceneStencil.h
 const uint kStencilBitNoOutline = 2u;
 
+// Map z of the water's surface at rest, and of the top of the map's bottom
+// layer under it: what lies at the surface or deeper (z grows downwards) is not
+// outlined. Where waves move the surface, the cut follows them.
+const float kWaterSurfaceZ = 63.0;
+const float kWaterSurfaceEpsilon = 0.05;
+
 layout(push_constant) uniform Params {
-    vec4 invViewport;            // xy = 1/screen, z = 1 in a parallel projection, w reserved
-    vec4 zNearFarFogStrength;    // x = zNear, y = zFar, z = fogDistance, w = strength
-    vec4 thresholds;             // x = relative threshold (fraction of centre depth)
+    vec4 invViewport;          // xy = 1/size, z = 1 in a parallel projection, w = 1 to spare the water
+    vec4 zNearFarFogStrength;  // x = zNear, y = zFar, z = fogDistance, w = strength
+    vec4 thresholds;           // x = relative threshold (fraction of the nearest depth),
+                               // y = the water's waves: 2 or 3 as r_water, else none
+    // The inverse of the scene's projection-view, for a point of the view
+    // ray through NDC (x, y): x * rayX + y * rayY + rayW, homogeneous
+    vec4 rayX;
+    vec4 rayY;
+    vec4 rayW;
+    vec4 eye;                  // xyz: the view's origin
+    vec4 front;                // xyz: the view's direction
 } pc;
 
 float linearise(float z) {
     float n = pc.zNearFarFogStrength.x;
     float f = pc.zNearFarFogStrength.y;
-    // Vulkan: ndc.z = z ∈ [0,1]. Inverse of the standard z-mapping: a frustum
+    // Vulkan: ndc.z = z in [0,1]. Inverse of the standard z-mapping: a frustum
     // writes the reciprocal of the depth, the box of a parallel projection
     // (SceneDefinition::orthogonal) the depth itself.
     return mix((n * f) / (f - z * (f - n)), mix(n, f, z), pc.invViewport.z);
 }
 
-void main() {
-    vec3 inputColor = texture(colorTexture, texCoord).rgb;
+/** The map z of the water's surface above `xy`, waves and all */
+float WaterSurfaceZ(vec2 xy) {
+    int waves = int(pc.thresholds.y + 0.5);
+    if (waves < 2)
+        return kWaterSurfaceZ;
+    // The waves move the surface sideways a little too: the point of the
+    // surface above `xy` comes from about `xy` less that shift
+    vec3 d = waves >= 3 ? WaterDisplacement3(waveTextureArray, xy)
+                        : WaterDisplacement2(waveTextureArray, xy);
+    vec2 origin = xy - d.xy;
+    d = waves >= 3 ? WaterDisplacement3(waveTextureArray, origin)
+                   : WaterDisplacement2(waveTextureArray, origin);
+    return kWaterSurfaceZ + d.z;
+}
 
+/** The map position of the point `viewDepth` along the view ray through `texel` */
+vec3 WorldPosition(vec2 texel, float viewDepth) {
+    // The scene is drawn with its viewport upside down (SetSceneViewport)
+    vec2 ndc = vec2(texel.x * pc.invViewport.x * 2.0 - 1.0,
+                    1.0 - texel.y * pc.invViewport.y * 2.0);
+    vec4 p = pc.rayX * ndc.x + pc.rayY * ndc.y + pc.rayW;
+    vec3 dir = p.xyz / p.w - pc.eye.xyz;
+    return pc.eye.xyz + dir * (viewDepth / dot(dir, pc.front.xyz));
+}
+
+void main() {
     vec2 invRes = pc.invViewport.xy;
+    vec2 texCoord = gl_FragCoord.xy * invRes;
     float fogDistance = pc.zNearFarFogStrength.z;
     float strength = pc.zNearFarFogStrength.w;
     float threshold = pc.thresholds.x;
@@ -104,20 +151,25 @@ void main() {
     if (zL < zNearest) { zNearest = zL; nearestOffset = ivec2(-1, 0); }
     if (zU < zNearest) { zNearest = zU; nearestOffset = ivec2(0, 1); }
     if (zD < zNearest) { zNearest = zD; nearestOffset = ivec2(0, -1); }
+
     float ratio = laplacian / max(zNearest, 0.01);
 
     // The stencil texel under the nearest tap, the taps being a texel apart
     ivec2 stencilSize = textureSize(stencilTexture, 0);
-    ivec2 nearestTexel = clamp(ivec2(texCoord * vec2(stencilSize)) + nearestOffset,
+    ivec2 nearestTexel = clamp(ivec2(gl_FragCoord.xy) + nearestOffset,
                                ivec2(0), stencilSize - 1);
     bool outlined =
         (texelFetch(stencilTexture, nearestTexel, 0).r & kStencilBitNoOutline) == 0u;
 
+    // Above the water only: the surface that owns the edge, at its texel's centre
+    if (outlined && pc.invViewport.w > 0.5) {
+        vec3 p = WorldPosition(vec2(nearestTexel) + 0.5, zNearest);
+        outlined = p.z < WaterSurfaceZ(p.xy) - kWaterSurfaceEpsilon;
+    }
+
     float edge = outlined ? smoothstep(threshold, threshold * 4.0, ratio) : 0.0;
-
     float distanceFade = 1.0 - smoothstep(fogDistance * 0.6, fogDistance, zNearest);
-
     float alpha = clamp(edge * distanceFade * strength, 0.0, 1.0);
 
-    fragColor = vec4(mix(inputColor, vec3(0.0), alpha), 1.0);
+    fragColor = vec4(0.0, 0.0, 0.0, alpha);
 }
