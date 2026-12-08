@@ -53,7 +53,10 @@ vec2 SpriteCorner(int index) {
  * `angle`, lies before it is brought to the front of its volume. */
 vec3 SpriteCornerPosition(vec3 center, float radius, float angle, vec2 corner) {
 	float c = cos(angle), s = sin(angle);
-	vec2 turned = vec2(dot(corner, vec2(c, -s)), dot(corner, vec2(s, c))) * radius;
+	// By the radius twice, as GL's Sprite.vs and SoftSprite.vs do (their
+	// axes and their corner both scale by it): a sprite's size is its radius
+	// squared, which is what every caller's radius is chosen for
+	vec2 turned = vec2(dot(corner, vec2(c, -s)), dot(corner, vec2(s, c))) * (radius * radius);
 	return center + spriteView.right.xyz * turned.x + spriteView.up.xyz * turned.y;
 }
 
