@@ -196,6 +196,12 @@ namespace spades {
 			Vector3 color;
 		};
 
+		/**
+		 * Besides the backends, two classes wrap a renderer and must handle every
+		 * method: ScaledRenderer forwards it, scaled where it is 2D;
+		 * SandboxedRenderer (ClientPlayer.cpp) forwards or forbids it. Keep methods
+		 * pure, so a new one can't be left out of them unnoticed.
+		 */
 		class IRenderer : public RefCountedObject {
 		protected:
 			virtual ~IRenderer() {}
@@ -214,16 +220,17 @@ namespace spades {
 			 * and `RegisterImage`. This method is merely a hint - the
 			 * implementation may partially or completely ignore the request.
 			 */
-			virtual void ClearCache() {}
+			virtual void ClearCache() = 0;
 
 			virtual Handle<IImage> CreateImage(Bitmap&) = 0;
 			/**
 			 * Like CreateImage, without a mipmap chain: when drawn smaller than its
 			 * size it is sampled from the full image, never from a blurrier
 			 * downsampled copy. For images prepared at a size close to their drawn
-			 * one (see Quake3Font). Defaults to CreateImage.
+			 * one (see Quake3Font). A backend that makes no mipmaps implements it
+			 * as CreateImage.
 			 */
-			virtual Handle<IImage> CreateImageWithoutMipmaps(Bitmap& bmp) { return CreateImage(bmp); }
+			virtual Handle<IImage> CreateImageWithoutMipmaps(Bitmap&) = 0;
 			virtual Handle<IModel> CreateModel(VoxelModel&) = 0;
 
 			/**
@@ -317,13 +324,12 @@ namespace spades {
 			 * behind it instead of a solid color.
 			 *
 			 * This isn't guaranteed to be supported by every renderer
-			 * backend (e.g. it requires a stencil buffer); the default
-			 * implementation is a no-op, meaning the circular clip is
-			 * simply skipped on backends that don't override it. Calls
-			 * cannot be nested.
+			 * backend (e.g. it requires a stencil buffer); a backend that
+			 * can't implements it as a no-op, so the circular clip is
+			 * simply skipped. Calls cannot be nested.
 			 */
-			virtual void BeginClippingCircle(const Vector2& center, float radius) {}
-			virtual void EndClippingCircle() {}
+			virtual void BeginClippingCircle(const Vector2& center, float radius) = 0;
+			virtual void EndClippingCircle() = 0;
 
 			/**
 			 * Restricts subsequent 2D drawing to an axis-aligned rectangular
@@ -334,35 +340,35 @@ namespace spades {
 			 * window's edges.
 			 *
 			 * Like `BeginClippingCircle()`, this isn't guaranteed to be
-			 * supported by every renderer backend; the default
-			 * implementation is a no-op. Calls cannot be nested, and cannot
+			 * supported by every renderer backend; a backend that can't
+			 * implements it as a no-op. Calls cannot be nested, and cannot
 			 * be mixed with `BeginClippingCircle()`.
 			 */
-			virtual void BeginClippingRect(const AABB2& outRect) {}
-			virtual void EndClippingRect() {}
+			virtual void BeginClippingRect(const AABB2& outRect) = 0;
+			virtual void EndClippingRect() = 0;
 
 			/**
 			 * Draws a model onto the screen. The projection is orthographic, so the model's size
 			 * does not depend on the field of view.
 			 *
-			 * Must not be called between `StartScene` and `EndScene`. Renderer backends
-			 * that do not implement it draw nothing.
+			 * Must not be called between `StartScene` and `EndScene`. A backend that
+			 * can't draw one implements it as a no-op.
 			 */
-			virtual void DrawModelOverlay(IModel&, const ModelOverlayParam&) {}
+			virtual void DrawModelOverlay(IModel&, const ModelOverlayParam&) = 0;
 
 			/**
 			 * Returns whether this renderer backend is the software
 			 * renderer. Used to skip features not yet supported by
 			 * SWRenderer (e.g. long sprites, circle/rect clipping).
 			 */
-			virtual bool IsRendererSW() const { return false; }
+			virtual bool IsRendererSW() const = 0;
 
 			/**
 			 * Window units per 2D drawing unit: how much the UI is scaled up
-			 * (ScaledRenderer), 1 otherwise. Window units are those of mouse input,
-			 * so a mouse position divides by it to become a 2D position.
+			 * (ScaledRenderer), 1 for a backend. Window units are those of mouse
+			 * input, so a mouse position divides by it to become a 2D position.
 			 */
-			virtual float UIScale() { return 1.0F; }
+			virtual float UIScale() = 0;
 
 			/**
 			 * Describes the backend, for the debug screen. The default implementation only
