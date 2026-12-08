@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 /*
  Copyright (c) 2013 Fran6nd
@@ -47,32 +48,15 @@ layout(location = 5) out float v_surfaceHeight;
 // Wave texture array for displacement
 layout(binding = 8) uniform sampler2DArray waveTextureArray;
 
+#include "WaterSurface.glsl"
+
 // Fog computation from OpenGL Fog.vs
 vec4 ComputeFogDensity(float poweredLength) {
 	return vec4(min(poweredLength / (waterMat.fogDistance * waterMat.fogDistance), 1.0));
 }
 
 vec3 DisplaceWater(vec2 worldPos) {
-	vec4 waveCoord = worldPos.xyxy * vec4(vec2(0.08), vec2(0.15704))
-		+ vec4(0.0, 0.0, 0.754, 0.1315);
-
-	vec2 waveCoord2 = worldPos.xy * 0.02344 + vec2(0.154, 0.7315);
-
-	float wave = textureLod(waveTextureArray, vec3(waveCoord.xy, 0.0), 0.0).w;
-	float disp = mix(-0.1, 0.1, wave) * 0.4;
-
-	float wave2 = textureLod(waveTextureArray, vec3(waveCoord.zw, 1.0), 0.0).w;
-	disp += mix(-0.1, 0.1, wave2) * 0.2;
-
-	float wave3 = textureLod(waveTextureArray, vec3(waveCoord2.xy, 2.0), 0.0).w;
-	disp += mix(-0.1, 0.1, wave3) * 2.5;
-
-	float waveSmoothed1 = textureLod(waveTextureArray, vec3(waveCoord2.xy, 2.0), 4.0).w;
-	float waveSmoothed2 = textureLod(waveTextureArray, vec3(waveCoord2.xy + vec2(1.0 / 16.0, 0.0), 2.0), 3.0).w;
-	float waveSmoothed3 = textureLod(waveTextureArray, vec3(waveCoord2.xy + vec2(0.0, 1.0 / 16.0), 2.0), 3.0).w;
-	vec2 dispHorz = vec2(waveSmoothed2 - waveSmoothed1, waveSmoothed3 - waveSmoothed1) * -16.0;
-
-	return vec3(dispHorz, disp * 4.0);
+	return WaterDisplacement2(waveTextureArray, worldPos);
 }
 
 void main() {

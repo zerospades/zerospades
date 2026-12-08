@@ -2625,11 +2625,8 @@ namespace spades {
 				modelRenderer->RenderSunlightPass(commandBuffer, false);
 			}
 
-			// Outlines are rendered later as a screen-space cavity post-process
-			// pass (see PP-6 below). The per-renderer wireframe / inverted-hull
-			// approaches were retired because they either flicker on MoltenVK
-			// (line rasterisation), need unsupported features (geom shader), or
-			// leave visible seams at voxel corners (inverted hull).
+			// The outlines are drawn from the depth once this pass is over (see
+			// VulkanCavityOutlineFilter), before the water and the sprites.
 
 			// Ghost model pass: depth prepass then semi-transparent color pass
 		if (modelRenderer) {
@@ -2658,8 +2655,13 @@ namespace spades {
 			// When the water pass will run, defer them to it (same render pass, the
 			// pipelines are render-pass-compatible); otherwise draw them here.
 			const bool willRenderWater = WaterWanted(1) && waterRenderer && framebufferManager;
+			// The outlines go over the opaque scene alone, in a pass of their own
+			// between it and the water pass: the transparent overlays then wait for
+			// a pass after them, the water's or one like it.
+			const bool drawOutlines = OutlinesWanted() && cavityOutlineFilter;
+			const bool deferOverlays = willRenderWater || drawOutlines;
 
-			if (!willRenderWater) {
+			if (!deferOverlays) {
 				// Ahead of the transparent overlays, as in GL, so smoke and tracers
 				// stay on top of a reveal rather than under it.
 				RenderXRayPass(commandBuffer);
@@ -2766,11 +2768,60 @@ namespace spades {
 			// Clear transparent buffers once they've been drawn. Non-soft particles
 			// drawn in the offscreen pass (no water) are cleared here; soft particles
 			// and the water-deferred buffers are cleared after they're drawn below.
-			if (spriteRenderer && !useSoftParticles && !willRenderWater) {
+			if (spriteRenderer && !useSoftParticles && !deferOverlays) {
 				spriteRenderer->Clear();
 			}
-			if (longSpriteRenderer && !willRenderWater) {
+			if (longSpriteRenderer && !deferOverlays) {
 				longSpriteRenderer->Clear();
+			}
+
+			// The outlines, as GL draws them with the opaque scene: before the
+			// water and every sprite, so none of those is outlined or crossed by
+			// one. Colour back to an attachment for the colour-only pass; the
+			// depth and stencil they read are the copies or resolves made above.
+			if (drawOutlines) {
+				cavityOutlineFilter->Prepare(commandBuffer);
+
+				VkImageMemoryBarrier toColor{};
+				toColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+				toColor.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				toColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				toColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				toColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				toColor.image = offscreenColor->GetImage();
+				toColor.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+				toColor.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+				toColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+				                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+				vkCmdPipelineBarrier(commandBuffer,
+					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+					0, 0, nullptr, 0, nullptr, 1, &toColor);
+
+				VkRenderPassBeginInfo outlinePassInfo{};
+				outlinePassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+				outlinePassInfo.renderPass = framebufferManager->GetSpriteRenderPass();
+				outlinePassInfo.framebuffer = framebufferManager->GetSpriteFramebuffer();
+				outlinePassInfo.renderArea.extent = {static_cast<uint32_t>(renderWidth),
+				                                     static_cast<uint32_t>(renderHeight)};
+				vkCmdBeginRenderPass(commandBuffer, &outlinePassInfo, VK_SUBPASS_CONTENTS_INLINE);
+				// The cut at the water follows its waves where it has any
+				const bool waves = willRenderWater && (int)settings.r_water >= 2;
+				cavityOutlineFilter->Draw(commandBuffer,
+				                          waves ? waterRenderer->GetWaveImageArray() : nullptr,
+				                          (int)settings.r_water);
+				vkCmdEndRenderPass(commandBuffer);
+
+				VkImageMemoryBarrier toRead = toColor;
+				toRead.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				toRead.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+				toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT |
+				                       VK_ACCESS_TRANSFER_READ_BIT;
+				vkCmdPipelineBarrier(commandBuffer,
+					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+					0, 0, nullptr, 0, nullptr, 1, &toRead);
 			}
 
 			// Water works under MSAA: the screen-copy / mirror paths resolve the
@@ -2786,7 +2837,9 @@ namespace spades {
 				framebufferManager->CopySceneForWaterSampling(commandBuffer);
 			}
 
-			if (waterEnabled) {
+			// The water's pass, or, without water, one like it for the transparent
+			// overlays the outlines deferred
+			if (waterEnabled || deferOverlays) {
 
 				// Transition renderColorImage and renderDepthImage back to COLOR_ATTACHMENT_OPTIMAL
 				// for water rendering
@@ -2835,7 +2888,8 @@ namespace spades {
 				waterRenderPassInfo.pClearValues = nullptr;
 
 				vkCmdBeginRenderPass(commandBuffer, &waterRenderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-				waterRenderer->RenderSunlightPass(commandBuffer);
+				if (waterEnabled)
+					waterRenderer->RenderSunlightPass(commandBuffer);
 
 				// Deferred transparent stage (see the offscreen pass): long sprites
 				// (tracers + reflex reticle), non-soft particles and debug lines are
@@ -3104,18 +3158,6 @@ namespace spades {
 					                            intensity, def.radialBlur))
 						advanceChain();
 				}
-			}
-
-			// Screen-space cavity / silhouette outline. GL draws its outlines into
-			// the scene, so every filter after this one, temporal AA first, takes
-			// them as part of it: drawn after temporal AA, the outlines would follow
-			// the jittered depth's edges from frame to frame and crawl. Reads the
-			// offscreen depth attachment that the fog / soft-particle path already
-			// transitions to SHADER_READ_ONLY above; takes its own distance fade so
-			// it works whether or not the fog filter is enabled / correct.
-			if (OutlinesWanted() && cavityOutlineFilter && currentInput && currentOutput) {
-				cavityOutlineFilter->Filter(commandBuffer, currentInput, currentOutput);
-				advanceChain();
 			}
 
 			// Temporal AA, after the camera blur and before the bloom as in GL

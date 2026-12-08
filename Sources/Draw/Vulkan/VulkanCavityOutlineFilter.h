@@ -24,99 +24,79 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "VulkanFramesInFlight.h"
-#include "VulkanPostProcessFilter.h"
+#include <Core/RefCountedObject.h>
 
 namespace spades {
+	namespace gui {
+		class SDLVulkanDevice;
+	}
 	namespace draw {
+		class VulkanRenderer;
+		class VulkanImage;
 
-		// Screen-space cavity / silhouette outline filter.
+		// The scene's outlines, from its depth.
 		//
-		// One fullscreen post-process pass that detects edges by
-		// sampling the offscreen depth buffer at the centre and four
-		// cardinal neighbours, reconstructing world-space positions
-		// from each tap, and measuring how far the neighbours fall
-		// from the local surface plane at the centre. Where that
-		// out-of-plane distance is large compared to the typical
-		// pixel-to-pixel tangent length (i.e. there is a depth
-		// discontinuity), a black overlay is composited over the
-		// input colour image with an alpha that fades smoothly into
-		// the haze using fogDistance. An edge belongs to the surface on
-		// its near side, and is left out where that surface draws no
-		// outline (kStencilBitNoOutline, VulkanSceneStencil.h), as GL
-		// leaves out such a model's.
+		// One fullscreen draw that finds the edges by sampling the depth at
+		// the centre and its four neighbours: where the Laplacian of the
+		// linear depth is large next to the nearest of them, the scene is
+		// darkened towards black, fading into the haze with the fog
+		// distance. An edge belongs to the surface on its near side, and is
+		// left out where that surface draws no outline (kStencilBitNoOutline,
+		// VulkanSceneStencil.h), as GL leaves out such a model's, or lies at
+		// or below the water's surface.
 		//
-		// This replaces the per-renderer outline machinery (map +
-		// model wireframe / inverted-hull). Why:
+		// It is drawn as GL draws its outlines, with the opaque scene: right
+		// after it, before the water and every sprite, so that none of those
+		// is outlined or crossed by an outline. It blends black over the
+		// scene's colour in a colour-only pass of the scene
+		// (VulkanFramebufferManager::GetSpriteRenderPass), reading the depth
+		// and stencil copied or resolved for sampling once the opaque scene
+		// is drawn.
 		//
-		//   * wideLines + POLYGON_MODE_LINE: wideLines is unsupported
-		//     on MoltenVK, and Metal's line-rasterisation shim
-		//     flickers at silhouettes.
-		//   * Inverted-hull extrusion: voxel meshes have per-face
-		//     vertex copies pushed in different directions at shared
-		//     corners — leaves visible seams on every cube corner.
-		//   * Geometry-shader extrusion: geometryShader is
-		//     unsupported on MoltenVK at all.
-		//
-		// Cost is O(pixels) — independent of voxel count — and the
-		// implementation is just a fragment shader sampling a 2D
-		// image, so it works on every Vulkan implementation including
-		// MoltenVK.
+		// Why from the depth rather than GL's lines: wide lines are
+		// unsupported on MoltenVK and Metal's line rasterisation flickers at
+		// silhouettes; an inverted hull leaves seams at every voxel corner;
+		// geometry shaders are unsupported on MoltenVK.
 		//
 		// Descriptor bindings (set 0):
-		//   0 — colour input  (combined sampler, SHADER_READ_ONLY)
-		//   1 — depth         (combined sampler, SHADER_READ_ONLY,
-		//                      depth aspect)
-		//   2 — stencil       (combined sampler, SHADER_READ_ONLY,
-		//                      the scene's resolved R8_UINT stencil)
-		//
-		// Filter(cmd, input, output): input must be in
-		// SHADER_READ_ONLY_OPTIMAL; output ends in
-		// SHADER_READ_ONLY_OPTIMAL. The depth and stencil images must
-		// also be in SHADER_READ_ONLY_OPTIMAL on entry, the stencil
-		// copied or resolved once the scene is drawn
-		// (VulkanFramebufferManager::GetResolvedStencilImage).
-		class VulkanCavityOutlineFilter : public VulkanPostProcessFilter {
-
-			VkFormat colorFormat;
-			VkSampler colorSampler; // linear, clamp-to-edge
-
-			VkRenderPass ppRenderPass;
+		//   0 — depth   (combined sampler, SHADER_READ_ONLY, the resolved R32F depth)
+		//   1 — stencil (combined sampler, SHADER_READ_ONLY, the resolved R8_UINT stencil)
+		//   2 — waves   (combined sampler, SHADER_READ_ONLY, VulkanWaterRenderer's wave
+		//                array, or a placeholder never read without waves)
+		class VulkanCavityOutlineFilter {
+			VulkanRenderer& renderer;
+			Handle<gui::SDLVulkanDevice> device;
 
 			static constexpr uint32_t kNumBindings = 3;
-			VkDescriptorSetLayout texturesDSL; // bindings 0, 1, 2
+			/** Bound for the waves where there are none: two layers, to be an array */
+			Handle<VulkanImage> noWaves;
+			bool noWavesReady = false;
+			VkDescriptorSetLayout texturesDSL = VK_NULL_HANDLE;
 
-			VkPipelineLayout cavityLayout;
-			VkPipeline       cavityPipeline;
+			VkPipelineLayout cavityLayout = VK_NULL_HANDLE;
+			VkPipeline       cavityPipeline = VK_NULL_HANDLE;
 
 			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
 			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
 
-			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
 			void InitDescriptorPools();
 
 			VkShaderModule LoadSPIRV(const char* path);
 
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-
-			VkDescriptorSet BindTextures(int         frameSlot,
-			                             VkImageView colorView,
-			                             VkImageView depthView,
-			                             VkSampler   depthSampler,
-			                             VkImageView stencilView,
-			                             VkSampler   stencilSampler);
-
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanCavityOutlineFilter(VulkanRenderer& renderer);
 			~VulkanCavityOutlineFilter();
 
-			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			VulkanCavityOutlineFilter(const VulkanCavityOutlineFilter&) = delete;
+			VulkanCavityOutlineFilter& operator=(const VulkanCavityOutlineFilter&) = delete;
+
+			/** Readies what the outlines read; outside a render pass, before Draw */
+			void Prepare(VkCommandBuffer cmd);
+			/** Draws the outlines in the scene's colour-only pass, begun. The water
+			 * cut follows the waves of `waves` (r_water 2 or 3), if any. */
+			void Draw(VkCommandBuffer cmd, VulkanImage* waves, int waveLevel);
 		};
 
 	} // namespace draw

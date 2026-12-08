@@ -75,6 +75,10 @@ namespace spades {
 			              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
 
 		public:
+			/** The waves' heights under r_water 2 and 3, read in SHADER_READ_ONLY
+			 * once UploadWaveTextures is recorded; null at the lower levels */
+			VulkanImage* GetWaveImageArray() const { return waveImageArray.GetPointerOrNull(); }
+
 			VulkanWaterRenderer(VulkanRenderer& r, client::GameMap* map);
 			~VulkanWaterRenderer();
 
