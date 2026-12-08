@@ -221,7 +221,11 @@ if(USE_VULKAN)
 		message(FATAL_ERROR "glslangValidator not found - required for Vulkan shader compilation. Install the Vulkan SDK or glslang package.")
 	endif()
 
-	# Find spirv-cross for shader reflection (optional)
+	# spirv-cross builds each program's descriptor set layout from its shaders.
+	# Without it every layout is empty, and the first descriptor write runs off
+	# the end of the set inside the driver (a crash at the main menu), so the
+	# Vulkan renderer can't be built without it.
+	set(SPIRV_CROSS_MISSING_MESSAGE "spirv-cross not found - required by the Vulkan renderer for shader reflection. Install the Vulkan SDK or your distribution's spirv-cross package (Arch: spirv-cross), or pass -D SPIRV_CROSS_LIBRARY=... -D SPIRV_CROSS_INCLUDE_DIR=...")
 	if(USE_VCPKG)
 		find_package(spirv_cross_core CONFIG QUIET)
 		if(spirv_cross_core_FOUND)
@@ -229,8 +233,7 @@ if(USE_VULKAN)
 			set(HAVE_SPIRV_CROSS TRUE)
 			message(STATUS "spirv-cross library found (vcpkg)")
 		else()
-			set(HAVE_SPIRV_CROSS FALSE)
-			message(STATUS "spirv-cross library not found - shader reflection disabled")
+			message(FATAL_ERROR "${SPIRV_CROSS_MISSING_MESSAGE}")
 		endif()
 	else()
 		find_library(SPIRV_CROSS_LIBRARY NAMES spirv-cross-core
@@ -243,8 +246,7 @@ if(USE_VULKAN)
 			set(SPIRV_CROSS_LIBRARIES ${SPIRV_CROSS_LIBRARY})
 			set(HAVE_SPIRV_CROSS TRUE)
 		else()
-			message(STATUS "spirv-cross library not found - shader reflection disabled")
-			set(HAVE_SPIRV_CROSS FALSE)
+			message(FATAL_ERROR "${SPIRV_CROSS_MISSING_MESSAGE}")
 		endif()
 	endif()
 endif()
