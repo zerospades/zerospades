@@ -41,20 +41,10 @@
 #include <Core/Settings.h>
 #include <Core/Thread.h>
 #include <Gui/ServerListMerge.h>
+#include <Gui/ServerLists.h>
 #include <Gui/Utils/LanDiscovery.h>
 #include <Gui/Utils/PingTester.h>
 #include <ZeroSpades.h>
-
-DEFINE_SPADES_SETTING(cl_serverListUrl, "http://services.buildandshoot.com/serverlist.json");
-DEFINE_SPADES_SETTING(cl_serverListUrlFallback, "https://checkpoint.aos.coffee/serverlist.json");
-// The player's own server lists, separated by spaces, merged with the known ones
-// below. Prefixed `zs` because the client shares SPConfig.cfg with OpenSpades.
-DEFINE_SPADES_SETTING(cl_zsServerListUrls, "");
-// Server lists not to download, separated by spaces, known ones included.
-DEFINE_SPADES_SETTING(cl_zsServerListsExcluded, "");
-// Set once a custom cl_serverListUrl / cl_serverListUrlFallback was copied into
-// cl_zsServerListUrls, so a list the player then removes stays removed.
-DEFINE_SPADES_SETTING(cl_zsServerListsMigrated, "0");
 
 namespace spades {
 	extern std::string g_pendingMapName;
@@ -69,137 +59,6 @@ namespace spades {
 		struct CURLMultiDeleter {
 			void operator()(CURLM* ptr) const { curl_multi_cleanup(ptr); }
 		};
-
-		/**
-		 * Every server list known to be live, always merged. A list is added here
-		 * rather than to a setting's default: settings are saved with their value,
-		 * so a new default would never reach players who already have a config.
-		 * Earlier entries win ties when lists disagree (see `MergeServerLists`), so
-		 * lists served over HTTPS come first: a tampered plain-HTTP response cannot
-		 * then rename a server or change the game version used to join it.
-		 */
-		struct KnownServerList {
-			const char* url;
-			const char* name; // shown in the server list filter
-		};
-		constexpr KnownServerList kKnownServerLists[] = {
-		  // A mirror of Build and Shoot's, over HTTPS.
-		  {"https://checkpoint.aos.coffee/serverlist.json", "aos.coffee"},
-		  // Build and Shoot's master; caps capacity at 32. Plain HTTP only.
-		  {"http://services.buildandshoot.com/serverlist.json", "Build and Shoot"},
-		  // LSd's author's master, which LSd servers announce to; reports real
-		  // capacity, up to 254 players.
-		  {"https://66.135.15.57/serverlist.json", "LSd"},
-		};
-
-		bool IsKnownServerList(const std::string& url) {
-			for (const KnownServerList& known : kKnownServerLists) {
-				if (url == known.url)
-					return true;
-			}
-			return false;
-		}
-
-		/**
-		 * The short name of a server list: its own for a known list, its host
-		 * otherwise. When another list would get the same name, more of the URL is
-		 * kept (without, then with, its scheme), so no two lists share a name.
-		 */
-		std::string ServerListName(const std::string& url, const std::vector<std::string>& urls) {
-			for (const KnownServerList& known : kKnownServerLists) {
-				if (url == known.url)
-					return known.name;
-			}
-			auto withoutScheme = [](const std::string& u) {
-				std::size_t p = u.find("://");
-				return p == std::string::npos ? u : u.substr(p + 3);
-			};
-			auto host = [&](const std::string& u) {
-				std::string rest = withoutScheme(u);
-				return rest.substr(0, rest.find('/'));
-			};
-			auto clashes = [&](auto name) {
-				for (const std::string& other : urls) {
-					if (other != url && name(other) == name(url))
-						return true;
-				}
-				return false;
-			};
-			if (!clashes(host))
-				return host(url);
-			if (!clashes(withoutScheme))
-				return withoutScheme(url);
-			return url;
-		}
-
-		/**
-		 * Copies, once, a custom list set in the settings inherited from
-		 * OpenSpades (`cl_serverListUrl`, `cl_serverListUrlFallback`) into the
-		 * player's own lists, where Preferences shows it and it can be removed.
-		 * The inherited settings are left as they are, since OpenSpades reads
-		 * them from the same file, and are not read again.
-		 */
-		void MigrateInheritedServerListSettings() {
-			if (static_cast<bool>(cl_zsServerListsMigrated))
-				return;
-
-			std::string own = cl_zsServerListUrls.CString();
-			std::vector<std::string> ownUrls;
-			{
-				std::istringstream in(own);
-				std::string url;
-				while (in >> url)
-					ownUrls.push_back(url);
-			}
-			for (const char* setting :
-			     {cl_serverListUrl.CString(), cl_serverListUrlFallback.CString()}) {
-				std::istringstream in(setting);
-				std::string url;
-				while (in >> url) {
-					if (IsKnownServerList(url) ||
-					    std::find(ownUrls.begin(), ownUrls.end(), url) != ownUrls.end())
-						continue;
-					SPLog("Server lists: keeping %s, set in an older setting, as your own list",
-					      url.c_str());
-					ownUrls.push_back(url);
-					own += own.empty() ? url : " " + url;
-				}
-			}
-			cl_zsServerListUrls = own;
-			cl_zsServerListsMigrated = 1;
-		}
-
-		/**
-		 * Every server list to merge: the known ones, then the player's own, split
-		 * on spaces, without empty entries, duplicates or excluded lists. Call on
-		 * the UI thread: it reads and may write settings.
-		 */
-		std::vector<std::string> ServerListUrls() {
-			MigrateInheritedServerListSettings();
-
-			std::vector<std::string> excluded;
-			{
-				std::istringstream in(cl_zsServerListsExcluded.CString());
-				std::string url;
-				while (in >> url)
-					excluded.push_back(url);
-			}
-
-			std::vector<std::string> urls;
-			auto add = [&](const char* text) {
-				std::istringstream in(text);
-				std::string url;
-				while (in >> url) {
-					if (std::find(urls.begin(), urls.end(), url) == urls.end() &&
-					    std::find(excluded.begin(), excluded.end(), url) == excluded.end())
-						urls.push_back(url);
-				}
-			};
-			for (const KnownServerList& known : kKnownServerLists)
-				add(known.url);
-			add(cl_zsServerListUrls.CString());
-			return urls;
-		}
 	} // namespace
 
 	class ServerItem {
@@ -378,7 +237,7 @@ namespace spades {
 
 		public:
 			ServerListQuery(MainScreenHelper* owner)
-			    : owner{owner}, favorites{owner->favorites}, urls{ServerListUrls()} {}
+			    : owner{owner}, favorites{owner->favorites}, urls{GetEnabledServerListUrls()} {}
 
 			void Run() override {
 				try {
@@ -388,11 +247,14 @@ namespace spades {
 						sources.back()->url = std::move(url);
 					}
 
+					// LAN servers are still found; see `MainScreenHelper::Update`.
+					if (sources.empty())
+						SPRaise("No server list is turned on.");
+
 					FetchAll(sources);
 
 					// Merge whatever answered; fail only if nothing did.
 					std::vector<Json::Value> lists;
-					std::vector<std::string> listUrls; // parallel to `lists`
 					std::string firstError;
 					for (auto& source : sources) {
 						std::string error;
@@ -424,7 +286,6 @@ namespace spades {
 						SPLog("Server list %s: %u servers", source->url.c_str(),
 						      static_cast<unsigned>(root.size()));
 						lists.push_back(std::move(root));
-						listUrls.push_back(source->url);
 					}
 					if (lists.empty())
 						SPRaise("%s", firstError.c_str());
@@ -436,27 +297,14 @@ namespace spades {
 					      static_cast<unsigned>(merged.size()));
 
 					auto resp = stmp::make_unique<MainScreenServerList>();
-					for (const std::string& url : listUrls)
-						resp->sources.push_back({url, ServerListName(url, listUrls)});
 					for (const Json::Value& obj : merged) {
 						std::unique_ptr<ServerItem> srv{ServerItem::Create(obj)};
-						if (!srv)
-							continue;
-						Handle<MainScreenServerItem> item{
-						  new MainScreenServerItem(srv.get(),
-						                           favorites.count(srv->GetAddress()) >= 1),
-						  false};
-						// Written by MergeServerLists, so the types are known.
-						std::vector<MainScreenServerListReport> itemSources;
-						for (const Json::Value& report : obj["sources"]) {
-							const int i = report["list"].asInt();
-							if (i >= 0 && i < static_cast<int>(listUrls.size()))
-								itemSources.push_back({listUrls[i],
-								                       report["players_current"].asInt(),
-								                       report["players_max"].asInt()});
+						if (srv) {
+							resp->list.emplace_back(
+							  new MainScreenServerItem(srv.get(),
+							                           favorites.count(srv->GetAddress()) >= 1),
+							  false);
 						}
-						item->SetSources(std::move(itemSources));
-						resp->list.push_back(std::move(item));
 					}
 					ReturnResult(std::move(resp));
 				} catch (std::exception &ex) {
@@ -639,24 +487,13 @@ namespace spades {
 		}
 
 		std::vector<Handle<MainScreenServerItem>>
-		MainScreenHelper::GetServerList(const std::string& sortKey, bool descending,
-		                                const std::string& listUrl) {
+		MainScreenHelper::GetServerList(const std::string& sortKey, bool descending) {
 			if (result == NULL) {
 				return {};
 			}
 
 			using Item = const Handle<MainScreenServerItem> &;
-			// One list's view: copies that list's player counts, sorted apart so
-			// the shared list keeps the highest counts.
-			std::vector<Handle<MainScreenServerItem>> listView;
-			if (!listUrl.empty()) {
-				for (const Handle<MainScreenServerItem>& item : result->list) {
-					if (const MainScreenServerListReport* report = item->GetReport(listUrl))
-						listView.emplace_back(new MainScreenServerItem(*item, *report), false);
-				}
-			}
-			std::vector<Handle<MainScreenServerItem>>& lst =
-			  listUrl.empty() ? result->list : listView;
+			std::vector<Handle<MainScreenServerItem>> &lst = result->list;
 			if (lst.empty())
 				return {};
 
@@ -786,12 +623,6 @@ namespace spades {
 			return result->message;
 		}
 
-		std::vector<MainScreenServerListSource> MainScreenHelper::GetServerListSources() {
-			if (result == NULL)
-				return {};
-			return result->sources;
-		}
-
 		std::vector<std::string> MainScreenHelper::GetDemoList() {
 			return client::DemoRecorder::ListRecordings();
 		}
@@ -850,22 +681,6 @@ namespace spades {
 			numPlayers = item->GetNumPlayers();
 			maxPlayers = item->GetMaxNumPlayers();
 			this->favorite = favorite;
-		}
-
-		MainScreenServerItem::MainScreenServerItem(const MainScreenServerItem& base,
-		                                           const MainScreenServerListReport& report)
-		    : name(base.name),
-		      address(base.address),
-		      mapName(base.mapName),
-		      gameMode(base.gameMode),
-		      country(base.country),
-		      protocol(base.protocol),
-		      ping(base.ping),
-		      numPlayers(report.numPlayers),
-		      maxPlayers(report.maxPlayers),
-		      favorite(base.favorite),
-		      sources{report} {
-			SPADES_MARK_FUNCTION();
 		}
 
 		MainScreenServerItem::~MainScreenServerItem() { SPADES_MARK_FUNCTION(); }

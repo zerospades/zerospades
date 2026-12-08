@@ -59,6 +59,7 @@
 #include <Gui/AutomationOptions.h>
 #include <Gui/ConsoleScreen.h>
 #include <Gui/ModsScreenHelper.h>
+#include <Gui/ServerLists.h>
 #include <Gui/StartupScreen.h>
 #include <Gui/FileTypeRegistration.h>
 #include <Gui/DocumentTypes.h>
@@ -734,6 +735,10 @@ int main(int argc, char** argv) {
 				      ov.first.c_str(), ov.second.c_str());
 			}
 		}
+
+		// What a newer version than any before brings to this configuration,
+		// after the overrides, so that it reads the settings as overridden.
+		spades::gui::RunVersionMigrations();
 
 		// record the absolute executable path (overwrites any stale value from
 		// a previous launch, then gets flushed back to the config at shutdown).
