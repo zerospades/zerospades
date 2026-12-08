@@ -459,7 +459,9 @@ namespace spades {
 
 			Matrix4 mat = sceneDef.ToOpenGLProjectionMatrix();
 
-			if (settings.r_temporalAA && temporalAAFilter) {
+			// A still image is not jittered: the jitter differs from frame to frame
+			// and only the temporal filter, which it skips, takes it back out.
+			if (settings.r_temporalAA && temporalAAFilter && !sceneDef.stillImage) {
 				float jitterX = 1.0F / GetRenderWidth();
 				float jitterY = 1.0F / GetRenderHeight();
 				Vector2 jitter = temporalAAFilter->GetProjectionMatrixJitter();
@@ -952,10 +954,11 @@ namespace spades {
 
 			GLProfiler::Context pRoot(*profiler, "EndScene");
 
+			// No time passes in a still image: nothing adapts to it or moves on.
 			float dt = (float)(sceneDef.time - lastTime) / 1000.0F;
 			if (dt > 0.1F)
 				dt = 0.1F;
-			if (dt < 0.0F)
+			if (dt < 0.0F || sceneDef.stillImage)
 				dt = 0.0F;
 
 			duringSceneRendering = false;
@@ -1092,7 +1095,7 @@ namespace spades {
 			}
 
 			// render non-mirrored scene
-			bgCol = GetFogColorForSolidPass();
+			bgCol = sceneDef.backdrop ? *sceneDef.backdrop : GetFogColorForSolidPass();
 			if (settings.r_hdr)
 				bgCol *= bgCol;	 // linearlize
 
@@ -1198,8 +1201,14 @@ namespace spades {
 				device->BlendFunc(IGLDevice::SrcAlpha, IGLDevice::OneMinusSrcAlpha, IGLDevice::Zero,
 								  IGLDevice::One);
 
-				if (settings.r_depthOfField &&
-					(sceneDef.depthOfFieldFocalLength > 0.0F || sceneDef.blurVignette > 0.0F)) {
+				// From here on, a filter that takes a pixel from its neighbours, adds
+				// light across the image, or keeps anything from one frame for the
+				// next is skipped in a still image (see `SceneDefinition::stillImage`);
+				// one that takes each pixel alone runs, holding any state it adapts.
+				const bool stillImage = sceneDef.stillImage;
+
+				if (settings.r_depthOfField && !stillImage &&
+				    (sceneDef.depthOfFieldFocalLength > 0.0F || sceneDef.blurVignette > 0.0F)) {
 					GLProfiler::Context p(*profiler, "Depth of Field");
 					handle = GLDepthOfFieldFilter(*this).Filter(
 					  handle, sceneDef.depthOfFieldFocalLength, sceneDef.blurVignette,
@@ -1207,7 +1216,7 @@ namespace spades {
 					  sceneDef.depthOfFieldFarBlurStrength);
 				}
 
-				if (settings.r_cameraBlur && !sceneDef.denyCameraBlur) {
+				if (settings.r_cameraBlur && !sceneDef.denyCameraBlur && !stillImage) {
 					if (!cameraBlur)
 						cameraBlur = new GLCameraBlurFilter(*this);
 
@@ -1217,7 +1226,7 @@ namespace spades {
 					  handle, std::min(settings.r_cameraBlur * 0.2F, 1.0F), sceneDef.radialBlur);
 				}
 
-				if (settings.r_temporalAA) {
+				if (settings.r_temporalAA && !stillImage) {
 					if (!temporalAAFilter)
 						temporalAAFilter.reset(new GLTemporalAAFilter(*this));
 
@@ -1225,24 +1234,24 @@ namespace spades {
 					handle = temporalAAFilter->Filter(handle, settings.r_fxaa);
 				}
 
-				if (settings.r_bloom) {
+				if (settings.r_bloom && !stillImage) {
 					GLProfiler::Context p(*profiler, "Bloom");
 					handle = lensDustFilter->Filter(handle);
 				}
 
 				// Do r_fxaa before lens filter so that color aberration looks nice.
-				if (settings.r_fxaa) {
+				if (settings.r_fxaa && !stillImage) {
 					GLProfiler::Context p(*profiler, "FXAA");
 					handle = GLFXAAFilter(*this).Filter(handle);
 				}
 
-				if (settings.r_lensFlare) {
+				if (settings.r_lensFlare && !stillImage) {
 					GLProfiler::Context p(*profiler, "Lens Flare");
 					device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
 					GLLensFlareFilter(*this).Draw();
 				}
 
-				if (settings.r_lensFlare && settings.r_lensFlareDynamic) {
+				if (settings.r_lensFlare && settings.r_lensFlareDynamic && !stillImage) {
 					GLProfiler::Context p(*profiler, "Dynamic Light Lens Flare");
 					GLLensFlareFilter lensFlareRenderer(*this);
 					device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
@@ -1285,6 +1294,7 @@ namespace spades {
 
 				if (settings.r_hdr) {
 					GLProfiler::Context p(*profiler, "Auto Exposure and Gamma Correction");
+					// At no time passed (a still image's `dt`) the exposure holds.
 					handle = autoExposureFilter->Filter(handle, dt);
 				}
 
@@ -1313,7 +1323,8 @@ namespace spades {
 					handle = GLColorCorrectionFilter(*this).Filter(handle, tint * exposure, fogLuminance);
 
 					// update smoothed fog color
-					smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
+					if (!stillImage)
+						smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
 				}
 			}
 
@@ -1325,9 +1336,15 @@ namespace spades {
 			} else if (scaleFilter == 1) {
 				// Bi-linear - trivial
 			} else if (scaleFilter == 2) {
-				// Bi-cubic - non-trivial
-				handle = GLResampleBicubicFilter{*this}.Filter(
-					handle, device->ScreenWidth(), device->ScreenHeight());
+				// Bi-cubic - non-trivial. It softens even a scene it does not
+				// resize, taking each pixel from its neighbours, which a still
+				// image is spared: with nothing to resize, it is left as it is.
+				const bool resizes = GetRenderWidth() != device->ScreenWidth() ||
+				                     GetRenderHeight() != device->ScreenHeight();
+				if (resizes || !sceneDef.stillImage) {
+					handle = GLResampleBicubicFilter{*this}.Filter(handle, device->ScreenWidth(),
+					                                               device->ScreenHeight());
+				}
 				scaleFilter = 0;
 			} else {
 				// I don't know this filter.
@@ -1749,7 +1766,8 @@ namespace spades {
 				imageRenderer->Flush(); // must flush now because handle is released soon
 			}
 
-			lastTime = sceneDef.time;
+			if (!sceneDef.stillImage)
+				lastTime = sceneDef.time;
 
 			// ready for 2d draw of next frame
 			Prepare2DRendering(true);

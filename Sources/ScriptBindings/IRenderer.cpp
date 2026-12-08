@@ -18,6 +18,8 @@
 
  */
 
+#include <type_traits>
+
 #include "ScriptManager.h"
 #include <Client/IRenderer.h>
 #include <Client/SceneDefinition.h>
@@ -329,6 +331,11 @@ namespace spades {
 						r = eng->RegisterObjectType("DynamicLightParam", sizeof(DynamicLightParam),
 						                            asOBJ_VALUE | asOBJ_APP_CLASS_CDAK);
 						manager->CheckError(r);
+						// Registered as plain data, which the script engine copies
+						// and drops byte by byte: every member has to allow that.
+						static_assert(std::is_trivially_copyable<SceneDefinition>::value &&
+						                std::is_trivially_destructible<SceneDefinition>::value,
+						              "SceneDefinition is registered with asOBJ_POD");
 						r = eng->RegisterObjectType("SceneDefinition", sizeof(SceneDefinition),
 						                            asOBJ_VALUE | asOBJ_POD | asOBJ_APP_CLASS_CDAK);
 						manager->CheckError(r);
