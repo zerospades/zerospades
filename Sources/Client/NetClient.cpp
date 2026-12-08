@@ -1237,7 +1237,8 @@ namespace spades {
 					}
 
 					if (savedPlayerTeam[pId] != team) {
-						if (!GetWorld()->IsTeamUnlisted(team))
+						// A player always sees their own join, unlisted team or not.
+						if (pRef.IsLocalPlayer() || !GetWorld()->IsTeamUnlisted(team))
 							client->PlayerJoinedTeam(pRef);
 						savedPlayerTeam[pId] = team;
 					}
