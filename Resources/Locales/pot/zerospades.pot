@@ -2591,8 +2591,9 @@ msgstr ""
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:224
 msgctxt "Preferences"
 msgid ""
-"Size of the menus and HUD. At 100% they are sized for your screen "
-"automatically (twice as large on a 4K screen as on 1080p)."
+"Size of the menus and HUD. At 100% they are sized for your screen's "
+"resolution automatically (twice as large on a 4K screen as on 1080p). Raise it "
+"if text is small on a large 1080p screen."
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:212

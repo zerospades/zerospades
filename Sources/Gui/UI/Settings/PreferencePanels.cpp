@@ -220,8 +220,9 @@ namespace spades {
 				s->committed = [](UIElement& e) { PreferenceView::KeepOpenAcrossRebuild(e); };
 			}
 			l.AddHelp(_Tr("Preferences",
-				"Size of the menus and HUD. At 100% they are sized for your screen "
-				"automatically (twice as large on a 4K screen as on 1080p)."));
+				"Size of the menus and HUD. At 100% they are sized for your screen's "
+				"resolution automatically (twice as large on a 4K screen as on 1080p). "
+				"Raise it if text is small on a large 1080p screen."));
 			l.AddToggleField(_Tr("Preferences", "Hide HUD"), "cg_hideHud");
 			l.AddSliderField(_Tr("Preferences", "HUD Color"), "cg_hudColor", 0, 10, 1,
 			                 HUDColorFormatter());
