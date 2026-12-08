@@ -663,16 +663,16 @@ namespace spades {
 				SPRaise("Failed to create graphics pipeline (error code: %d)", result);
 			}
 
-			// Load the 2D AO atlas (Gfx/AmbientOcclusion.png) once. Same texture
+			// Load the 2D AO atlas (Textures/AmbientOcclusion.png) once. Same texture
 			// GL uses in BasicBlock.fs — 256×256 image of 16×16 precomputed
 			// ambient-occlusion tiles, indexed by per-vertex aoCoord.
 			if (!aoImage) {
-				Handle<client::IImage> img = renderer.RegisterImage("Gfx/AmbientOcclusion.png");
+				Handle<client::IImage> img = renderer.RegisterImage("Textures/AmbientOcclusion.png");
 				VulkanImageWrapper* wrapper = dynamic_cast<VulkanImageWrapper*>(img.GetPointerOrNull());
 				if (wrapper && wrapper->GetVulkanImage()) {
 					aoImage = Handle<VulkanImage>(wrapper->GetVulkanImage());
 				} else {
-					SPLog("Warning: failed to load Gfx/AmbientOcclusion.png for map AO");
+					SPLog("Warning: failed to load Textures/AmbientOcclusion.png for map AO");
 				}
 			}
 
