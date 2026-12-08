@@ -493,10 +493,20 @@ namespace spades {
 			if (enabled == teamsAndScores)
 				return;
 			teamsAndScores = enabled;
+			if (!enabled)
+				return;
 
 			// A team the server never described still needs a colour.
-			for (int t = 2; enabled && t < SpectatorTeamId; t++)
+			for (int t = 2; t < SpectatorTeamId; t++)
 				teams[t].color = MakeIntVector3(128, 128, 128);
+
+			// The server sets every score from here on: what was counted before
+			// is not its own.
+			for (Team& team : teams)
+				team.score = 0;
+			for (PlayerPersistent& pers : playerPersistents)
+				pers.score = 0;
+			scoreTarget = 0;
 		}
 
 		bool World::IsModeFFA() {
