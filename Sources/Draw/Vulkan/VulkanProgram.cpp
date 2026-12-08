@@ -204,8 +204,10 @@ namespace spades {
 			SPLog("Reflected program '%s': %zu uniform blocks, %zu textures, %zu push constant ranges",
 			      name.c_str(), uniformBlocks.size(), textureBindings.size(), pushConstantRanges.size());
 #else
-			// Fallback: No reflection available
-			SPLog("Shader reflection not available for program '%s' (SPIRV-Cross not found)", name.c_str());
+			// Without reflection the set layout would be empty and the first
+			// descriptor write would run off the end of the set in the driver
+			SPRaise("Shader reflection not available for program '%s' (built without SPIRV-Cross)",
+			        name.c_str());
 #endif
 		}
 
