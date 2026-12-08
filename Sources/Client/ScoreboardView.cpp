@@ -50,7 +50,6 @@ namespace spades {
 		static const Vector4 gray = {0.5, 0.5, 0.5, 1};
 		static const Vector4 spectatorIdColor = {210.0F / 255, 210.0F / 255, 210.0F / 255, 1}; // Grey
 		static const Vector4 spectatorTextColor = {220.0F / 255, 220.0F / 255, 0, 1}; // Goldish yellow
-		static const int spectatorTeamId = 255; // Spectators have a team id of 255
 
 		static const float spectatorGap = 4.0F;
 		static const float spectatorRowHeight = 20.0F;
@@ -71,7 +70,7 @@ namespace spades {
 				if (!maybePlayer)
 					continue;
 				Player& player = maybePlayer.value();
-				if (player.GetTeamId() != spectatorTeamId)
+				if (player.GetTeamId() != SPECTATOR_TEAM)
 					continue;
 
 				SpectatorEntry ent;
@@ -126,17 +125,6 @@ namespace spades {
 		}
 
 		ScoreboardView::~ScoreboardView() {}
-
-		// Shortens `str`, whole characters at a time, until it is no wider than `maxWidth`.
-		static std::string FitText(IFont& font, std::string str, float maxWidth) {
-			while (!str.empty() && font.Measure(str).x > maxWidth) {
-				size_t len = str.size() - 1;
-				while (len > 0 && (static_cast<uint8_t>(str[len]) & 0xC0) == 0x80)
-					len--;
-				str.resize(len);
-			}
-			return str;
-		}
 
 		int ScoreboardView::GetTeamScore(int team) const {
 			if (world->HasTeamsAndScores())
@@ -240,7 +228,7 @@ namespace spades {
 
 				// count spectators
 				int teamId = player.GetTeamId();
-				if (teamId == spectatorTeamId) {
+				if (teamId == SPECTATOR_TEAM) {
 					numSpectators++;
 					continue;
 				}
@@ -306,13 +294,13 @@ namespace spades {
 			// draw team name
 			// A name of the Teams packet can be longer than State Data allows.
 			float nameWidth = world->HasTeamsAndScores() ? contentsHalf - 220.0F : sw;
-			str = FitText(font, world->GetTeamName(0), nameWidth);
+			str = font.FitText(world->GetTeamName(0), nameWidth);
 			pos.x = contentsLeft + 120.0F;
 			pos.y = teamBarTop + 5.0F;
 			font.Draw(str, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
 			font.Draw(str, pos, 1.0F, white);
 
-			str = FitText(font, world->GetTeamName(1), nameWidth);
+			str = font.FitText(world->GetTeamName(1), nameWidth);
 			pos.x = contentsRight - font.Measure(str).x - 120.0F;
 			pos.y = teamBarTop + 5.0F;
 			font.Draw(str, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
@@ -389,7 +377,7 @@ namespace spades {
 			// The most teams there is room for, eight across and four down.
 			const size_t maxTeams = 32;
 
-			bool hasPlayers[World::SpectatorTeamId] = {};
+			bool hasPlayers[SPECTATOR_TEAM] = {};
 			for (size_t i = 0; i < world->GetNumPlayerSlots(); i++) {
 				auto maybePlayer = world->GetPlayer(static_cast<unsigned int>(i));
 				if (maybePlayer && !maybePlayer->IsSpectator())
@@ -446,7 +434,7 @@ namespace spades {
 				Vector2 pos = MakeVector2(x + cellWidth - 10.0F - size.x, y + (headHeight - size.y) * 0.5F);
 				font.Draw(score, pos, 1.0F, MakeVector4(1, 1, 1, 0.5));
 
-				std::string name = FitText(font, world->GetTeamName(team), cellWidth - 30.0F - size.x);
+				std::string name = font.FitText(world->GetTeamName(team), cellWidth - 30.0F - size.x);
 				pos.x = x + 10.0F;
 				font.Draw(name, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
 				font.Draw(name, pos, 1.0F, white);
@@ -539,7 +527,7 @@ namespace spades {
 				font.Draw(buf, MakeVector2(colX + colWidth - 5.0F - size.x, rowY), 1.0F, white);
 
 				// draw intel icon
-				if (ctf && team < 2) {
+				if (ctf && CTFGameMode::HasTeam(team)) {
 					const auto& t = ctf->GetTeam(team);
 					if (t.hasIntel && ent.id == static_cast<int>(t.carrierId)) {
 						Vector2 pos = MakeVector2(colX + colWidth - 25.0F - size.x, rowY + 1.0F);

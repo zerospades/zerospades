@@ -1124,7 +1124,8 @@ namespace spades {
 						int tool = r.ReadByte();
 						int score = r.ReadInt();
 						IntVector3 color = r.ReadIntColor(); // block color
-						std::string name = StripNewlines(TrimSpaces(r.ReadRemainingString()));
+						std::string name =
+						  StripControlChars(StripNewlines(TrimSpaces(r.ReadRemainingString())));
 						WeaponType wType = GetWeaponType(weapon);
 
 						auto p = stmp::make_unique<Player>(*GetWorld(), pId, wType, team);
@@ -1197,7 +1198,8 @@ namespace spades {
 					int weapon = r.ReadByte();
 					int team = r.ReadByte();
 					Vector3 pos = r.ReadVector3();
-					std::string name = StripNewlines(TrimSpaces(r.ReadRemainingString()));
+					std::string name =
+					  StripControlChars(StripNewlines(TrimSpaces(r.ReadRemainingString())));
 
 					if (pId < 0 || pId >= properties->GetMaxNumPlayerSlots()) {
 						SPLog("Ignoring invalid player ID %d (pyspades bug?: %s)", pId, name.c_str());
@@ -1434,7 +1436,9 @@ namespace spades {
 					} else if (type == ChatTypeAll || type == ChatTypeTeam) {
 						stmp::optional<Player&> p = GetPlayerOrNull(playerId);
 						if (p) {
-							client->PlayerSentChatMessage(*p, (type == ChatTypeAll), msg);
+							// What a player typed carries none of the chat window's codes.
+							client->PlayerSentChatMessage(*p, (type == ChatTypeAll),
+														  StripControlChars(msg));
 						} else {
 							client->ServerSentMessage((type == ChatTypeTeam), msg);
 						}
@@ -1560,7 +1564,7 @@ namespace spades {
 					int pId = r.ReadByte();
 					Player& p = GetPlayer(pId);
 					int teamId = p.GetTeamId();
-					if (teamId >= 2) {
+					if (!CTFGameMode::HasTeam(teamId)) {
 						SPLog("Ignoring PacketTypeIntelCapture for a player on team %d", teamId);
 						break;
 					}
@@ -1595,7 +1599,7 @@ namespace spades {
 
 					int pId = r.ReadByte();
 					Player& p = GetPlayer(pId);
-					if (p.GetTeamId() >= 2) {
+					if (!CTFGameMode::HasTeam(p.GetTeamId())) {
 						SPLog("Ignoring PacketTypeIntelPickup for a player on team %d", p.GetTeamId());
 						break;
 					}
@@ -1618,7 +1622,7 @@ namespace spades {
 
 					Player& p = GetPlayer(r.ReadByte());
 					int teamId = p.GetTeamId();
-					if (teamId >= 2) {
+					if (!CTFGameMode::HasTeam(teamId)) {
 						SPLog("Ignoring PacketTypeIntelDrop for a player on team %d", teamId);
 						break;
 					}

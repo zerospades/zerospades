@@ -158,7 +158,7 @@ namespace spades {
 				case 2: return ColoredMessage(msg, MsgColorTeam3);
 				default: break;
 			}
-			if (team < 0 || team >= World::SpectatorTeamId)
+			if (team < 0 || team >= SPECTATOR_TEAM)
 				return msg;
 			return MsgColorTeam + ColoredMessage(msg, static_cast<char>(team + 1));
 		}

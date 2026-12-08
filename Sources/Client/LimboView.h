@@ -39,7 +39,7 @@ namespace spades {
 
 			int GetSelectedTeam() { return selectedTeam; }
 			WeaponType GetSelectedWeapon() { return selectedWeapon; }
-			/** A team id, or 255 for the spectators. */
+			/** A team id, or `SPECTATOR_TEAM`. */
 			void SetSelectedTeam(int team) { selectedTeam = team; }
 			void SetSelectedWeapon(WeaponType type) { selectedWeapon = type; }
 		};

@@ -28,6 +28,8 @@
 #define TC_CAPTURE_DISTANCE 16.0F
 #define TC_CAPTURE_RATE 0.05F
 #define NEUTRAL_TEAM 2
+/** The team id of the spectators, on the wire and everywhere here. */
+#define SPECTATOR_TEAM 255
 
 #define FOG_DISTANCE 128
 #define FOG_DISTANCE_SQ (FOG_DISTANCE * FOG_DISTANCE)

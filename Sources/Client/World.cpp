@@ -481,12 +481,18 @@ namespace spades {
 
 		bool World::IsTeamZombie(int t) {
 			// Only playable teams can be zombies
-			if (t < 0 || t > 1)
+			if (t < 0 || IsSpectatorTeam(t))
 				return false;
 
 			// case-insensitive comparison, ignoring surrounding whitespace
 			const std::string name = ToLowerCase(TrimSpaces(GetTeamName(t)));
 			return name == "zombie" || name == "zombies";
+		}
+
+		void World::ResetTeam(int t) {
+			// A team the server never described still needs a colour.
+			teams[t].color = MakeIntVector3(128, 128, 128);
+			teams[t].name.clear();
 		}
 
 		void World::SetTeamsAndScores(bool enabled) {
@@ -496,9 +502,8 @@ namespace spades {
 			if (!enabled)
 				return;
 
-			// A team the server never described still needs a colour.
-			for (int t = 2; t < SpectatorTeamId; t++)
-				teams[t].color = MakeIntVector3(128, 128, 128);
+			for (int t = 2; t < SPECTATOR_TEAM; t++)
+				ResetTeam(t);
 
 			// The server sets every score from here on: what was counted before
 			// is not its own.

@@ -31,19 +31,8 @@
 namespace spades {
 	namespace gui {
 		namespace {
-			const int kSpectatorTeam = ILimboMenuHost::SpectatorTeam;
 			const int kTeamRows = 3;
 
-			/** Shortens `str`, whole characters at a time, until it is no wider than `maxWidth`. */
-			std::string FitText(client::IFont& font, std::string str, float maxWidth) {
-				while (!str.empty() && font.Measure(str).x > maxWidth) {
-					size_t len = str.size() - 1;
-					while (len > 0 && (static_cast<uint8_t>(str[len]) & 0xC0) == 0x80)
-						len--;
-					str.resize(len);
-				}
-				return str;
-			}
 			WeaponType WeaponOf(MenuItemType type) {
 				switch (type) {
 					case MenuItemType::WeaponRifle: return RIFLE_WEAPON;
@@ -198,7 +187,7 @@ namespace spades {
 					case MenuItemType::WeaponSMG:
 					case MenuItemType::WeaponShotgun:
 						// No weapon to pick while spectating.
-						item.visible = selectedTeam != kSpectatorTeam;
+						item.visible = selectedTeam != SPECTATOR_TEAM;
 						break;
 					case MenuItemType::Team:
 						item.visible = item.team / teamsPerPage == teamPage;
@@ -270,7 +259,7 @@ namespace spades {
 			}
 
 			// Keyboard shortcuts
-			if (host->GetSelectedTeam() == kSpectatorTeam && key.size() == 1 && key[0] >= '1' &&
+			if (host->GetSelectedTeam() == SPECTATOR_TEAM && key.size() == 1 && key[0] >= '1' &&
 				key[0] <= '9') {
 				// While spectating the digits pick a team of the page, in its order,
 				// and the one after them the spectators.
@@ -352,7 +341,7 @@ namespace spades {
 				font.DrawShadow(str, pos, 1.0F, color, shadowColor);
 			}
 
-			if (selectedTeam != kSpectatorTeam) {
+			if (selectedTeam != SPECTATOR_TEAM) {
 				auto str = _Tr("Client", "Select Weapon:");
 				Vector2 pos = {cachedLayout.weapX, top + 10.0F};
 				font.DrawShadow(str, pos, 1.0F, color, shadowColor);
@@ -368,12 +357,12 @@ namespace spades {
 					case MenuItemType::Team:
 					case MenuItemType::TeamSpectator: {
 						const bool isTeam = item.type == MenuItemType::Team;
-						const int teamId = isTeam ? item.team : kSpectatorTeam;
+						const int teamId = isTeam ? item.team : SPECTATOR_TEAM;
 						const int shown = std::min(teamsPerPage, numTeams - teamPage * teamsPerPage);
 						selected = (selectedTeam == teamId);
 						// Only while spectating do 1/2/3 pick a team; on a team they
 						// pick a weapon, so the hint moves to the weapon column.
-						if (selectedTeam == kSpectatorTeam)
+						if (selectedTeam == SPECTATOR_TEAM)
 							index = 1 + (isTeam ? item.team % teamsPerPage : shown);
 						break;
 					}
@@ -382,7 +371,7 @@ namespace spades {
 					case MenuItemType::WeaponShotgun: {
 						WeaponType weapon = WeaponOf(item.type);
 						selected = (selectedWeapon == weapon);
-						index = (selectedTeam != kSpectatorTeam) ? (1 + (int)weapon) : 0;
+						index = (selectedTeam != SPECTATOR_TEAM) ? (1 + (int)weapon) : 0;
 						break;
 					}
 					default: selected = false;
@@ -459,7 +448,7 @@ namespace spades {
 						textLeft += 4.0F;
 					}
 					if (!isBaseTeams)
-						str = FitText(font, str, item.rect.GetWidth() - textLeft - 5.0F - hintWidth);
+						str = font.FitText(str, item.rect.GetWidth() - textLeft - 5.0F - hintWidth);
 
 					Vector2 size = font.Measure(str);
 					Vector2 pos = item.rect.min;
@@ -482,7 +471,7 @@ namespace spades {
 		void LimboMenu::DrawPlayerPreview() {
 			const int team = host->GetSelectedTeam();
 			// Nothing to show while spectating, or when the screen is too narrow.
-			if (!cachedLayout.hasPreview || team == kSpectatorTeam)
+			if (!cachedLayout.hasPreview || team == SPECTATOR_TEAM)
 				return;
 
 			const AABB2& r = cachedLayout.previewRect;
@@ -618,7 +607,7 @@ namespace spades {
 					RecalculateItemRects();
 					break;
 				case MenuItemType::TeamSpectator:
-					host->OnTeamSelected(kSpectatorTeam);
+					host->OnTeamSelected(SPECTATOR_TEAM);
 					break;
 				case MenuItemType::WeaponRifle:
 					host->OnWeaponSelected(RIFLE_WEAPON);

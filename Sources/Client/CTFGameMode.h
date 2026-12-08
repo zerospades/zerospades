@@ -49,6 +49,9 @@ namespace spades {
 			CTFGameMode(const CTFGameMode&) = delete;
 			void operator=(const CTFGameMode&) = delete;
 
+			/** Whether `t` is one of the two teams the intel and the bases belong
+			 * to. With Teams and Scores a player may be on another. */
+			static bool HasTeam(int t) { return t == 0 || t == 1; }
 			Team& GetTeam(int t);
 			int GetCaptureLimit() { return captureLimit; }
 			void SetCaptureLimit(int v) { captureLimit = v; }

@@ -400,7 +400,7 @@ namespace spades {
 						int tool = r.ReadByte();
 						int score = r.ReadInt();
 						IntVector3 color = r.ReadIntColor();
-						std::string name = TrimSpaces(r.ReadRemainingString());
+						std::string name = StripControlChars(TrimSpaces(r.ReadRemainingString()));
 
 						WeaponType wType;
 						switch (weapon) {
@@ -467,7 +467,7 @@ namespace spades {
 					int weapon = r.ReadByte();
 					int team = r.ReadByte();
 					Vector3 pos = r.ReadVector3();
-					std::string name = TrimSpaces(r.ReadRemainingString());
+					std::string name = StripControlChars(TrimSpaces(r.ReadRemainingString()));
 
 					if (pId < 0 || pId >= properties->GetMaxNumPlayerSlots()) {
 						SPLog("Ignoring invalid player ID %d", pId);
@@ -701,7 +701,7 @@ namespace spades {
 						} else if (type == 0 || type == 1) { // All or Team
 							stmp::optional<Player&> p = GetPlayerOrNull(playerId);
 							if (p) {
-								client->PlayerSentChatMessage(*p, (type == 0), msg);
+								client->PlayerSentChatMessage(*p, (type == 0), StripControlChars(msg));
 							} else {
 								client->ServerSentMessage((type == 1), msg);
 							}
@@ -771,7 +771,7 @@ namespace spades {
 					auto p = GetPlayerOrNull(pId);
 					if (!p) break;
 					int teamId = p->GetTeamId();
-					if (teamId >= 2) break;
+					if (!CTFGameMode::HasTeam(teamId)) break;
 
 					const bool serverScores = GetWorld()->HasTeamsAndScores();
 
@@ -799,7 +799,7 @@ namespace spades {
 
 					int pId = r.ReadByte();
 					auto p = GetPlayerOrNull(pId);
-					if (!p || p->GetTeamId() >= 2) break;
+					if (!p || !CTFGameMode::HasTeam(p->GetTeamId())) break;
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					CTFGameMode::Team& team = ctf.GetTeam(p->GetTeamId());
@@ -816,7 +816,7 @@ namespace spades {
 					auto p = GetPlayerOrNull(pId);
 					if (!p) break;
 					int teamId = p->GetTeamId();
-					if (teamId >= 2) break;
+					if (!CTFGameMode::HasTeam(teamId)) break;
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					ctf.GetTeam(teamId).hasIntel = false;

@@ -594,6 +594,25 @@ namespace spades {
 		return out;
 	}
 
+	std::string StripControlChars(const std::string& str) {
+		std::string out;
+		out.reserve(str.size());
+		for (char c : str) {
+			if (static_cast<unsigned char>(c) >= 0x20)
+				out += c;
+		}
+		return out;
+	}
+
+	std::string TruncateUTF8(std::string str, size_t maxBytes) {
+		if (str.size() <= maxBytes)
+			return str;
+		while (maxBytes > 0 && IsUTF8Continuation(str[maxBytes]))
+			maxBytes--;
+		str.resize(maxBytes);
+		return str;
+	}
+
 	std::string StripNewlines(const std::string& str) {
 		std::string out;
 		out.reserve(str.size());

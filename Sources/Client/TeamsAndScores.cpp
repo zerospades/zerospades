@@ -36,16 +36,6 @@ namespace spades {
 			// A name has no length limit on the wire; this is the room it is given.
 			constexpr std::size_t kMaxTeamNameBytes = 32;
 
-			std::string ShortenTeamName(std::string name) {
-				if (name.size() <= kMaxTeamNameBytes)
-					return name;
-				std::size_t len = kMaxTeamNameBytes;
-				while (len > 0 && (static_cast<uint8_t>(name[len]) & 0xC0) == 0x80)
-					len--; // not in the middle of a UTF-8 sequence
-				name.resize(len);
-				return name;
-			}
-
 			void WriteInt(std::vector<char>& data, uint32_t value) {
 				data.push_back(static_cast<char>(value & 0xff));
 				data.push_back(static_cast<char>((value >> 8) & 0xff));
@@ -86,7 +76,8 @@ namespace spades {
 
 					World::Team team;
 					team.color = r.ReadIntColor();
-					team.name = ShortenTeamName(r.ReadString(nameLen + 1));
+					team.name = TruncateUTF8(StripControlChars(r.ReadString(nameLen + 1)),
+					                         kMaxTeamNameBytes);
 					entries.push_back(team);
 				}
 
@@ -95,6 +86,11 @@ namespace spades {
 					team.color = entries[i].color;
 					team.name = entries[i].name;
 				}
+				// A team an earlier Teams packet described and this one does not is
+				// back to having no entry. State Data's own two teams are left as
+				// they are: what it gave them is not kept.
+				for (int i = std::max(numEntries, 2); i < world.GetNumTeamEntries(); i++)
+					world.ResetTeam(i);
 				world.SetTeamCounts(listed, numEntries);
 			}
 
@@ -120,8 +116,11 @@ namespace spades {
 
 				for (int i = 0; i < numPlayers; i++) {
 					const int id = r.ReadByte();
-					// Kept by id, for a player yet to be seen as for any other.
-					world.GetPlayerPersistent(id).score = static_cast<int32_t>(r.ReadInt());
+					const int score = static_cast<int32_t>(r.ReadInt());
+					// Kept by id, for a player yet to be seen as for any other. The
+					// server's own id is no player's.
+					if (id != kServerPlayerId)
+						world.GetPlayerPersistent(id).score = score;
 				}
 			}
 		} // namespace
@@ -170,18 +169,19 @@ namespace spades {
 			int numTeams = 0, numPlayers = 0;
 
 			if (world) {
-				for (int i = 0; i < World::SpectatorTeamId; i++) {
+				for (int i = 0; i < SPECTATOR_TEAM; i++) {
 					const int score = world->GetTeam(i).score;
 					if (score == 0)
 						continue;
 					WriteScore(teams, i, score);
 					numTeams++;
 				}
-				for (std::size_t i = 0; i < world->GetNumPlayerSlots(); i++) {
-					const int score = world->GetPlayerPersistent(static_cast<int>(i)).score;
+				// Neither id `255` has a score, so each count fits its byte.
+				for (int i = 0; i < kServerPlayerId; i++) {
+					const int score = world->GetPlayerPersistent(i).score;
 					if (score == 0)
 						continue;
-					WriteScore(players, static_cast<int>(i), score);
+					WriteScore(players, i, score);
 					numPlayers++;
 				}
 			}
