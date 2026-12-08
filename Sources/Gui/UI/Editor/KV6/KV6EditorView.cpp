@@ -112,6 +112,13 @@ namespace spades {
 			// so that backdrop is unmistakable.
 			const Vector3 kRenderKeyFirst = MakeVector3(0.30F, 0.00F, 0.02F);
 			const Vector3 kRenderKeySecond = MakeVector3(0.00F, 0.30F, 0.02F);
+			// Seconds the view runs before --editor-render makes its image: an
+			// image takes the view's exposure as it stands, and the view's
+			// takes about this long to settle from where a renderer starts it.
+			constexpr float kAutomatedRenderAfter = 1.0F;
+			// The most of a frame's time that counts towards it: the exposure
+			// settles frame by frame, and no further in a long one than in this.
+			constexpr float kSettlingFrameTime = 0.1F;
 			const char* const kHomeViewKey = "Home";
 			const char* const kFrameSelectionKey = "F";
 			// Blender's Numpad 5, which this keyboard may not have, and the
@@ -178,6 +185,10 @@ namespace spades {
 			// --editor-reference: images to model from, shown from the start.
 			for (const auto& reference : Automation().editorReferences)
 				editor->ShowReferenceImage(reference.first, reference.second);
+			// --editor-distance: the model seen from there, not from where it
+			// was just framed.
+			if (Automation().editorDistance >= 0.0F)
+				cam.LookFrom(Automation().editorDistance);
 		}
 
 		KV6EditorView::~KV6EditorView() { SPADES_MARK_FUNCTION(); }
@@ -917,6 +928,28 @@ namespace spades {
 			float sh = renderer->ScreenHeight();
 			globalTime += dt;
 
+			// --editor-render: an image of the model once the view has settled,
+			// as anyone looking at it would have it. Asked for once, of the
+			// editor the program opened with.
+			if (Automation().editorRender) {
+				automatedRenderWait += std::min(dt, kSettlingFrameTime);
+			}
+			if (Automation().editorRender && automatedRenderWait >= kAutomatedRenderAfter) {
+				// --editor-render-frames: the frame before the image's is saved
+				// first, then the image's own, to tell one from the other.
+				const bool frames = Automation().editorRenderFrames;
+				if (frames && !automatedFrameBeforeSaved) {
+					automatedFrameBeforeSaved = true;
+					automatedFrame = "before";
+				} else {
+					Automation().editorRender = false;
+					SaveRender(Automation().editorRenderBackground,
+					           Automation().editorRenderTransparent);
+					if (frames)
+						automatedFrame = "after";
+				}
+			}
+
 			// The movement keys fly the camera unless a modal has the keyboard;
 			// its speed follows the model's size, so any model is crossed as fast.
 			const IntVector3 size = document.Size();
@@ -994,6 +1027,19 @@ namespace spades {
 					editor->SetStatus("Screenshot failed");
 					SPLog("Editor screenshot failed: %s", ex.what());
 				}
+			}
+			// --editor-render-frames: the same capture, reported in the log alone
+			// so that the status line does not tell the next frame from this one
+			// more than the image's own report does.
+			if (automatedFrame) {
+				renderer->FrameDone();
+				try {
+					SPLog("Editor frame %s the render saved: %s", automatedFrame,
+					      client::SaveScreenShot(*renderer).c_str());
+				} catch (const std::exception& ex) {
+					SPLog("Editor frame %s the render failed: %s", automatedFrame, ex.what());
+				}
+				automatedFrame = nullptr;
 			}
 		}
 	} // namespace gui
