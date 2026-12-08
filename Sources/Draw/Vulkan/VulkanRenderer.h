@@ -47,6 +47,7 @@ namespace spades {
 		class VulkanSpriteRenderer;
 		class VulkanLongSpriteRenderer;
 		class VulkanGlareRenderer;
+		class VulkanModelOverlayRenderer;
 		class VulkanScreenSpaceAmbientOcclusion;
 		class VulkanMapOccupancy;
 		class VulkanImageRenderer;
@@ -171,6 +172,8 @@ namespace spades {
 			std::unique_ptr<VulkanSpriteRenderer> spriteRenderer;
 			std::unique_ptr<VulkanLongSpriteRenderer> longSpriteRenderer;
 			std::unique_ptr<VulkanGlareRenderer> glareRenderer;
+			/** Made on the first DrawModelOverlay */
+			std::unique_ptr<VulkanModelOverlayRenderer> modelOverlayRenderer;
 			std::unique_ptr<VulkanImageRenderer> imageRenderer;
 			std::unique_ptr<VulkanWaterRenderer> waterRenderer;
 			std::unique_ptr<VulkanFlatMapRenderer> flatMapRenderer;
@@ -499,6 +502,7 @@ namespace spades {
 			                        Vector4 color1, bool horizontal) override;
 
 			void DrawFlatGameMap(const AABB2& outRect, const AABB2& inRect) override;
+			void DrawModelOverlay(client::IModel&, const client::ModelOverlayParam&) override;
 			void DrawFlatGameMap(const Vector2& outTopLeft, const Vector2& outTopRight,
 			                     const Vector2& outBottomLeft, const AABB2& inRect) override;
 

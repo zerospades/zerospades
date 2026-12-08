@@ -64,6 +64,7 @@
 #include "VulkanDepthResolveFilter.h"
 #include "VulkanColorCorrectionFilter.h"
 #include "VulkanLensFlareFilter.h"
+#include "VulkanModelOverlayRenderer.h"
 #include "VulkanAmbientShadowRenderer.h"
 #include "VulkanRadiosityRenderer.h"
 #include <Gui/SDLVulkanDevice.h>
@@ -545,6 +546,7 @@ namespace spades {
 		DestroyMultiplyColorPipeline();
 		DestroyDebugLinePipeline();
 		glareRenderer.reset();
+		modelOverlayRenderer.reset();
 		sceneLights.reset();
 		sceneView.reset();
 
@@ -1417,6 +1419,8 @@ namespace spades {
 			sceneUsedInThisFrame = false;
 			if (imageRenderer)
 				imageRenderer->Discard();
+			if (modelOverlayRenderer)
+				modelOverlayRenderer->Discard();
 			pendingMultiplyColors.clear();
 			FrameDone();
 
@@ -1665,6 +1669,38 @@ namespace spades {
 			                           color1.x, color1.y, color1.z, color1.w, horizontal);
 		}
 
+		void VulkanRenderer::DrawModelOverlay(client::IModel& model,
+		                                      const client::ModelOverlayParam& param) {
+			SPADES_MARK_FUNCTION();
+
+			// Only the optimized voxel model has an overlay pass, as in GL
+			auto* vkModel = dynamic_cast<VulkanOptimizedVoxelModel*>(&model);
+			if (!vkModel || !imageRenderer)
+				return;
+
+			EnsureInitialized();
+			EnsureSceneNotStarted();
+
+			if (!modelOverlayRenderer)
+				modelOverlayRenderer = stmp::make_unique<VulkanModelOverlayRenderer>(*this);
+
+			const VulkanModelOverlayRenderer::Placement placement = modelOverlayRenderer->Add(
+			  *vkModel, param, param.drawOutline && (int)r_outlines != 0,
+			  (bool)settings.r_physicalLighting);
+			if (!placement.image)
+				return;
+
+			// Where it was asked for in the 2D layer, over what was drawn before;
+			// the model's opacity is the image's
+			const float opacity = std::max(0.0F, std::min(param.opacity, 1.0F));
+			const AABB2& r = placement.rect;
+			const Vector2 t = placement.texelSize;
+			imageRenderer->SetImage(placement.image.GetPointerOrNull());
+			imageRenderer->Add(r.GetMinX(), r.GetMinY(), r.GetMaxX(), r.GetMinY(), r.GetMaxX(),
+			                   r.GetMaxY(), r.GetMinX(), r.GetMaxY(), 0.0F, 0.0F, t.x, 0.0F, t.x,
+			                   t.y, 0.0F, t.y, opacity, opacity, opacity, opacity);
+		}
+
 		void VulkanRenderer::DrawFlatGameMap(const AABB2& outRect, const AABB2& inRect) {
 			SPADES_MARK_FUNCTION();
 			EnsureSceneNotStarted();
@@ -1779,6 +1815,7 @@ namespace spades {
 				if (currentImageIndex == UINT32_MAX) {
 					// Everything the frame queued goes with it
 					if (imageRenderer) { imageRenderer->Discard(); }
+					if (modelOverlayRenderer) { modelOverlayRenderer->Discard(); }
 					pendingMultiplyColors.clear();
 					return false;
 				}
@@ -3269,6 +3306,10 @@ namespace spades {
 		const VkImage swapchainImage = device->GetSwapchainImage(imageIndex);
 		const VkExtent2D swapchainExtent = device->GetSwapchainExtent();
 		const bool withScene = sceneUsedInThisFrame && presentBlitSource;
+
+		// The models the 2D layer draws, each into its own target first
+		if (modelOverlayRenderer)
+			modelOverlayRenderer->Record(commandBuffer, imageIndex);
 
 		if (withScene) {
 			VulkanImage* blitSrc = presentBlitSource.GetPointerOrNull();
