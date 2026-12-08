@@ -27,6 +27,7 @@
 #include <Client/IImage.h>
 #include <Core/Bitmap.h>
 #include <Core/Debug.h>
+#include <Draw/FlatMapBitmap.h>
 
 namespace spades {
 	namespace draw {
@@ -55,28 +56,7 @@ namespace spades {
 
 		Bitmap* VulkanFlatMapRenderer::GenerateBitmap(int mx, int my, int w, int h) {
 			SPADES_MARK_FUNCTION();
-			auto bmp = Handle<Bitmap>::New(w, h);
-			try {
-				uint32_t* pixels = bmp->GetPixels();
-
-				for (int y = 0; y < h; y++) {
-					for (int x = 0; x < w; x++) {
-						int px = mx + x, py = my + y;
-						for (int z = 0; z < 64; z++) {
-							if (map->IsSolid(px, py, z)) {
-								uint32_t col = map->GetColor(px, py, z);
-								col |= 0xFF000000UL;
-								*pixels = col;
-								break;
-							}
-						}
-						pixels++;
-					}
-				}
-			} catch (...) {
-				throw;
-			}
-			return std::move(bmp).Unmanage();
+			return GenerateFlatMapBitmap(*map, mx, my, w, h).Unmanage();
 		}
 
 		void VulkanFlatMapRenderer::GameMapChanged(int x, int y, int z, client::GameMap& map) {
