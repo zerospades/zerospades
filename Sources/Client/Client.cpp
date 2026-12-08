@@ -760,10 +760,9 @@ namespace spades {
 		}
 
 		void Client::PieMenuReceived(PieMenu menu) {
-			// Where each ring was left is only worth remembering for the same rings:
-			// a server sends its menu again once it knows the player's locale.
-			if (!serverPieMenu || serverPieMenu->pies != menu.pies)
-				pieMenuView->ForgetRings();
+			// The ring each context was left on is kept: a server sends its menu
+			// again once it knows the player's locale, and whenever its rings
+			// change. The view finds the ring again the next time it opens.
 			serverPieMenu = std::move(menu);
 		}
 
