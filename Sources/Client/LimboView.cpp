@@ -23,7 +23,7 @@
 namespace spades {
 	namespace client {
 
-		LimboView::LimboView() : selectedTeam(2), selectedWeapon(RIFLE_WEAPON) {}
+		LimboView::LimboView() : selectedTeam(255), selectedWeapon(RIFLE_WEAPON) {}
 		LimboView::~LimboView() {}
 	} // namespace client
 } // namespace spades

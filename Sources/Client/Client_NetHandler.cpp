@@ -104,7 +104,7 @@ namespace spades {
 			hotBarIconState = 1.0F;
 
 			// set loadout
-			limbo->SetSelectedTeam(p.GetTeamId());
+			limbo->SetSelectedTeam(p.IsSpectator() ? World::SpectatorTeamId : p.GetTeamId());
 			limbo->SetSelectedWeapon(p.GetWeaponType());
 			inGameLimbo = false;
 			limboMenu->Close();
