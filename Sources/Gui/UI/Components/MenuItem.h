@@ -26,8 +26,9 @@
 namespace spades {
 	namespace gui {
 		enum class MenuItemType {
-			Team1,
-			Team2,
+			Team,
+			/** Shows the next page of teams, when one page cannot hold them all. */
+			TeamPage,
 			TeamSpectator,
 			WeaponRifle,
 			WeaponSMG,
@@ -42,8 +43,10 @@ namespace spades {
 			std::string text;
 			bool hover;
 			bool visible;
+			/** The team a `Team` item stands for. */
+			int team = 0;
 
-			MenuItem() : type(MenuItemType::Team1), hover(false), visible(true) {}
+			MenuItem() : type(MenuItemType::Team), hover(false), visible(true) {}
 			MenuItem(MenuItemType type, AABB2 rt, std::string txt)
 			    : type(type), rect(rt), text(txt), hover(false), visible(true) {}
 		};

@@ -179,16 +179,21 @@ namespace spades {
 				void OnClosePressed() override { client->OnClosePressed(); }
 				int GetSelectedTeam() override { return client->limbo->GetSelectedTeam(); }
 				WeaponType GetSelectedWeapon() override { return client->limbo->GetSelectedWeapon(); }
+				int GetNumTeams() override {
+					World* world = client->GetWorld();
+					return world ? world->GetNumListedTeams() : 2;
+				}
 				std::string GetTeamName(int teamId) override {
-					if (teamId == 2)
+					World* world = client->GetWorld();
+					if (teamId == SpectatorTeam)
 						return _Tr("Client", "Spectator");
-					if (teamId >= 0 && teamId < 2 && client->GetWorld())
-						return client->GetWorld()->GetTeamName(teamId);
+					if (teamId >= 0 && world && !world->IsSpectatorTeam(teamId))
+						return world->GetTeamName(teamId);
 					return teamId == 0 ? "Team 1" : (teamId == 1 ? "Team 2" : "");
 				}
 				Vector3 GetTeamColor(int teamId) override {
 					World* world = client->GetWorld();
-					if (!world || teamId < 0 || teamId > 1)
+					if (!world || teamId < 0 || world->IsSpectatorTeam(teamId))
 						return MakeVector3(1, 1, 1);
 					return ConvertColorRGB(world->GetTeamColor(teamId));
 				}
@@ -302,7 +307,7 @@ namespace spades {
 				NetLog("------ World Unloaded ------");
 			}
 
-			limbo->SetSelectedTeam(2);
+			limbo->SetSelectedTeam(World::SpectatorTeamId);
 			limbo->SetSelectedWeapon(RIFLE_WEAPON);
 			inGameLimbo = false;
 			limboMenu->Close();
@@ -1146,8 +1151,6 @@ namespace spades {
 
 			WeaponType weap = limbo->GetSelectedWeapon();
 			int team = limbo->GetSelectedTeam();
-			if (team == 2)
-				team = 255;
 
 			stmp::optional<Player&> maybePlayer = world->GetLocalPlayer();
 			if (!maybePlayer || maybePlayer->IsSpectator()) { // join
