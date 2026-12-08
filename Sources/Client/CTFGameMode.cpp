@@ -38,7 +38,7 @@ namespace spades {
 
 		bool CTFGameMode::PlayerHasIntel(Player& player) {
 			int teamId = player.GetTeamId();
-			if (teamId >= 2) // spectator
+			if (!HasTeam(teamId)) // spectator
 				return false;
 
 			const auto& team = teams[teamId];

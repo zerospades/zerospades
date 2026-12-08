@@ -33,9 +33,6 @@ namespace spades {
 	namespace gui {
 		class ILimboMenuHost : public RefCountedObject {
 		public:
-			/** The team id of the spectators, here as on the wire. */
-			static constexpr int SpectatorTeam = 255;
-
 			virtual ~ILimboMenuHost() = default;
 			virtual void PlayHoverSound() = 0;
 			virtual void PlaySelectSound() = 0;

@@ -60,9 +60,7 @@ namespace spades {
 				/** Set by the server alone, through Teams and Scores. */
 				int score = 0;
 			};
-			/** The team id of the spectators. Every other id up to it can be a team
-			 * when Teams and Scores is negotiated. */
-			static constexpr int SpectatorTeamId = 255;
+
 			struct PlayerPersistent {
 				std::string name;
 				int score;
@@ -155,7 +153,7 @@ namespace spades {
 
 			Team& GetTeam(int t) {
 				if (t < 0 || IsSpectatorTeam(t))
-					return teams[SpectatorTeamId];
+					return teams[SPECTATOR_TEAM];
 				return teams[t];
 			}
 			std::string GetTeamName(int t) { return GetTeam(t).name; }
@@ -172,7 +170,7 @@ namespace spades {
 			void SetTeamsAndScores(bool enabled);
 
 			bool IsSpectatorTeam(int t) const {
-				return teamsAndScores ? t == SpectatorTeamId : t >= 2;
+				return teamsAndScores ? t == SPECTATOR_TEAM : t >= 2;
 			}
 
 			/** The Teams packet: `listed` teams on the scoreboard, `0` for `SOLO`,
@@ -181,6 +179,8 @@ namespace spades {
 				numListedTeams = listed;
 				numTeamEntries = entries;
 			}
+			/** Gives a team the colour and the name of one the server never described. */
+			void ResetTeam(int t);
 			/** How many teams the Teams packet described; `0` without one. */
 			int GetNumTeamEntries() const { return numTeamEntries; }
 			/** How many teams the scoreboard lists. `SOLO` lists its one team. */

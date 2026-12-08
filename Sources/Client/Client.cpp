@@ -185,7 +185,7 @@ namespace spades {
 				}
 				std::string GetTeamName(int teamId) override {
 					World* world = client->GetWorld();
-					if (teamId == SpectatorTeam)
+					if (teamId == SPECTATOR_TEAM)
 						return _Tr("Client", "Spectator");
 					if (teamId >= 0 && world && !world->IsSpectatorTeam(teamId))
 						return world->GetTeamName(teamId);
@@ -307,7 +307,7 @@ namespace spades {
 				NetLog("------ World Unloaded ------");
 			}
 
-			limbo->SetSelectedTeam(World::SpectatorTeamId);
+			limbo->SetSelectedTeam(SPECTATOR_TEAM);
 			limbo->SetSelectedWeapon(RIFLE_WEAPON);
 			inGameLimbo = false;
 			limboMenu->Close();
@@ -1153,8 +1153,15 @@ namespace spades {
 			int team = limbo->GetSelectedTeam();
 
 			stmp::optional<Player&> maybePlayer = world->GetLocalPlayer();
+
+			// A team the menu does not offer is not asked for: the selection is the
+			// player's own unlisted team, or one a later Teams packet took away.
+			if (team != SPECTATOR_TEAM && !world->IsTeamListed(team)) {
+				team = (maybePlayer && !maybePlayer->IsSpectator()) ? maybePlayer->GetTeamId()
+																	 : SPECTATOR_TEAM;
+			}
 			if (!maybePlayer || maybePlayer->IsSpectator()) { // join
-				if (team == 255) {
+				if (team == SPECTATOR_TEAM) {
 					// weaponId doesn't matter for spectators, but
 					// NetClient doesn't like invalid weapon ID
 					weap = WeaponType::RIFLE_WEAPON;
@@ -1168,7 +1175,7 @@ namespace spades {
 
 				if (team != curTeam)
 					activeNet->SendTeamChange(team);
-				if (team != 255 && weap != curWeap)
+				if (team != SPECTATOR_TEAM && weap != curWeap)
 					activeNet->SendWeaponChange(weap);
 			}
 

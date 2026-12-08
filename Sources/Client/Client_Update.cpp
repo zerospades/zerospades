@@ -1946,7 +1946,8 @@ namespace spades {
 					if (g.GetOwnerId() != localPlayer.GetId())
 						return; // not our grenade
 
-					bool isFFA = world->IsModeFFA();
+					// With Teams and Scores, IsTeammate alone knows who is one in SOLO.
+					bool isFFA = world->IsModeFFA() && !world->HasTeamsAndScores();
 
 					for (size_t i = 0; i < world->GetNumPlayerSlots(); i++) {
 						auto maybePlayer = world->GetPlayer(static_cast<unsigned int>(i));
