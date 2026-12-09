@@ -261,7 +261,7 @@ namespace spades {
 			viewOriginVector(basicProgram);
 			viewOriginVector.SetValue(viewOrigin.x, viewOrigin.y, viewOrigin.z);
 
-			// RealizeChunks(eye); // should already be realized from the prepass
+			// RealizeChunks(viewOrigin); // should already be realized from the prepass
 			// TODO maybe add some way of checking if the chunks have been realized for the current
 			// eye? Probably just a bool called "alreadyrealized" that gets checked in RealizeChunks
 
@@ -346,7 +346,7 @@ namespace spades {
 			occludedFromEye(dlightProgram);
 			occludedFromEye.SetValue(0);
 
-			// RealizeChunks(eye); // should already be realized from the prepass
+			// RealizeChunks(viewOrigin); // should already be realized from the prepass
 
 			// draw from nearest to farthest
 			IntVector3 c = viewOrigin.Floor() / GLMapChunk::Size;
@@ -409,7 +409,7 @@ namespace spades {
 			viewMatrix(outlinesProgram);
 			viewMatrix.SetValue(renderer.GetViewMatrix());
 
-			RealizeChunks(viewOrigin);
+			// RealizeChunks(viewOrigin); // should already be realized from the prepass
 
 			// draw from nearest to farthest
 			IntVector3 c = viewOrigin.Floor() / GLMapChunk::Size;
