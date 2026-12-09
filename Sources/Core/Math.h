@@ -46,6 +46,8 @@ namespace spades {
 	constexpr float kQuarterPi = 0.78539816339744830962F;
 	constexpr float kSqrt2 = 1.41421356237309504880F;
 	constexpr float kInvSqrt2 = 0.70710678118654752440F;
+	constexpr float kGoldenRatio = 1.61803398874989484820F;
+	constexpr float kGoldenAngle = 2.39996322972865332223F;
 
 #pragma mark - Random number generation
 
