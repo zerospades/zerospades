@@ -25,10 +25,6 @@
 #include <set>
 #include <vector>
 
-#if defined(_MSC_VER)
-#include <intrin.h>
-#endif
-
 #include "GameMap.h"
 #include "GameMapWrapper.h"
 #include <Core/Debug.h>
@@ -36,37 +32,6 @@
 
 namespace spades {
 	namespace client {
-		namespace {
-			/** Index of the highest set bit of `v`, which must not be zero. */
-			inline int HighestSetBit(std::uint64_t v) {
-#if defined(_MSC_VER)
-				unsigned long index;
-				const unsigned long high = (unsigned long)(v >> 32);
-				if (high) {
-					_BitScanReverse(&index, high);
-					return (int)index + 32;
-				}
-				_BitScanReverse(&index, (unsigned long)v);
-				return (int)index;
-#else
-				return 63 - __builtin_clzll(v);
-#endif
-			}
-
-			/** Index of the lowest set bit of `v`, which must not be zero. */
-			inline int LowestSetBit(std::uint64_t v) {
-#if defined(_MSC_VER)
-				unsigned long index;
-				if (_BitScanForward(&index, (unsigned long)v))
-					return (int)index;
-				_BitScanForward(&index, (unsigned long)(v >> 32));
-				return (int)index + 32;
-#else
-				return __builtin_ctzll(v);
-#endif
-			}
-		} // namespace
-
 		GameMapWrapper::GameMapWrapper(GameMap& mp) : map(mp) {
 			SPADES_MARK_FUNCTION();
 

@@ -18,12 +18,6 @@
 
  */
 
-#include <cstdint>
-
-#if defined(_MSC_VER)
-#include <intrin.h>
-#endif
-
 #include "GLFlatMapRenderer.h"
 #include "GLImage.h"
 #include "GLRenderer.h"
@@ -33,21 +27,6 @@
 
 namespace spades {
 	namespace draw {
-		namespace {
-			/** Index of the lowest set bit of `v`, which must not be zero. */
-			inline int LowestSetBit(std::uint64_t v) {
-#if defined(_MSC_VER)
-				unsigned long index;
-				if (_BitScanForward(&index, (unsigned long)v))
-					return (int)index;
-				_BitScanForward(&index, (unsigned long)(v >> 32));
-				return (int)index + 32;
-#else
-				return __builtin_ctzll(v);
-#endif
-			}
-		} // namespace
-
 		GLFlatMapRenderer::GLFlatMapRenderer(GLRenderer& r, client::GameMap& m)
 		    : renderer(r), map(m) {
 			SPADES_MARK_FUNCTION();
