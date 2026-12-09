@@ -246,8 +246,6 @@ namespace spades {
 			lensDustFilter = NULL;
 			delete radiosityRenderer;
 			radiosityRenderer = NULL;
-			delete ambientShadowRenderer;
-			ambientShadowRenderer = NULL;
 			delete flatMapRenderer;
 			flatMapRenderer = NULL;
 			delete mapShadowRenderer;
