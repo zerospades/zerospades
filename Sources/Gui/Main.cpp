@@ -643,6 +643,18 @@ int main(int argc, char** argv) {
 
 		spades::FileManager::AddFileSystem(new spades::DirectoryFileSystem("./Resources", false));
 
+		// A build unpacked from an archive has its Resources next to the executable,
+		// and is not always started from that directory (a file manager starts it
+		// from the home directory).
+		{
+			char* baseDir = SDL_GetBasePath();
+			if (baseDir) {
+				spades::FileManager::AddFileSystem(
+				  new spades::DirectoryFileSystem(std::string(baseDir) + "Resources", false));
+				SDL_free(baseDir);
+			}
+		}
+
 		spades::FileManager::AddFileSystem(new spades::DirectoryFileSystem(
 		  CMAKE_INSTALL_PREFIX "/" ZEROSPADES_INSTALL_RESOURCES, false));
 
