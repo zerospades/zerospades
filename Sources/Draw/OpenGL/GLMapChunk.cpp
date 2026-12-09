@@ -146,10 +146,6 @@ namespace spades {
 			else
 				inst.shading = 255;
 
-			inst.x = x;
-			inst.y = y;
-			inst.z = z;
-
 			inst.colorRed = (uint8_t)(color);
 			inst.colorGreen = (uint8_t)(color >> 8);
 			inst.colorBlue = (uint8_t)(color >> 16);
