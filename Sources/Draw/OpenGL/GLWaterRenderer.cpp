@@ -709,9 +709,11 @@ namespace spades {
 				skyColor.SetValue(skyCol.x, skyCol.y, skyCol.z);
 				zNearFar.SetValue(def.zNear, def.zFar);
 				viewOriginVector.SetValue(def.viewOrigin.x, def.viewOrigin.y, def.viewOrigin.z);
-				displaceScale.SetValue(1.0F / tanf(def.fovX * 0.5F), 1.0F / tanf(def.fovY * 0.5F));
-				fovTan.SetValue(tanf(def.fovX * 0.5F), -tanf(def.fovY * 0.5F), -tanf(def.fovX * 0.5F),
-				                tanf(def.fovY * 0.5F));
+				
+				const float tanHalfFovX = tanf(def.fovX * 0.5F);
+				const float tanHalfFovY = tanf(def.fovY * 0.5F);
+				displaceScale.SetValue(1.0F / tanHalfFovX, 1.0F / tanHalfFovY);
+				fovTan.SetValue(tanHalfFovX, -tanHalfFovY, -tanHalfFovX, tanHalfFovY);
 
 				// make water plane in view coord
 				Matrix4 wmat = viewMat * mat;
