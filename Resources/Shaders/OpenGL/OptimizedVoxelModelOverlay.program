@@ -1,2 +1,3 @@
 Shaders/OpenGL/OptimizedVoxelModelOverlay.fs
 Shaders/OpenGL/OptimizedVoxelModelOverlay.vs
+Shaders/OpenGL/OptimizedVoxelModelAO.fs

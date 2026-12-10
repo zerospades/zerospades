@@ -1,5 +1,6 @@
 Shaders/OpenGL/OptimizedVoxelModelPhys.fs
 Shaders/OpenGL/OptimizedVoxelModelPhys.vs
+Shaders/OpenGL/OptimizedVoxelModelAO.fs
 Shaders/OpenGL/PhysicalModel/OrenNayar.fs
 Shaders/OpenGL/PhysicalModel/CookTorrance.fs
 *shadow*

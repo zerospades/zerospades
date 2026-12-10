@@ -34,6 +34,7 @@ uniform float flatLighting;
 
 vec3 EvaluateSunLight();
 vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
+float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 
 void main() {
 	vec4 texData = texture2D(modelTexture, textureCoord.xy);
@@ -50,17 +51,8 @@ void main() {
 	gl_FragColor.xyz *= gl_FragColor.xyz;
 
 	// ambient occlusion
-	float aoID = texData.w * (255.0 / 256.0);
+	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
 
-	float aoY = aoID * 16.0;
-	float aoX = fract(aoY);
-	aoY = floor(aoY) / 16.0;
-
-	vec2 ambientOcclusionCoord = vec2(aoX, aoY);
-	ambientOcclusionCoord += fract(textureCoord.zw) * (15.0 / 256.0);
-	ambientOcclusionCoord += 0.5 / 256.0;
-
-	float ao = texture2D(ambientOcclusionTexture, ambientOcclusionCoord).x;
 	vec3 diffuseShading = EvaluateAmbientLight(ao);
 	diffuseShading += vec3(flatShading) * EvaluateSunLight();
 

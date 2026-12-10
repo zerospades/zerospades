@@ -10,6 +10,8 @@ uniform vec3 eyeDirection;
 uniform bool outputIsLinear; // 1 when the framebuffer encodes sRGB by itself
 uniform float modelOpacity;
 
+float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
+
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
 
@@ -36,17 +38,8 @@ void main() {
 	color *= color;
 
 	// ambient occlusion
-	float aoID = texData.w * (255.0 / 256.0);
+	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
 
-	float aoY = aoID * 16.0;
-	float aoX = fract(aoY);
-	aoY = floor(aoY) / 16.0;
-
-	vec2 ambientOcclusionCoord = vec2(aoX, aoY);
-	ambientOcclusionCoord += fract(textureCoord.zw) * (15.0 / 256.0);
-	ambientOcclusionCoord += 0.5 / 256.0;
-
-	float ao = texture2D(ambientOcclusionTexture, ambientOcclusionCoord).x;
 
 	vec3 normal = normalize(overlayNormal);
 

@@ -1,4 +1,5 @@
 Shaders/OpenGL/OptimizedVoxelModel.fs
 Shaders/OpenGL/OptimizedVoxelModel.vs
+Shaders/OpenGL/OptimizedVoxelModelAO.fs
 *shadow*
 Shaders/OpenGL/Fog.vs

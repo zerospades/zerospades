@@ -42,6 +42,7 @@ uniform float flatLighting;
 float VisibilityOfSunLight();
 vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
 vec3 EvaluateDirectionalAmbientLight(float detailAmbientOcclusion, vec3 direction);
+float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
@@ -61,17 +62,8 @@ void main() {
 	gl_FragColor.xyz *= gl_FragColor.xyz;
 
 	// ambient occlusion
-	float aoID = texData.w * (255.0 / 256.0);
-
-	float aoY = aoID * 16.0;
-	float aoX = fract(aoY);
-	aoY = floor(aoY) / 16.0;
-
-	vec2 ambientOcclusionCoord = vec2(aoX, aoY);
-	ambientOcclusionCoord += fract(textureCoord.zw) * (15.0 / 256.0);
-	ambientOcclusionCoord += 0.5 / 256.0;
-
-	float ao = texture2D(ambientOcclusionTexture, ambientOcclusionCoord).x;
+	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
+	
 	vec3 diffuseShading = EvaluateAmbientLight(ao);
 	// Omnidirectional: drop the sun so the two shading branches below fall away,
 	// leaving every face at full albedo. See the matching note in
