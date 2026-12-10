@@ -275,6 +275,14 @@ jobs:
             -D CMAKE_CXX_STANDARD=17
           make -j$(nproc)
 
+      # The paks are built in build/Resources; the game looks for them in a
+      # Resources directory next to the executable.
+      - name: Put the assets next to the executable
+        run: |
+          mkdir -p build/bin/Resources
+          cp build/Resources/*.pak build/bin/Resources/
+          ls -l build/bin build/bin/Resources
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:

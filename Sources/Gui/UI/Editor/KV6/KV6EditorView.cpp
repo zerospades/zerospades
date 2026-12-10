@@ -105,14 +105,20 @@ namespace spades {
 			// What the view is drawn on.
 			const Vector3 kBackground = MakeVector3(0.10F, 0.10F, 0.12F);
 			// How many times further than the far plane the fog is put for an
-			// image of the model: far enough to leave it its own colours.
+			// image of the model: far enough to leave it its own colours, not the
+			// haze the view puts on it with distance.
 			constexpr float kRenderFogReach = 1000.0F;
-			// The two backgrounds an image's model is told from. As dark between
-			// them as the view's own, so whatever the renderer's filters make of
-			// a scene by its background they make of these what the view shows;
-			// far apart in hue, so that background is unmistakable.
+			// The two backdrops an image's model is told from: far apart in hue,
+			// so that backdrop is unmistakable.
 			const Vector3 kRenderKeyFirst = MakeVector3(0.30F, 0.00F, 0.02F);
 			const Vector3 kRenderKeySecond = MakeVector3(0.00F, 0.30F, 0.02F);
+			// Seconds the view runs before --editor-render makes its image: an
+			// image takes the view's exposure as it stands, and the view's
+			// takes about this long to settle from where a renderer starts it.
+			constexpr float kAutomatedRenderAfter = 1.0F;
+			// The most of a frame's time that counts towards it: the exposure
+			// settles frame by frame, and no further in a long one than in this.
+			constexpr float kSettlingFrameTime = 0.1F;
 			const char* const kHomeViewKey = "Home";
 			const char* const kFrameSelectionKey = "F";
 			// Blender's Numpad 5, which this keyboard may not have, and the
@@ -179,6 +185,10 @@ namespace spades {
 			// --editor-reference: images to model from, shown from the start.
 			for (const auto& reference : Automation().editorReferences)
 				editor->ShowReferenceImage(reference.first, reference.second);
+			// --editor-distance: the model seen from there, not from where it
+			// was just framed.
+			if (Automation().editorDistance >= 0.0F)
+				cam.LookFrom(Automation().editorDistance);
 		}
 
 		KV6EditorView::~KV6EditorView() { SPADES_MARK_FUNCTION(); }
@@ -879,30 +889,36 @@ namespace spades {
 		}
 
 		void KV6EditorView::ServeRender(const client::SceneDefinition& sceneDef) {
-			// The model alone, twice, on two backgrounds: what differs between
-			// the two pictures is background and what does not is the model,
-			// whatever the renderer's filters did to either (see LiftSubject).
-			// Each is a frame of its own, ahead of the one the user sees.
-			auto picture = [&](const Vector3& fog) {
-				renderer->SetFogColor(fog);
-				renderer->StartScene(sceneDef);
+			// The model alone, twice, on two backdrops: what differs between the
+			// two pictures is backdrop and what does not is the model (see
+			// LiftSubject). That holds of still images only, which neither spread
+			// the backdrop over the model nor change from one to the next; the
+			// fog's colour, which lights the model, stays the view's. Each is a
+			// frame of its own, ahead of the one the user sees, which is left as
+			// it would have been.
+			auto picture = [&](const Vector3& backdrop) {
+				client::SceneDefinition still = sceneDef;
+				still.stillImage = true;
+				still.backdrop = backdrop;
+				renderer->StartScene(still);
 				DrawSceneContents(true);
 				return renderer->EndSceneToBitmap();
 			};
-			// No fog near enough to reach the model, or it would take on each
-			// background's colour with distance and read as part of it.
+			// The view's fog is already set for the frame this comes ahead of:
+			// it is put out of the model's reach for the pictures, and back.
 			renderer->SetFogDistance(cam.ViewDistance() * kRenderFogReach);
 			try {
 				Handle<Bitmap> first = picture(kRenderKeyFirst);
 				Handle<Bitmap> second = picture(kRenderKeySecond);
 				Handle<Bitmap> image =
 				  LiftSubject(*first, *second, renderBackground, renderTransparent);
-				editor->SetStatus("Render saved: " + SaveRenderImage(*image));
+				const std::string name = SaveRenderImage(*image);
+				editor->SetStatus("Render saved: " + name);
+				SPLog("Editor render saved: %s", name.c_str());
 			} catch (const std::exception& ex) {
 				editor->SetStatus("Render failed");
 				SPLog("Editor render failed: %s", ex.what());
 			}
-			renderer->SetFogColor(kBackground);
 			renderer->SetFogDistance(cam.ViewDistance());
 		}
 
@@ -911,6 +927,28 @@ namespace spades {
 			float sw = renderer->ScreenWidth();
 			float sh = renderer->ScreenHeight();
 			globalTime += dt;
+
+			// --editor-render: an image of the model once the view has settled,
+			// as anyone looking at it would have it. Asked for once, of the
+			// editor the program opened with.
+			if (Automation().editorRender) {
+				automatedRenderWait += std::min(dt, kSettlingFrameTime);
+			}
+			if (Automation().editorRender && automatedRenderWait >= kAutomatedRenderAfter) {
+				// --editor-render-frames: the frame before the image's is saved
+				// first, then the image's own, to tell one from the other.
+				const bool frames = Automation().editorRenderFrames;
+				if (frames && !automatedFrameBeforeSaved) {
+					automatedFrameBeforeSaved = true;
+					automatedFrame = "before";
+				} else {
+					Automation().editorRender = false;
+					SaveRender(Automation().editorRenderBackground,
+					           Automation().editorRenderTransparent);
+					if (frames)
+						automatedFrame = "after";
+				}
+			}
 
 			// The movement keys fly the camera unless a modal has the keyboard;
 			// its speed follows the model's size, so any model is crossed as fast.
@@ -989,6 +1027,19 @@ namespace spades {
 					editor->SetStatus("Screenshot failed");
 					SPLog("Editor screenshot failed: %s", ex.what());
 				}
+			}
+			// --editor-render-frames: the same capture, reported in the log alone
+			// so that the status line does not tell the next frame from this one
+			// more than the image's own report does.
+			if (automatedFrame) {
+				renderer->FrameDone();
+				try {
+					SPLog("Editor frame %s the render saved: %s", automatedFrame,
+					      client::SaveScreenShot(*renderer).c_str());
+				} catch (const std::exception& ex) {
+					SPLog("Editor frame %s the render failed: %s", automatedFrame, ex.what());
+				}
+				automatedFrame = nullptr;
 			}
 		}
 	} // namespace gui

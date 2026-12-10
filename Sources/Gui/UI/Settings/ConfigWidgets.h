@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include <Core/Settings.h>
@@ -112,6 +113,18 @@ namespace spades {
 		public:
 			ConfigSimpleToggleStringButton(ui::UIManager* manager, const std::string& caption,
 			                               const std::string& configName, const std::string& value);
+			bool IsSelected() override;
+			void SetValue() override;
+		};
+
+		/** Toggle button for a state that is not a config item's. */
+		class ConfigSwitchButton : public ConfigToggleButtonBase {
+			std::function<bool()> isSelected;
+			std::function<void()> select;
+
+		public:
+			ConfigSwitchButton(ui::UIManager* manager, const std::string& caption,
+			                   std::function<bool()> isSelected, std::function<void()> select);
 			bool IsSelected() override;
 			void SetValue() override;
 		};

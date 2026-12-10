@@ -125,7 +125,7 @@ namespace spades {
 			                                        controlsNav.GetPointerOrNull())
 			           .GetPointerOrNull(),
 			       _Tr("Preferences", "Controls"), controlsNav.GetPointerOrNull());
-			AddTab(Handle<MiscOptionsPanel>::New(manager, options, fontManager,
+			AddTab(Handle<MiscOptionsPanel>::New(manager, options, fontManager, this,
 			                                     miscNav.GetPointerOrNull())
 			           .GetPointerOrNull(),
 			       _Tr("Preferences", "Misc"), miscNav.GetPointerOrNull());

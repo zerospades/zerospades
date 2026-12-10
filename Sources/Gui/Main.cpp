@@ -59,6 +59,7 @@
 #include <Gui/AutomationOptions.h>
 #include <Gui/ConsoleScreen.h>
 #include <Gui/ModsScreenHelper.h>
+#include <Gui/ServerLists.h>
 #include <Gui/StartupScreen.h>
 #include <Gui/FileTypeRegistration.h>
 #include <Gui/DocumentTypes.h>
@@ -508,6 +509,8 @@ int main(int argc, char** argv) {
 	// with no window and none of the game's start-up.
 	if (commandLine.kv6Tools)
 		return spades::RunKV6Tools(commandLine.kv6ToolsArguments);
+	if (commandLine.checkServerLists)
+		return spades::gui::CheckServerLists() == 0 ? 0 : 1;
 
 	if (commandLine.printHelp) {
 		spades::PrintCommandLineHelp(argv[0], commandLine.debugTools);
@@ -538,6 +541,11 @@ int main(int argc, char** argv) {
 	spades::g_openDocumentPath = commandLine.openDocument;
 	spades::gui::Automation().screenshotQuitAfter = commandLine.screenshotQuitAfter;
 	spades::gui::Automation().editorReferences = commandLine.editorReferences;
+	spades::gui::Automation().editorDistance = commandLine.editorDistance;
+	spades::gui::Automation().editorRender = commandLine.editorRender;
+	spades::gui::Automation().editorRenderBackground = commandLine.editorRenderBackground;
+	spades::gui::Automation().editorRenderTransparent = commandLine.editorRenderTransparent;
+	spades::gui::Automation().editorRenderFrames = commandLine.editorRenderFrames;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 
@@ -635,6 +643,18 @@ int main(int argc, char** argv) {
 
 		spades::FileManager::AddFileSystem(new spades::DirectoryFileSystem("./Resources", false));
 
+		// A build unpacked from an archive has its Resources next to the executable,
+		// and is not always started from that directory (a file manager starts it
+		// from the home directory).
+		{
+			char* baseDir = SDL_GetBasePath();
+			if (baseDir) {
+				spades::FileManager::AddFileSystem(
+				  new spades::DirectoryFileSystem(std::string(baseDir) + "Resources", false));
+				SDL_free(baseDir);
+			}
+		}
+
 		spades::FileManager::AddFileSystem(new spades::DirectoryFileSystem(
 		  CMAKE_INSTALL_PREFIX "/" ZEROSPADES_INSTALL_RESOURCES, false));
 
@@ -729,6 +749,10 @@ int main(int argc, char** argv) {
 				      ov.first.c_str(), ov.second.c_str());
 			}
 		}
+
+		// What a newer version than any before brings to this configuration,
+		// after the overrides, so that it reads the settings as overridden.
+		spades::gui::RunVersionMigrations();
 
 		// record the absolute executable path (overwrites any stale value from
 		// a previous launch, then gets flushed back to the config at shutdown).

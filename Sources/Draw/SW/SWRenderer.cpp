@@ -964,6 +964,17 @@ namespace spades {
 #endif
 					ApplyFog<SWFeatureLevel::None>();
 
+				// The fog covers what nothing was drawn on in full; a backdrop is
+				// shown there instead.
+				if (sceneDef.backdrop) {
+					const Vector3& c = *sceneDef.backdrop;
+					const uint32_t backdrop = ConvertColor32(MakeVector4(c.x, c.y, c.z, 1.0F));
+					const std::size_t count = depthBuffer.size();
+					for (std::size_t i = 0; i < count; i++)
+						if (depthBuffer[i] >= kNothingDrawnDepth)
+							px[i] = backdrop;
+				}
+
 				// render sprites
 				{
 					imageRenderer->SetShaderType(SWImageRenderer::ShaderType::Sprite);

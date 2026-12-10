@@ -85,9 +85,17 @@ namespace spades {
 
 			// Ring each context was last left on. A player who works out of one ring
 			// gets it back on the next open instead of paying for the flip every time.
-			// One per bit of PieContext.
+			// The rings may have been replaced in between: while the context offers
+			// as many as it did, the place is kept, and otherwise the ring is looked
+			// for by its theme. One per bit of PieContext.
+			struct RingMemory {
+				int page = 0;
+				// How many rings the context offered. Zero until it first opens.
+				int count = 0;
+				std::string theme;
+			};
 			static constexpr int kContextCount = 6;
-			std::array<int, kContextCount> lastPage{};
+			std::array<RingMemory, kContextCount> lastRing{};
 
 			// Precomputed per-slice ray params (sin/cos of θ_c ± α).
 			// Populated once in the constructor; used by scanline fill.
@@ -98,6 +106,7 @@ namespace spades {
 			const Page& CurrentPage() const;
 			const Pie& CurrentPie() const;
 			void RestorePage();
+			void RememberPage();
 			void UpdateSelection();
 			void DrawPageIndicator(Vector2 center, float rOuter, float alpha);
 
@@ -109,10 +118,6 @@ namespace spades {
 			 * `targetPlayerId` is the player aimed at, or `-1`. */
 			void Open(std::vector<Pie> pies, PieContext context, int targetPlayerId = -1);
 			int Close();
-
-			/** Forgets the ring each context was left on, for a menu whose rings
-			 * are not the ones remembered. */
-			void ForgetRings() { lastPage.fill(0); }
 
 			bool IsOpen() const { return open; }
 			int GetTargetPlayerId() const { return targetPlayerId; }

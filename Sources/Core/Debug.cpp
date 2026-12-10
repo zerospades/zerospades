@@ -22,6 +22,8 @@
 #include <ctime>
 #include <deque>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 
 #include "Debug.h"
@@ -163,14 +165,7 @@ namespace spades {
 				}
 			}
 
-			void MergeFrom(BoundedLogBuffer&& other) {
-				for (auto& line : other.lines)
-					Push(std::move(line));
-
-				other.lines.clear();
-			}
-
-			/** Flush log lines. Not safe to call `Push` while in progress. */
+			/** Flush log lines. */
 			template <class C> void Flush(C&& cb) {
 				if (overflow > 0) {
 					cb(Format("[{} log lines were lost]", overflow));
@@ -186,46 +181,60 @@ namespace spades {
 			std::size_t overflow = 0;
 		};
 
-		/** Stores log lines to be displayed in the internal console. */
-		BoundedLogBuffer g_consoleLogBuffer;
+		/**
+		 * Where a log line goes, besides the standard output. Any thread logs,
+		 * so all of it is read and changed under `mutex`; nothing done under it
+		 * logs, or it would wait on itself.
+		 */
+		struct LogSink {
+			std::mutex mutex;
+			/** The log file a.k.a. `SystemMessages.log`, once it is open. */
+			std::unique_ptr<IStream> stream;
+			bool attemptedToOpen = false;
+			/** What was logged before the file was opened, kept for it. */
+			std::string accumulated;
+			/** Stores log lines to be displayed in the internal console. */
+			BoundedLogBuffer console;
+		};
+
+		/** Made at the first line logged and never unmade, so that what logs
+		 *  before `main` or after it, in any order, finds it whole. */
+		LogSink& Sink() {
+			static LogSink* const sink = new LogSink();
+			return *sink;
+		}
 	} // namespace
 
-	static std::unique_ptr<IStream> logStream;
-	static bool attemptedToInitializeLog = false;
-	static std::string accumlatedLog;
-
 	void StartLog() {
-		attemptedToInitializeLog = true;
-		logStream = FileManager::OpenForWriting("SystemMessages.log");
+		LogSink& sink = Sink();
+		std::lock_guard<std::mutex> lock{sink.mutex};
+		sink.attemptedToOpen = true;
+		sink.stream = FileManager::OpenForWriting("SystemMessages.log");
 
-		logStream->Write(accumlatedLog);
-		accumlatedLog.clear();
+		sink.stream->Write(sink.accumulated);
+		sink.accumulated.clear();
 	}
 
 	void StopLog() {
-		if (logStream) {
-			logStream->Flush();
-			logStream.reset(); // closes the underlying file handle
+		LogSink& sink = Sink();
+		std::lock_guard<std::mutex> lock{sink.mutex};
+		if (sink.stream) {
+			sink.stream->Flush();
+			sink.stream.reset(); // closes the underlying file handle
 		}
 	}
 
 	void GetBufferedLogLines(stmp::dyn_function<void(std::string)>&& cb) {
-		BoundedLogBuffer tmp;
-
-		// Swap log buffers because `Push` is not safe to call while
-		// `Flush` is in progress
-		std::swap(tmp, g_consoleLogBuffer);
-
-		tmp.Flush(cb);
-
-		// Swap them back
-		std::swap(tmp, g_consoleLogBuffer);
-
-		// Process log lines recoded while we were doing this
-		g_consoleLogBuffer.MergeFrom(std::move(tmp));
+		// The lines are taken out under the lock and handed over outside it, as
+		// `cb` may log; what is logged meanwhile waits for the next call.
+		LogSink& sink = Sink();
+		BoundedLogBuffer lines;
+		{
+			std::lock_guard<std::mutex> lock{sink.mutex};
+			std::swap(lines, sink.console);
+		}
+		lines.Flush(cb);
 	}
-
-	// TODO: What happened to thread-safety here
 
 	void LogMessage(const char* file, int line, const char* format, ...) {
 		char buf[4096];
@@ -238,10 +247,15 @@ namespace spades {
 		if (fn.rfind('/') != std::string::npos)
 			fn = fn.substr(fn.rfind('/') + 1);
 
+		// `localtime` shares one result between threads; these do not.
 		time_t t;
 		struct tm tm;
 		time(&t);
-		tm = *localtime(&t);
+#ifdef _WIN32
+		localtime_s(&tm, &t);
+#else
+		localtime_r(&t, &tm);
+#endif
 
 		// lm: using \r\n instead of \n so that some shitty windows editors (notepad f.e.) can parse
 		// this file aswell (all decent editors should ignore it anyway)
@@ -252,21 +266,26 @@ namespace spades {
 
 		// Log messages are outputted to three destinations.
 
-		// (1) stdout
 		std::string outStr = EscapeControlCharacters(buf);
+		std::string consoleLogLine{buf, strlen(buf) - 2}; // Remove `\r\n`
+
+		// One line at a time, whole, in the same order everywhere.
+		LogSink& sink = Sink();
+		std::lock_guard<std::mutex> lock{sink.mutex};
+
+		// (1) stdout
 		printf("%s", outStr.c_str());
 
 		// (2) The log file a.k.a. `SystemMessages.log`
-		if (logStream || !attemptedToInitializeLog) {
-			if (attemptedToInitializeLog) {
-				logStream->Write(outStr);
-				logStream->Flush();
+		if (sink.stream || !sink.attemptedToOpen) {
+			if (sink.attemptedToOpen) {
+				sink.stream->Write(outStr);
+				sink.stream->Flush();
 			} else
-				accumlatedLog += buf;
+				sink.accumulated += buf;
 		}
 
 		// (3) The internal console window
-		std::string consoleLogLine{buf, strlen(buf) - 2}; // Remove `\r\n`
-		g_consoleLogBuffer.Push(std::move(consoleLogLine));
+		sink.console.Push(std::move(consoleLogLine));
 	}
 } // namespace spades

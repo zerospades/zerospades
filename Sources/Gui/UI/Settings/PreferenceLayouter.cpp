@@ -270,6 +270,24 @@ namespace spades {
 			               {1, -1, 0}, enabled);
 		}
 
+		void StandardPreferenceLayouter::AddSwitchField(const std::string& caption,
+		                                                std::function<bool()> isOn,
+		                                                std::function<void(bool)> turn) {
+			UIElement* container = CreateBasicLabel(caption);
+
+			const std::string labels[] = {_Tr("Preferences", "ON"), _Tr("Preferences", "OFF")};
+			float width = (fieldWidth - 1.0F) / 2.0F;
+			for (int i = 0; i < 2; ++i) {
+				const bool on = i == 0;
+				Handle<ConfigSwitchButton> field = Handle<ConfigSwitchButton>::New(
+				    &parent->GetManager(), labels[i], [isOn, on] { return isOn() == on; },
+				    [turn, on] { turn(on); });
+				field->SetBounds(
+				    AABB2(fieldX + static_cast<float>(i) * (width + 1.0F), 2.0F, width, 28.0F));
+				container->AddChild(field.GetPointerOrNull());
+			}
+		}
+
 		void StandardPreferenceLayouter::AddButtonField(const std::string& caption,
 		                                                const std::string& btnCaption,
 		                                                EventHandler handler, bool enabled) {
@@ -399,40 +417,51 @@ namespace spades {
 		}
 
 		void StandardPreferenceLayouter::FinishLayout() {
-			Handle<ListView> list = Handle<ListView>::New(&parent->GetManager());
-			Handle<StandardPreferenceLayouterModel> model =
-			    Handle<StandardPreferenceLayouterModel>::New(items);
-			list->SetModel(model.GetPointerOrNull());
-			list->rowHeight = 32.0F;
-			list->SetBounds(AABB2(listX, 0.0F, listWidth + 30.0F, fieldHeight - 6.0F));
-			parent->AddChild(list.GetPointerOrNull());
+			Handle<ListView> listView = Handle<ListView>::New(&parent->GetManager());
+			model = Handle<StandardPreferenceLayouterModel>::New(
+			    std::vector<Handle<UIElement>>());
+			listView->SetModel(model.GetPointerOrNull());
+			listView->rowHeight = 32.0F;
+			listView->SetBounds(AABB2(listX, 0.0F, listWidth + 30.0F, fieldHeight - 6.0F));
+			parent->AddChild(listView.GetPointerOrNull());
+			list = listView.GetPointerOrNull();
 
 			// pass heading data to PreferenceView if it set a receiver
 			if (headingNav && headings.size() >= 2) {
 				headingNav->entries = headings;
-				headingNav->list = list.GetPointerOrNull();
+				headingNav->list = list;
 			}
+
+			LayoutAddedRows();
+		}
+
+		void StandardPreferenceLayouter::LayoutAddedRows() {
+			if (!list)
+				return; // `FinishLayout` lays them all out
 
 			// Hook every row, including those without help, so that entering a row
 			// without help clears the previous row's text.
-			if (headingNav) {
-				HeadingNavIndex* nav = headingNav.GetPointerOrNull();
-				std::function<void(const std::string&)> handler = [nav](const std::string& s) {
-					if (nav->helpHandler)
-						nav->helpHandler(s);
-				};
+			HeadingNavIndex* nav = headingNav.GetPointerOrNull();
+			std::function<void(const std::string&)> handler = [nav](const std::string& s) {
+				if (nav->helpHandler)
+					nav->helpHandler(s);
+			};
 
-				for (size_t i = 0; i < items.size(); i++) {
-					UIElement* row = items[i].GetPointerOrNull();
+			for (; laidOutRows < items.size(); laidOutRows++) {
+				UIElement* row = items[laidOutRows].GetPointerOrNull();
+				model->Append(items[laidOutRows]);
+				if (!nav)
+					continue;
 
-					// Labels ignore the mouse, so make the whole row hoverable. Child controls
-					// are hit-tested first, so the row only catches the caption and empty space.
-					row->isMouseInteractive = true;
+				// Labels ignore the mouse, so make the whole row hoverable. Child controls
+				// are hit-tested first, so the row only catches the caption and empty space.
+				row->isMouseInteractive = true;
 
-					ChainHelpEvents(row, handler,
-					                i < rowHelp.size() ? rowHelp[i] : std::string());
-				}
+				ChainHelpEvents(row, handler,
+				                laidOutRows < rowHelp.size() ? rowHelp[laidOutRows] : std::string());
 			}
+
+			list->Reload();
 		}
 	} // namespace gui
 } // namespace spades
