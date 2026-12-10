@@ -34,6 +34,7 @@
 #include <Audio/ALDevice.h>
 #include <Audio/NullDevice.h>
 #include <Client/Client.h>
+#include <Client/ScaledRenderer.h>
 #include <Core/ConcurrentDispatch.h>
 #include <Core/Debug.h>
 #include <Core/Disposable.h>
@@ -60,7 +61,8 @@ static int lastMouseX = 0, lastMouseY = 0;
 namespace spades {
 	namespace gui {
 
-		SDLRunner::SDLRunner() : m_hasSystemMenu(false) {}
+		SDLRunner::SDLRunner()
+		    : m_hasSystemMenu(false), m_uiScale(1.0F), m_scaledRenderer(nullptr) {}
 
 		SDLRunner::~SDLRunner() {}
 
@@ -138,7 +140,9 @@ namespace spades {
 				case SDL_MOUSEMOTION:
 					if (m_active) {
 						if (view.NeedsAbsoluteMouseCoordinate())
-							view.MouseEvent(static_cast<float>(event.motion.x), static_cast<float>(event.motion.y));
+							// window pixels -> the UI's virtual pixels
+							view.MouseEvent(static_cast<float>(event.motion.x) / m_uiScale,
+							                static_cast<float>(event.motion.y) / m_uiScale);
 						else
 							view.MouseEvent(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel));
 					}
@@ -195,8 +199,10 @@ namespace spades {
 						// Remember the monitor the window was dragged onto, so the next
 						// window (the game's, or the setup's on the next launch) opens there.
 						SDL_Window* window = SDL_GetWindowFromID(event.window.windowID);
-						if (window)
+						if (window) {
 							display::SetPreferredDisplay(display::GetWindowDisplay(window));
+							WindowMoved(window);
+						}
 					}
 					break;
 				default: break;
@@ -221,6 +227,8 @@ namespace spades {
 
 				SPLog("Starting Client Loop");
 
+				m_uiScale = renderer->UIScale();
+
 				while (running) {
 					SDL_Event event;
 
@@ -242,7 +250,24 @@ namespace spades {
 
 					ot += dt;
 					if ((int32_t)dt > 0) {
+						// The UI scale is settled here, once per frame, before the view
+						// runs: the whole frame is laid out at one scale (a new one makes
+						// the UI rebuild itself at the start of RunFrame).
+						const bool rescaled = m_scaledRenderer && m_scaledRenderer->Update();
+						if (rescaled)
+							m_uiScale = renderer->UIScale();
+
 						view->RunFrame((float)dt / 1000.0F);
+
+						// The rebuilt UI's cursor still holds a position in the old
+						// scale's units: re-send the real one, so hover and clicks line
+						// up without waiting for the mouse to move.
+						if (rescaled && absoluteMouseCoord && m_active) {
+							int mx, my;
+							SDL_GetMouseState(&mx, &my);
+							view->MouseEvent(static_cast<float>(mx) / m_uiScale,
+							                 static_cast<float>(my) / m_uiScale);
+						}
 
 						// Views draw; the runner is the only thing that presents. Present
 						// before `RunFrameLate`, which is where post-frame work happens
@@ -338,12 +363,13 @@ namespace spades {
 					editing = ed;
 
 					if (editing) {
+						// virtual pixels -> window pixels, for the IME candidate window
 						AABB2 rt = view->GetTextInputRect();
 						SDL_Rect srt;
-						srt.x = (int)rt.GetMinX();
-						srt.y = (int)rt.GetMinY();
-						srt.w = (int)rt.GetWidth();
-						srt.h = (int)rt.GetHeight();
+						srt.x = (int)(rt.GetMinX() * m_uiScale);
+						srt.y = (int)(rt.GetMinY() * m_uiScale);
+						srt.w = (int)(rt.GetWidth() * m_uiScale);
+						srt.h = (int)(rt.GetHeight() * m_uiScale);
 						SDL_SetTextInputRect(&srt);
 					}
 
@@ -416,9 +442,11 @@ namespace spades {
 					SDL_UnlockSurface(surface);
 			}
 
-		public:
-			SDLSWPort(SDL_Window* wnd) : wnd(wnd), surface(nullptr) {
+			/** (Re)acquires the window surface; SDL replaces it when the window is resized. */
+			void AcquireSurface() {
 				surface = SDL_GetWindowSurface(wnd);
+				if (!surface)
+					SPRaise("SDL_GetWindowSurface failed: %s", SDL_GetError());
 				// FIXME: check pixel format
 				if (SDL_MUSTLOCK(surface))
 					SDL_LockSurface(surface);
@@ -435,6 +463,9 @@ namespace spades {
 				}
 				SetFramebufferBitmap();
 			}
+
+		public:
+			SDLSWPort(SDL_Window* wnd) : wnd(wnd), surface(nullptr) { AcquireSurface(); }
 
 			void Dispose() override { surface = nullptr; }
 
@@ -464,6 +495,16 @@ namespace spades {
 				if (SDL_MUSTLOCK(surface))
 					SDL_UnlockSurface(surface);
 				SDL_UpdateWindowSurface(wnd);
+
+				// Resized: the old surface is gone; the next frame is drawn into a new
+				// one of the new size (the renderer picks the change up).
+				int ww = 0, wh = 0;
+				SDL_GetWindowSize(wnd, &ww, &wh);
+				if (ww > 0 && wh > 0 && (ww != surface->w || wh != surface->h)) {
+					AcquireSurface();
+					return;
+				}
+
 				if (SDL_MUSTLOCK(surface)) {
 					SDL_LockSurface(surface);
 					if (!adjusted)
@@ -492,78 +533,11 @@ namespace spades {
 			}
 		}
 
-		void SDLRunner::AutoSizeWindow(int displayIndex, bool fullscreen, bool coverDisplay,
-		                               int& x, int& y, int& width, int& height) {
-			if (coverDisplay) {
-				// The whole monitor, taskbar included.
-				display::Rect area;
-				if (display::GetBounds(displayIndex, area)) {
-					x = area.x;
-					y = area.y;
-					width = area.width;
-					height = area.height;
-				}
-			} else if (fullscreen) {
-				// The monitor's own mode, so going fullscreen switches no mode.
-				display::Resolution res;
-				if (display::GetDesktopResolution(displayIndex, res)) {
-					width = res.width;
-					height = res.height;
-				}
-			} else {
-				// As large as the monitor allows without going under the taskbar, dock
-				// or menu bar. Decorations are taken off once the window exists.
-				display::Rect area;
-				if (display::GetUsableBounds(displayIndex, area)) {
-					x = area.x;
-					y = area.y;
-					width = area.width;
-					height = area.height;
-				}
-			}
-			SPLog("Auto resolution: %dx%d on display %d (%s)", width, height, displayIndex,
-			      fullscreen ? "fullscreen" : coverDisplay ? "borderless" : "windowed");
-		}
-
-		void SDLRunner::FitWindowToDisplay(SDL_Window* window, int displayIndex) {
-			// Done before the renderer exists: the software renderer keeps the window
-			// surface it was created with, so the size has to be final by then.
-
-			// Some window systems (Wayland) choose the monitor themselves.
-			int actual = SDL_GetWindowDisplayIndex(window);
-			if (actual >= 0 && actual != displayIndex) {
-				SPLog("The window opened on display %d, not %d; fitting it there", actual,
-				      displayIndex);
-				displayIndex = actual;
-			}
-
-			display::Rect area;
-			if (!display::GetUsableBounds(displayIndex, area))
-				return;
-			int x = area.x, y = area.y, w = area.width, h = area.height;
-
-#if SDL_VERSION_ATLEAST(2, 0, 5)
-			// The title bar and frame come on top of the size we ask for. X11 window
-			// managers report them asynchronously, hence the pump.
-			SDL_PumpEvents();
-			int top = 0, left = 0, bottom = 0, right = 0;
-			if (SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) == 0) {
-				x += left;
-				y += top;
-				w -= left + right;
-				h -= top + bottom;
-			}
-#endif
-			if (w < 320 || h < 240)
-				return; // nonsense from the window system; keep what SDL made
-			SDL_SetWindowSize(window, w, h);
-			SDL_SetWindowPosition(window, x, y);
-		}
-
 		void SDLRunner::Run(int width, int height) {
 			SPADES_MARK_FUNCTION();
 
 			SDL_Init(SDL_INIT_VIDEO);
+			display::MigrateSettings();
 
 			try {
 				std::string caption;
@@ -613,21 +587,54 @@ namespace spades {
 				int displayIndex = display::GetPreferredDisplay();
 				int x = SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex);
 				int y = SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex);
-				// The setup window keeps its own size; the game follows its monitor.
-				bool autoSize = !m_hasSystemMenu && display::IsAutoResolution();
-				bool fullscreen = (sdlFlags & SDL_WINDOW_FULLSCREEN) != 0;
-				// On Windows a windowed game at the auto resolution covers the whole
-				// monitor without decorations, as it did when its size was the desktop's
-				// and the title bar ended up off-screen. Its size then matches the
-				// desktop mode, so alt+enter switches to fullscreen without resizing it.
-				bool coverDisplay = false;
+				const bool fullscreen = (sdlFlags & SDL_WINDOW_FULLSCREEN) != 0;
+				float fixedScale = 0.0F;
+				if (HasFixedLayout()) {
+					// Laid out at width x height: enlarged for this monitor by the same
+					// rule as the game's UI, so it is as legible.
+					display::Resolution desktop;
+					fixedScale = display::GetDesktopResolution(displayIndex, desktop)
+					               ? client::ScaledRenderer::ComputeScale(
+					                   static_cast<float>(desktop.width),
+					                   static_cast<float>(desktop.height))
+					               : 1.0F;
+					width = static_cast<int>(std::lround(width * fixedScale));
+					height = static_cast<int>(std::lround(height * fixedScale));
+				} else {
+					// The UI follows the window's size, so the window can have any.
+					sdlFlags |= SDL_WINDOW_RESIZABLE;
+					if (display::IsAutoResolution()) {
+						if (fullscreen) {
+							// The monitor's own mode, so going fullscreen switches none.
+							display::Resolution desktop;
+							if (display::GetDesktopResolution(displayIndex, desktop)) {
+								width = desktop.width;
+								height = desktop.height;
+							}
+						} else {
+							bool coversDisplay = false;
 #ifdef _WIN32
-				coverDisplay = autoSize && !fullscreen;
-				if (coverDisplay)
-					sdlFlags |= SDL_WINDOW_BORDERLESS;
+							// On Windows the window covers the whole monitor without
+							// decorations. Its size then matches the desktop mode, so
+							// alt+enter switches to fullscreen without resizing it.
+							display::Rect area;
+							if (display::GetBounds(displayIndex, area)) {
+								x = area.x;
+								y = area.y;
+								width = area.width;
+								height = area.height;
+								sdlFlags |= SDL_WINDOW_BORDERLESS;
+								coversDisplay = true;
+							}
 #endif
-				if (autoSize)
-					AutoSizeWindow(displayIndex, fullscreen, coverDisplay, x, y, width, height);
+							// Elsewhere, as large as the monitor allows: the window
+							// system fits a maximized window between its taskbars,
+							// docks and frame.
+							if (!coversDisplay)
+								sdlFlags |= SDL_WINDOW_MAXIMIZED;
+						}
+					}
+				}
 
 				SDL_Window* window =
 				  SDL_CreateWindow(caption.c_str(), x, y, width, height, sdlFlags);
@@ -635,14 +642,6 @@ namespace spades {
 				if (!window) {
 					std::string msg = SDL_GetError();
 					SPRaise("Failed to create graphics window: %s", msg.c_str());
-				}
-
-				if (autoSize && !fullscreen && !coverDisplay)
-					FitWindowToDisplay(window, displayIndex);
-				if (autoSize) {
-					SDL_GetWindowSize(window, &width, &height);
-					r_videoWidth = width;
-					r_videoHeight = height;
 				}
 
 #ifdef _WIN32
@@ -686,6 +685,14 @@ namespace spades {
 					Handle<Disposable> windowReference;
 					std::tie(renderer, windowReference) = CreateRenderer(window, rtype);
 
+					// The UI and HUD are scaled with the window (or, for a fixed layout,
+					// by the scale its window was enlarged by).
+					auto scaled = Handle<client::ScaledRenderer>::New(renderer);
+					if (fixedScale > 0.0F)
+						scaled->SetFixedScale(fixedScale);
+					m_scaledRenderer = scaled.GetPointerOrNull();
+					renderer = std::move(scaled).Cast<client::IRenderer>();
+
 					Handle<client::IAudioDevice> audio(CreateAudioDevice(), false);
 
 					if (rtype == RendererType::GL) {
@@ -707,6 +714,7 @@ namespace spades {
 					WindowCreated(window);
 					RunClientLoop(window, renderer.GetPointerOrNull(), audio.GetPointerOrNull());
 					WindowDestroying(window);
+					m_scaledRenderer = nullptr;
 
 					// `SDL_Window` and its associated resources will be inaccessible
 					// past this point. Some referencing objects might be still alive due to

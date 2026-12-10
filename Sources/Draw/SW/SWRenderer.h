@@ -190,6 +190,10 @@ namespace spades {
 			Handle<client::IModel> RegisterModel(const char *filename) override;
 
 			Handle<client::IImage> CreateImage(Bitmap &) override;
+			// No mipmaps are made of any image.
+			Handle<client::IImage> CreateImageWithoutMipmaps(Bitmap &bmp) override {
+				return CreateImage(bmp);
+			}
 			Handle<client::IModel> CreateModel(VoxelModel &) override;
 
 			void ClearCache() override;
@@ -248,6 +252,12 @@ namespace spades {
 			void DrawFlatGameMap(const Vector2 &outTopLeft, const Vector2 &outTopRight,
 			                     const Vector2 &outBottomLeft, const AABB2 &inRect) override;
 
+			// Not supported yet: drawn without the clip.
+			void BeginClippingCircle(const Vector2 &, float) override {}
+			void EndClippingCircle() override {}
+			void BeginClippingRect(const AABB2 &) override {}
+			void EndClippingRect() override {}
+
 			void DrawModelOverlay(client::IModel &, const client::ModelOverlayParam &) override;
 
 			void FrameDone() override;
@@ -257,6 +267,7 @@ namespace spades {
 			float ScreenWidth() override;
 			float ScreenHeight() override;
 			float ScreenPixelRatio() override { return 1.0F; }
+			float UIScale() override { return 1.0F; }
 
 			const Matrix4 &GetProjectionMatrix() const { return projectionMatrix; }
 			const Matrix4 &GetProjectionViewMatrix() const { return projectionViewMatrix; }

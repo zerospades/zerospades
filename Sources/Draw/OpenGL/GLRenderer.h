@@ -203,6 +203,7 @@ namespace spades {
 			void ClearCache() override;
 
 			Handle<client::IImage> CreateImage(Bitmap&) override;
+			Handle<client::IImage> CreateImageWithoutMipmaps(Bitmap&) override;
 			Handle<client::IModel> CreateModel(VoxelModel&) override;
 
 			/** The 4x4 ordered dither texture shared by the filters. Created on first use. */
@@ -296,6 +297,8 @@ namespace spades {
 			float ScreenWidth() override;
 			float ScreenHeight() override;
 			float ScreenPixelRatio() override;
+			float UIScale() override { return 1.0F; }
+			bool IsRendererSW() const override { return false; }
 
 			client::RendererInfo GetRendererInfo() override;
 

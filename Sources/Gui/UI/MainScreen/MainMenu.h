@@ -27,6 +27,7 @@
 #include <Gui/UI/MainScreen/EditorBrowserPanel.h>
 #include <Gui/UI/MainScreen/ModListView.h>
 #include <Gui/UI/MainScreen/ServerListView.h>
+#include <Gui/UI/Settings/PreferenceView.h>
 #include <Gui/UI/Widgets/Button.h>
 #include <Gui/UI/Widgets/Field.h>
 #include <Gui/UI/Widgets/Label.h>
@@ -194,6 +195,9 @@ namespace spades {
 
 			MainScreenMainMenuState GetState();
 			void SetState(const MainScreenMainMenuState& state);
+
+			/** Opens the preferences window where it was last left. */
+			void OpenSetup();
 
 			void HotKey(const std::string& key) override;
 			void Render() override;

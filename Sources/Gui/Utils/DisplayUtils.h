@@ -64,20 +64,23 @@ namespace spades {
 			void SetPreferredDisplay(int index);
 
 			/**
-			 * Whether the game uses the desktop resolution of its monitor
-			 * (`r_videoAutoResolution`, on by default) instead of r_videoWidth/Height.
+			 * Once SDL video is up: turns auto-resolution on for configs from before
+			 * it whose resolution was never chosen (the stock 800x600, or the
+			 * monitor's own size). Runs once per config.
+			 */
+			void MigrateSettings();
+
+			/**
+			 * Whether the game opens at its monitor's size (`r_videoAutoResolution`,
+			 * on by default): fullscreen at the desktop mode, or windowed maximized
+			 * (covering the monitor without decorations on Windows), instead of at
+			 * r_videoWidth x r_videoHeight.
 			 */
 			bool IsAutoResolution();
 			void SetAutoResolution(bool on);
 
 			/** The monitor's current desktop resolution; false if SDL can't tell. */
 			bool GetDesktopResolution(int index, Resolution& out);
-
-			/**
-			 * The part of the monitor a window may cover: all of it minus taskbars,
-			 * docks and menu bars. Needs SDL 2.0.5; with older SDL, the whole monitor.
-			 */
-			bool GetUsableBounds(int index, Rect& out);
 
 			/** The whole monitor, in desktop coordinates. */
 			bool GetBounds(int index, Rect& out);
