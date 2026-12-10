@@ -7,10 +7,10 @@ uniform vec3 customColor;
 uniform bool outputIsLinear; // 1 when the framebuffer encodes sRGB by itself
 uniform float modelOpacity;
 
-const float ambientLevel = 0.55;
-const float sunLevel = 0.6;
 float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 
+const float kAmbientIntensity = 0.55;
+const float kSunIntensity = 0.6; // same value as in Common.fs
 
 void main() {
 	vec4 texData = texture2D(modelTexture, textureCoord.xy);
@@ -30,7 +30,7 @@ void main() {
 	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
 
 	if (!isEmissive)
-		color *= vec3(ambientLevel * ao + sunLevel * flatShading);
+		color *= vec3(kAmbientIntensity * ao + kSunIntensity * flatShading);
 
 	if (!outputIsLinear)
 		color = sqrt(color);

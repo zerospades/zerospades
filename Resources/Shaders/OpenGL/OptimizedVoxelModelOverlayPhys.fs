@@ -15,8 +15,8 @@ float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
 
-const float ambientLevel = 0.55;
-const float sunLevel = 0.6;
+const float kAmbientIntensity = 0.55;
+const float kSunIntensity = 0.6; // same value as in Common.fs
 
 // Stand-in for the world's ambient light: what a reflection sees looking up
 // (-Z in overlay space) and looking down.
@@ -40,18 +40,17 @@ void main() {
 	// ambient occlusion
 	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
 
+	// diffuse shading from the ambient light
+	vec3 diffuseShading = vec3(kAmbientIntensity * ao);
 
 	vec3 normal = normalize(overlayNormal);
-
 	float dotNL = flatShading;
 	float dotNV = max(dot(normal, eyeDirection), 0.0);
 
 	// fresnel term
+	// FIXME: use split-sum approximation from UE4
 	float fresnel2 = 1.0 - dotNV;
 	float fresnel = 0.03 + 0.1 * fresnel2 * fresnel2;
-
-	// diffuse shading from the ambient light
-	vec3 diffuseShading = vec3(ambientLevel * ao);
 
 	// specular shading (blurred reflections, assuming roughness is high)
 	vec3 reflectDir = reflect(-eyeDirection, normal);
@@ -63,8 +62,8 @@ void main() {
 		float sunDiffuseShading = OrenNayar(0.8, dotNL, dotNV);
 		float sunSpecularShading = CookTorrance(eyeDirection, sunLightDirection, normal);
 
-		diffuseShading += sunDiffuseShading * sunLevel;
-		color += sunSpecularShading * sunLevel;
+		diffuseShading += sunDiffuseShading * kSunIntensity;
+		color += sunSpecularShading * kSunIntensity;
 	}
 
 	// apply diffuse/specular shading

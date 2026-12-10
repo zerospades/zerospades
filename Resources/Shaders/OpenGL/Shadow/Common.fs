@@ -25,9 +25,11 @@ uniform sampler2D ssaoTexture;
 uniform vec2 ssaoTextureUVScale;
 #endif
 
+// Scale applied to the sun's direct light, on top of the `sunlight` factor
+const float kSunIntensity = 0.6;
+
 // The factor the sun's light is drawn with; at night there is none, and the sun casts
-// no light and no shadow. The sky's light is drawn at the daylight by the radiosity
-// evaluators.
+// no light and no shadow. The sky's light is drawn at the daylight by the radiosity evaluators.
 uniform float sunlight;
 
 float EvaluateMapShadow();
@@ -35,13 +37,9 @@ float EvaluteModelShadow();
 vec3 EvaluateRadiosity(float detailAmbientOcclusion, float ssao);
 vec3 EvaluateSoftReflections(float detailAmbientOcclusion, vec3 direction, float ssao);
 
-float VisibilityOfSunLight() {
-	return EvaluateMapShadow() * EvaluteModelShadow();
-}
-
-vec3 EvaluateSunLight() {
-	return vec3(0.6 * sunlight) * VisibilityOfSunLight();
-}
+float VisibilityOfSunLight() { return EvaluateMapShadow() * EvaluteModelShadow(); }
+float EvaluateSunIntensity() { return kSunIntensity * sunlight * VisibilityOfSunLight(); }
+vec3 EvaluateSunLight() { return vec3(EvaluateSunIntensity()); }
 
 vec3 EvaluateAmbientLight(float detailAmbientOcclusion) {
 #if USE_SSAO

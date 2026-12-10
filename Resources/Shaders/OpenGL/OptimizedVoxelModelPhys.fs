@@ -29,7 +29,6 @@ varying vec3 reflectionDir;
 uniform vec3 viewSpaceLight;
 
 uniform sampler2D ambientOcclusionTexture;
-uniform float sunlight;
 uniform sampler2D modelTexture;
 uniform vec3 fogColor;
 uniform vec3 customColor;
@@ -39,7 +38,7 @@ uniform float modelOpacity;
 // keeps the sun. See SceneDefinition::flatModelLighting.
 uniform float flatLighting;
 
-float VisibilityOfSunLight();
+float EvaluateSunIntensity();
 vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
 vec3 EvaluateDirectionalAmbientLight(float detailAmbientOcclusion, vec3 direction);
 float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
@@ -65,10 +64,8 @@ void main() {
 	float ao = EvaluateVoxelModelAO(texData.w, textureCoord.zw);
 	
 	vec3 diffuseShading = EvaluateAmbientLight(ao);
-	// Omnidirectional: drop the sun so the two shading branches below fall away,
-	// leaving every face at full albedo. See the matching note in
-	// OptimizedVoxelModel.fs.
-	float shadowing = VisibilityOfSunLight() * (0.6 * sunlight) * (1.0 - flatLighting);
+	float directionalWeight = 1.0 - flatLighting;
+	float shadowing = EvaluateSunIntensity() * directionalWeight;
 
 	vec3 eyeVec = -normalize(viewSpaceCoord);
 	vec3 normal = normalize(viewSpaceNormal);
@@ -79,8 +76,7 @@ void main() {
 	// fresnel term
 	// FIXME: use split-sum approximation from UE4
 	float fresnel2 = 1.0 - dotNV;
-	// Reflections are directional too, so they are faded out along with the sun.
-	float fresnel = (0.03 + 0.1 * fresnel2 * fresnel2) * (1.0 - flatLighting);
+	float fresnel = (0.03 + 0.1 * fresnel2 * fresnel2) * directionalWeight;
 
 	// specular shading (blurred reflections, assuming roughness is high)
 	vec3 reflectWS = normalize(reflectionDir);
@@ -95,6 +91,9 @@ void main() {
 		gl_FragColor.xyz += sunSpecularShading * shadowing;
 	}
 
+	// Omnidirectional: every face reaches full albedo, so one colour stays one
+	// colour whichever way its faces point. Ambient occlusion is kept, being a
+	// soft corner cue rather than the hard per-face step the sun term creates.
 	diffuseShading = mix(diffuseShading, vec3(ao), flatLighting);
 
 	// apply diffuse/specular shading
@@ -103,6 +102,8 @@ void main() {
 
 	// apply fog fading
 	gl_FragColor.xyz = mix(gl_FragColor.xyz, fogColor, fogDensity);
+	
+	// guard against negative values
 	gl_FragColor.xyz = max(gl_FragColor.xyz, 0.0);
 
 	// gamma correct

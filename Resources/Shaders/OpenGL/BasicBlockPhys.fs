@@ -32,7 +32,7 @@ uniform sampler2D ambientOcclusionTexture;
 uniform float sunlight;
 uniform vec3 fogColor;
 
-float VisibilityOfSunLight();
+float EvaluateSunIntensity();
 vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
 vec3 EvaluateDirectionalAmbientLight(float detailAmbientOcclusion, vec3 direction);
 
@@ -45,7 +45,7 @@ void main() {
 
 	float ao = texture2D(ambientOcclusionTexture, ambientOcclusionCoord).x;
 	vec3 diffuseShading = EvaluateAmbientLight(ao);
-	float shadowing = VisibilityOfSunLight() * (0.6 * sunlight);
+	float shadowing = EvaluateSunIntensity();
 
 	vec3 eyeVec = -normalize(viewSpaceCoord);
 	vec3 normal = normalize(viewSpaceNormal);
