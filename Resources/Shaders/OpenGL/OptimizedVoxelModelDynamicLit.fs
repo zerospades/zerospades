@@ -30,14 +30,13 @@ void main() {
 	vec4 texData = texture2D(modelTexture, textureCoord.xy);
 
 	bool isEmissive = (texData.w == 1.0);
+	if (isEmissive)
+		discard;
 
 	// model color
 	gl_FragColor = vec4(texData.xyz, 1.0);
 	if (dot(gl_FragColor.xyz, vec3(1.0)) < 0.0001)
 		gl_FragColor.xyz = customColor;
-
-	if (isEmissive)
-		discard;
 
 	// linearize
 	gl_FragColor.xyz *= gl_FragColor.xyz;
