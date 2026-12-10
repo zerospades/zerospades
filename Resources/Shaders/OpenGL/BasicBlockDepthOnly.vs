@@ -18,8 +18,6 @@
 
  */
 
-varying vec4 color;
-
 uniform mat4 projectionViewMatrix;
 uniform vec3 chunkPosition;
 
@@ -28,8 +26,6 @@ attribute vec3 positionAttribute;
 
 void main() {
 	vec4 vertexPos = vec4(chunkPosition + positionAttribute, 1.0);
-	
-	gl_Position = projectionViewMatrix * vertexPos;
 
-    color = vec4(0.0);
+	gl_Position = projectionViewMatrix * vertexPos;
 }
