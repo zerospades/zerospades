@@ -481,7 +481,7 @@ namespace spades {
 
 		bool World::IsTeamZombie(int t) {
 			// Only playable teams can be zombies
-			if (t < 0 || t > 1)
+			if (t < 0 || IsSpectatorTeam(t))
 				return false;
 
 			// case-insensitive comparison, ignoring surrounding whitespace
@@ -489,7 +489,35 @@ namespace spades {
 			return name == "zombie" || name == "zombies";
 		}
 
+		void World::ResetTeam(int t) {
+			// A team the server never described still needs a colour.
+			teams[t].color = MakeIntVector3(128, 128, 128);
+			teams[t].name.clear();
+		}
+
+		void World::SetTeamsAndScores(bool enabled) {
+			if (enabled == teamsAndScores)
+				return;
+			teamsAndScores = enabled;
+			if (!enabled)
+				return;
+
+			for (int t = 2; t < SPECTATOR_TEAM; t++)
+				ResetTeam(t);
+
+			// The server sets every score from here on: what was counted before
+			// is not its own.
+			for (Team& team : teams)
+				team.score = 0;
+			for (PlayerPersistent& pers : playerPersistents)
+				pers.score = 0;
+			scoreTarget = 0;
+		}
+
 		bool World::IsModeFFA() {
+			// Only the Teams packet says so; two teams may look alike.
+			if (teamsAndScores)
+				return IsSolo();
 			if (gameProperties->isGameModeFFA)
 				return true; // if this fails we check for color matching
 			return teams[0].color == teams[1].color;

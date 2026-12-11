@@ -538,6 +538,11 @@ int main(int argc, char** argv) {
 	spades::g_openDocumentPath = commandLine.openDocument;
 	spades::gui::Automation().screenshotQuitAfter = commandLine.screenshotQuitAfter;
 	spades::gui::Automation().editorReferences = commandLine.editorReferences;
+	spades::gui::Automation().editorDistance = commandLine.editorDistance;
+	spades::gui::Automation().editorRender = commandLine.editorRender;
+	spades::gui::Automation().editorRenderBackground = commandLine.editorRenderBackground;
+	spades::gui::Automation().editorRenderTransparent = commandLine.editorRenderTransparent;
+	spades::gui::Automation().editorRenderFrames = commandLine.editorRenderFrames;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 

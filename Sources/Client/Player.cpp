@@ -1464,6 +1464,10 @@ namespace spades {
 			weapInput = WeaponInput();
 		}
 
+		bool Player::IsTeammate(Player& p) {
+			return &p == this || world.AreTeammates(teamId, p.teamId);
+		}
+		bool Player::IsSpectator() { return world.IsSpectatorTeam(teamId); }
 		bool Player::IsZombie() { return world.IsTeamZombie(teamId); }
 		std::string Player::GetTeamName() { return world.GetTeamName(teamId); }
 		std::string Player::GetName() { return world.GetPlayerName(playerId); }

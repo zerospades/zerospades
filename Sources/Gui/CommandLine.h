@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -59,6 +60,18 @@ namespace spades {
 		/** Reference images for the model editor --open opens, each across
 		 *  an axis: 0 = x, 1 = y, 2 = z (--editor-reference). */
 		std::vector<std::pair<int, std::string>> editorReferences;
+		/** How far the model editor --open opens sees its model from;
+		 *  negative for its own choice (--editor-distance). */
+		float editorDistance = -1.0F;
+		/** An image of the model the editor --open opens is saved, on
+		 *  `editorRenderBackground` (0x00BBGGRR) or, with
+		 *  `editorRenderTransparent`, on none (--editor-render). */
+		bool editorRender = false;
+		std::uint32_t editorRenderBackground = 0;
+		bool editorRenderTransparent = false;
+		/** The view's frames before and after that image is made are saved
+		 *  as screenshots too (--editor-render-frames). */
+		bool editorRenderFrames = false;
 
 		// --- Something else than the game, done and over with
 		bool printHelp = false;

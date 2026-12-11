@@ -56,13 +56,23 @@ namespace spades {
 			return name && EqualsIgnoringCase(arg, name);
 		}
 
-		bool ParseSeconds(const std::string& text, float& out) {
+		bool ParseNonNegative(const std::string& text, float& out) {
 			const char* begin = text.c_str();
 			char* end = nullptr;
 			const float value = std::strtof(begin, &end);
 			if (end == begin || *end != '\0' || !std::isfinite(value) || value < 0.0F)
 				return false;
 			out = value;
+			return true;
+		}
+
+		/** `RRGGBB` as the renderer's 0x00BBGGRR; false if it is not that. */
+		bool ParseColor(const std::string& text, std::uint32_t& out) {
+			if (text.size() != 6 ||
+			    text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+				return false;
+			const auto rgb = std::uint32_t(std::stoul(text, nullptr, 16));
+			out = ((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16);
 			return true;
 		}
 
@@ -180,12 +190,42 @@ namespace spades {
 				   c.editorReferences.emplace_back(axis, LocalPathFromArgument(v[1]));
 				   return std::string();
 			   }},
+			  {"--editor-distance", nullptr, "UNITS", 1, true,
+			   "see the model from that far, as far as zooming goes,\n"
+			   "in the model editor that --open opens: far enough,\n"
+			   "the fog shows on it",
+			   [](CommandLine& c, const std::vector<std::string>& v) {
+				   if (!ParseNonNegative(v[0], c.editorDistance))
+					   return "--editor-distance takes a distance, not " + v[0];
+				   return std::string();
+			   }},
+			  {"--editor-render", nullptr, "RRGGBB|transparent", 1, true,
+			   "save an image of the model in the model editor that\n"
+			   "--open opens, as its Render tool does, on that\n"
+			   "background or on none (into Screenshots/), once its\n"
+			   "view has run for a second",
+			   [](CommandLine& c, const std::vector<std::string>& v) {
+				   c.editorRender = true;
+				   c.editorRenderTransparent = EqualsIgnoringCase(v[0], "transparent");
+				   if (!c.editorRenderTransparent && !ParseColor(v[0], c.editorRenderBackground))
+					   return "--editor-render takes RRGGBB or transparent, not " + v[0];
+				   return std::string();
+			   }},
+			  {"--editor-render-frames", nullptr, nullptr, 0, true,
+			   "with --editor-render, also save as screenshots the\n"
+			   "view's frame before the image is made and the one\n"
+			   "after: alike, but for the status line, if making the\n"
+			   "image left the view as it was",
+			   [](CommandLine& c, const std::vector<std::string>&) {
+				   c.editorRenderFrames = true;
+				   return std::string();
+			   }},
 			  {"--screenshot-quit", nullptr, "SECONDS", 1, true,
 			   "take a screenshot that many seconds after starting,\n"
 			   "then quit: to check what is drawn with no one at the\n"
 			   "keyboard",
 			   [](CommandLine& c, const std::vector<std::string>& v) {
-				   if (!ParseSeconds(v[0], c.screenshotQuitAfter))
+				   if (!ParseNonNegative(v[0], c.screenshotQuitAfter))
 					   return "--screenshot-quit takes a number of seconds, not " + v[0];
 				   return std::string();
 			   }},
@@ -413,6 +453,21 @@ namespace spades {
 		if (!out.editorReferences.empty() && out.openDocument.empty()) {
 			Error("--editor-reference is for the model editor --open opens, and no file was "
 			      "given to open");
+			return CommandLineResult::Error;
+		}
+		if (out.editorDistance >= 0.0F && out.openDocument.empty()) {
+			Error("--editor-distance is for the model editor --open opens, and no file was "
+			      "given to open");
+			return CommandLineResult::Error;
+		}
+		if (out.editorRender && out.openDocument.empty()) {
+			Error("--editor-render is for the model editor --open opens, and no file was "
+			      "given to open");
+			return CommandLineResult::Error;
+		}
+		if (out.editorRenderFrames && !out.editorRender) {
+			Error("--editor-render-frames saves the frames around the image --editor-render "
+			      "makes, and it was not given");
 			return CommandLineResult::Error;
 		}
 		if (out.registerFileTypes && out.unregisterFileTypes) {

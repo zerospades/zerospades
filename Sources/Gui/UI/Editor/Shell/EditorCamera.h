@@ -49,6 +49,9 @@ namespace spades {
 
 			/** Looks at `centre` from far enough to take in a subject `size` across. */
 			void Frame(const Vector3& centre, float size);
+			/** Looks at the same point from `distance` away, within what zooming
+			 *  reaches. */
+			void LookFrom(float distance);
 			/** As Frame, but flying there smoothly, still looking from the same
 			 *  angle. */
 			void FlyToFrame(const Vector3& centre, float size);

@@ -1082,6 +1082,11 @@ namespace spades {
 	std::vector<std::string> SplitIntoLines(const std::string&);
 	std::string Replace(const std::string&, const std::string&, const std::string&);
 	std::string StripNewlines(const std::string&);
+	/** Drops every byte below `0x20`. Text from another player goes through it, so
+	 * that it cannot carry the chat window's colour and image codes. */
+	std::string StripControlChars(const std::string&);
+	/** Cuts UTF-8 text to at most `maxBytes`, between two characters. */
+	std::string TruncateUTF8(std::string, size_t maxBytes);
 
 	bool IsUTF8Continuation(char c);
 	/**

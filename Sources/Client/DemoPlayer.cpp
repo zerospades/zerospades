@@ -169,7 +169,8 @@ namespace spades {
 				if (type != PacketTypeMapStart
 				 && type != PacketTypeMapChunk
 				 && type != PacketTypeStateData
-				 && type != PacketTypeExistingPlayer)
+				 && type != PacketTypeExistingPlayer
+				 && type != PacketTypeTeamsAndScores)
 					break;
 				bootstrapEndTime = pkt.timestamp;
 			}

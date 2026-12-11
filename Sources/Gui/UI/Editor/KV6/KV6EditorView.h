@@ -132,6 +132,11 @@ namespace spades {
 			bool wantsClose = false;
 			bool wantScreenShot = false; // set by the screenshot key, served at end of frame
 			bool wantRender = false;     // set by the Render tool, served before the frame
+			float automatedRenderWait = 0.0F; // how long --editor-render's has waited
+			// --editor-render-frames: what this frame is saved as ("before" or
+			// "after" the image is made), or null; and whether the first was.
+			const char* automatedFrame = nullptr;
+			bool automatedFrameBeforeSaved = false;
 			std::uint32_t renderBackground = 0; // 0x00BBGGRR, what it is rendered on
 			bool renderTransparent = false;     // ... unless on nothing
 			// The scene between StartScene and EndScene: the model, and unless

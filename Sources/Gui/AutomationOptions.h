@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,23 @@ namespace spades {
 			/** Reference images the model editor opened with --open shows at once,
 			 *  each across an axis (0 = x, 1 = y, 2 = z) (--editor-reference). */
 			std::vector<std::pair<int, std::string>> editorReferences;
+			/** How far the model editor opened with --open sees its model from,
+			 *  within what zooming reaches; negative for where it frames the
+			 *  model itself (--editor-distance). */
+			float editorDistance = -1.0F;
+			/** Whether the model editor opened with --open saves an image of the
+			 *  model as its Render tool does, once its view has run a second, on
+			 *  `editorRenderBackground` (0x00BBGGRR) or with
+			 *  `editorRenderTransparent` on none (--editor-render). Cleared by
+			 *  the editor that makes the image. */
+			bool editorRender = false;
+			std::uint32_t editorRenderBackground = 0;
+			bool editorRenderTransparent = false;
+			/** Whether the editor also saves, as screenshots, the frame of its
+			 *  view before the one that image is made ahead of, and that one:
+			 *  alike but for the status line if making the image left the view
+			 *  as it was (--editor-render-frames). */
+			bool editorRenderFrames = false;
 		};
 
 		AutomationOptions& Automation();

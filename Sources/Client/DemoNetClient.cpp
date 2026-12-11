@@ -35,6 +35,7 @@
 #include "Player.h"
 #include "TCGameMode.h"
 #include "Teamplay.h"
+#include "TeamsAndScores.h"
 #include "Weapon.h"
 #include "World.h"
 #include <Core/Debug.h>
@@ -399,7 +400,7 @@ namespace spades {
 						int tool = r.ReadByte();
 						int score = r.ReadInt();
 						IntVector3 color = r.ReadIntColor();
-						std::string name = TrimSpaces(r.ReadRemainingString());
+						std::string name = StripControlChars(TrimSpaces(r.ReadRemainingString()));
 
 						WeaponType wType;
 						switch (weapon) {
@@ -425,7 +426,8 @@ namespace spades {
 
 						auto& pers = GetWorld()->GetPlayerPersistent(pId);
 						pers.name = name;
-						pers.score = score;
+						if (!GetWorld()->HasTeamsAndScores())
+							pers.score = score;
 
 						savedPlayerTeam.at(pId) = team;
 					}
@@ -465,7 +467,7 @@ namespace spades {
 					int weapon = r.ReadByte();
 					int team = r.ReadByte();
 					Vector3 pos = r.ReadVector3();
-					std::string name = TrimSpaces(r.ReadRemainingString());
+					std::string name = StripControlChars(TrimSpaces(r.ReadRemainingString()));
 
 					if (pId < 0 || pId >= properties->GetMaxNumPlayerSlots()) {
 						SPLog("Ignoring invalid player ID %d", pId);
@@ -493,7 +495,7 @@ namespace spades {
 
 					// In demo mode, user is always spectator - track all team changes
 					if (savedPlayerTeam.at(pId) != team) {
-						if (!seekingMode)
+						if (!seekingMode && !GetWorld()->IsTeamUnlisted(team))
 							client->PlayerJoinedTeam(pRef);
 						savedPlayerTeam.at(pId) = team;
 					}
@@ -582,12 +584,12 @@ namespace spades {
 						teamNames[0] = r.ReadString(10);
 						teamNames[1] = r.ReadString(10);
 
-						World::Team& t1 = GetWorld()->GetTeam(0);
-						World::Team& t2 = GetWorld()->GetTeam(1);
-						t1.color = teamColors[0];
-						t2.color = teamColors[1];
-						t1.name = teamNames[0];
-						t2.name = teamNames[1];
+						// The teams of a Teams packet, which came first, keep theirs.
+						for (int t = GetWorld()->GetNumTeamEntries(); t < 2; t++) {
+							World::Team& team = GetWorld()->GetTeam(t);
+							team.color = teamColors[t];
+							team.name = teamNames[t];
+						}
 
 						GetWorld()->SetFogColor(fogColor);
 						// In demo mode, don't set local player - we're spectating
@@ -684,7 +686,7 @@ namespace spades {
 						break;
 					}
 					victim->KilledBy(type, *killer, respawnTime);
-					if (killerId != victimId)
+					if (killerId != victimId && !GetWorld()->HasTeamsAndScores())
 						GetWorld()->GetPlayerPersistent(killerId).score++;
 				} break;
 				case PacketTypeChatMessage: {
@@ -699,7 +701,7 @@ namespace spades {
 						} else if (type == 0 || type == 1) { // All or Team
 							stmp::optional<Player&> p = GetPlayerOrNull(playerId);
 							if (p) {
-								client->PlayerSentChatMessage(*p, (type == 0), msg);
+								client->PlayerSentChatMessage(*p, (type == 0), StripControlChars(msg));
 							} else {
 								client->ServerSentMessage((type == 1), msg);
 							}
@@ -769,15 +771,20 @@ namespace spades {
 					auto p = GetPlayerOrNull(pId);
 					if (!p) break;
 					int teamId = p->GetTeamId();
+					if (!CTFGameMode::HasTeam(teamId)) break;
+
+					const bool serverScores = GetWorld()->HasTeamsAndScores();
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					CTFGameMode::Team& team = ctf.GetTeam(teamId);
-					team.score++;
+					if (!serverScores)
+						team.score++;
 					team.hasIntel = false;
 
 					if (!seekingMode)
 						client->PlayerCapturedIntel(*p);
-					GetWorld()->GetPlayerPersistent(pId).score += 10;
+					if (!serverScores)
+						GetWorld()->GetPlayerPersistent(pId).score += 10;
 
 					bool winning = r.ReadByte() != 0;
 					if (winning) {
@@ -792,7 +799,7 @@ namespace spades {
 
 					int pId = r.ReadByte();
 					auto p = GetPlayerOrNull(pId);
-					if (!p) break;
+					if (!p || !CTFGameMode::HasTeam(p->GetTeamId())) break;
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					CTFGameMode::Team& team = ctf.GetTeam(p->GetTeamId());
@@ -809,6 +816,7 @@ namespace spades {
 					auto p = GetPlayerOrNull(pId);
 					if (!p) break;
 					int teamId = p->GetTeamId();
+					if (!CTFGameMode::HasTeam(teamId)) break;
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					ctf.GetTeam(teamId).hasIntel = false;
@@ -856,7 +864,7 @@ namespace spades {
 					int grenades = r.ReadByte();
 					int clip = r.ReadByte();
 					int reserve = r.ReadByte();
-					int score = r.ReadByte();
+					int score = r.ReadInt();
 
 					auto p = GetPlayerOrNull(pId);
 					if (!p) break;
@@ -937,6 +945,13 @@ namespace spades {
 				case PacketTypeFlashlight:
 					ApplyFlashlightPacket(r, *client, flashlightBeams, seekingMode);
 					break;
+				case PacketTypeTeamsAndScores:
+					if (!GetWorld()) break;
+					// A recording holds these only if the extension was negotiated.
+					teamsAndScores = true;
+					GetWorld()->SetTeamsAndScores(true);
+					ApplyTeamsAndScoresPacket(r, GetWorld().value());
+					break;
 				default:
 					SPLog("Demo: dropped unknown packet %d", (int)r.GetType());
 					break;
@@ -1007,6 +1022,7 @@ namespace spades {
 			// Rebuild the world with a fresh copy of the initial map
 			World* w = new World(properties);
 			w->SetMap(initialMap->Clone());
+			w->SetTeamsAndScores(teamsAndScores);
 			client->SetWorld(w);
 
 			// The replay sends the beams and the Sky in force again, so none can leak
