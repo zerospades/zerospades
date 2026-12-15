@@ -91,6 +91,7 @@ namespace spades {
 			delete[] chunks;
 			delete[] chunkInfos;
 		}
+		
 		void GLMapRenderer::GameMapChanged(int x, int y, int z, client::GameMap* map) {
 			SPADES_MARK_FUNCTION_DEBUG();
 
@@ -235,7 +236,8 @@ namespace spades {
 			device.EnableVertexAttribArray(colorAttribute(), true);
 			if (normalAttribute() != -1)
 				device.EnableVertexAttribArray(normalAttribute(), true);
-			device.EnableVertexAttribArray(fixedPositionAttribute(), true);
+			if (fixedPositionAttribute() != -1)
+				device.EnableVertexAttribArray(fixedPositionAttribute(), true);
 
 			static GLProgramUniform projectionViewMatrix("projectionViewMatrix");
 			projectionViewMatrix(basicProgram);
@@ -285,7 +287,8 @@ namespace spades {
 			device.EnableVertexAttribArray(colorAttribute(), false);
 			if (normalAttribute() != -1)
 				device.EnableVertexAttribArray(normalAttribute(), false);
-			device.EnableVertexAttribArray(fixedPositionAttribute(), false);
+			if (fixedPositionAttribute() != -1)
+				device.EnableVertexAttribArray(fixedPositionAttribute(), false);
 
 			device.ActiveTexture(1);
 			device.BindTexture(IGLDevice::Texture2D, 0);

@@ -419,8 +419,9 @@ namespace spades {
 				device.VertexAttribPointer(normalAttribute(), 3, IGLDevice::Byte, false,
 				                           sizeof(Vertex), (void*)(uintptr_t)asOFFSET(Vertex, nx));
 
-			device.VertexAttribPointer(fixedPositionAttribute(), 3, IGLDevice::Byte, false,
-			                           sizeof(Vertex), (void*)(uintptr_t)asOFFSET(Vertex, sx));
+			if (fixedPositionAttribute() != -1)
+				device.VertexAttribPointer(fixedPositionAttribute(), 3, IGLDevice::Byte, false,
+				                           sizeof(Vertex), (void*)(uintptr_t)asOFFSET(Vertex, sx));
 
 			device.BindBuffer(IGLDevice::ArrayBuffer, 0);
 			device.BindBuffer(IGLDevice::ElementArrayBuffer, iBuffer);
