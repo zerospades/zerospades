@@ -634,7 +634,8 @@ namespace spades {
 
 			bool mirror = renderer.IsRenderingMirror();
 
-			const auto& viewOrigin = renderer.GetSceneDef().viewOrigin;
+			const auto& sceneDef = renderer.GetSceneDef();
+			const auto& viewOrigin = sceneDef.viewOrigin;
 			const auto& viewMatrix = renderer.GetViewMatrix();
 			const auto& pvMat = renderer.GetProjectionViewMatrix();
 
@@ -701,7 +702,7 @@ namespace spades {
 
 			static GLProgramUniform flatLighting("flatLighting");
 			flatLighting(program);
-			flatLighting.SetValue(renderer.GetSceneDef().flatModelLighting ? 1.0F : 0.0F);
+			flatLighting.SetValue(sceneDef.flatModelLighting ? 1 : 0);
 
 			static GLProgramUniform viewOriginVector("viewOriginVector");
 			viewOriginVector(program);
