@@ -126,7 +126,7 @@ namespace spades {
 			bool demoSeekBackwardHeld = false;
 			float demoSeekRepeatTimer = 0.0F;	// accumulates dt between preview steps
 			float demoSeekPendingTime = 0.0F;	// target time to commit on key release
-			bool demoHudVisible = true;
+			bool demoHudVisible = false;
 
 			// Timeline cursor: while the demo is paused the mouse becomes an
 			// absolute cursor that can click and drag the progress bar. The pointer
