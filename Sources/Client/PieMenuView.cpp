@@ -372,8 +372,34 @@ namespace spades {
 		const Pie& PieMenuView::CurrentPie() const { return CurrentPage().pie; }
 
 		void PieMenuView::RestorePage() {
-			int remembered = lastPage[static_cast<size_t>(contextIndex)];
-			page = std::max(0, std::min(remembered, GetPageCount() - 1));
+			const RingMemory& memory = lastRing[static_cast<size_t>(contextIndex)];
+			int count = GetPageCount();
+
+			page = 0;
+			if (memory.count == count) {
+				page = std::max(0, std::min(memory.page, count - 1));
+			} else if (!memory.theme.empty()) {
+				// The rings were added to or taken from, so the place means
+				// nothing any more. The first ring is looked for like any other:
+				// it may no longer be the first.
+				for (int i = 0; i < count; i++) {
+					if (pages[static_cast<size_t>(i)].pie.theme == memory.theme) {
+						page = i;
+						break;
+					}
+				}
+			}
+
+			// Also for a ring that was never cycled to, and under the name it has
+			// now, so that it is found again whichever way the rings change next.
+			RememberPage();
+		}
+
+		void PieMenuView::RememberPage() {
+			RingMemory& memory = lastRing[static_cast<size_t>(contextIndex)];
+			memory.page = page;
+			memory.count = GetPageCount();
+			memory.theme = CurrentPie().theme;
 		}
 
 		void PieMenuView::Open(std::vector<Pie> newPies, PieContext context, int tgtId) {
@@ -438,7 +464,7 @@ namespace spades {
 				return;
 
 			page = ((page + dir) % count + count) % count;
-			lastPage[static_cast<size_t>(contextIndex)] = page;
+			RememberPage();
 			pagePhase = 0.0F;
 			hintNeeded = false;
 
