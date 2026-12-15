@@ -14,6 +14,7 @@ float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
+float EvaluateFresnel(float cosTheta);
 
 const float kAmbientIntensity = 0.55;
 const float kSunIntensity = 0.6; // same value as in Common.fs
@@ -48,9 +49,7 @@ void main() {
 	float dotNV = max(dot(normal, eyeDirection), 0.0);
 
 	// fresnel term
-	// FIXME: use split-sum approximation from UE4
-	float fresnel2 = 1.0 - dotNV;
-	float fresnel = 0.03 + 0.1 * fresnel2 * fresnel2;
+	float fresnel = EvaluateFresnel(dotNV);
 
 	// specular shading (blurred reflections, assuming roughness is high)
 	vec3 reflectDir = reflect(-eyeDirection, normal);

@@ -52,12 +52,12 @@ vec4 ComputeFogDensity(float poweredLength);
 
 void main() {
 	vec4 vertexPos = vec4(chunkPosition + positionAttribute, 1.0);
-	
+
 	gl_Position = projectionViewMatrix * vertexPos;
-	
+
 	// ambient occlusion
 	ambientOcclusionCoord = (ambientOcclusionCoordAttribute + 0.5) * (1.0 / 256.0);
-	
+
 	color = colorAttribute;
 	color.xyz *= color.xyz; // linearize
 
@@ -67,14 +67,14 @@ void main() {
 
 	vec3 worldPosition = vertexPos.xyz;
 	vec3 viewDirection = worldPosition - viewOriginVector;
-	
+
 	// used for diffuse lighting
 	viewSpaceCoord = (viewMatrix * vertexPos).xyz;
 	viewSpaceNormal = (viewMatrix * vec4(normal, 0.0)).xyz;
-	
+
 	// reflection vector (used for specular lighting)
 	reflectionDir = reflect(viewDirection, normal);
-	
+
 	vec2 horzRelativePos = viewDirection.xy;
 	float horzDistance = dot(horzRelativePos, horzRelativePos);
 	fogDensity = ComputeFogDensity(horzDistance).xyz;

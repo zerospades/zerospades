@@ -24,6 +24,13 @@ float GGXDistribution(float m, float dotNH) {
 	return m2 / (3.141592653 * t * t);
 }
 
+// Cheap fresnel approximation, shared by the sun specular and the ambient reflection.
+// FIXME: use split-sum approximation from UE4
+float EvaluateFresnel(float cosTheta) {
+	float f = 1.0 - cosTheta;
+	return 0.03 + 0.1 * f * f;
+}
+
 // http://en.wikipedia.org/wiki/Specular_highlight#Cook.E2.80.93Torrance_model
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal) {
 	vec3 halfVec = lightVec + eyeVec;
@@ -40,9 +47,7 @@ float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal) {
 	float distribution = GGXDistribution(m, dotNH);
 
 	// fresnel term
-	// FIXME: use split-sum approximation from UE4
-	float fresnel2 = 1.0 - dotVH;
-	float fresnel = 0.03 + 0.1 * fresnel2 * fresnel2;
+	float fresnel = EvaluateFresnel(dotVH);
 
 	// visibility term (Schlick-Beckmann)
 	float a = m * 0.7978, ia = 1.0 - a;

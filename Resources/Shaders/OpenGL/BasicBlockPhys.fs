@@ -38,6 +38,7 @@ vec3 EvaluateDirectionalAmbientLight(float detailAmbientOcclusion, vec3 directio
 
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
+float EvaluateFresnel(float cosTheta);
 
 void main() {
 	// color is linear
@@ -49,14 +50,12 @@ void main() {
 
 	vec3 eyeVec = -normalize(viewSpaceCoord);
 	vec3 normal = normalize(viewSpaceNormal);
-	
+
 	float dotNL = color.w;
 	float dotNV = max(dot(normal, eyeVec), 0.0);
 
 	// fresnel term
-	// FIXME: use split-sum approximation from UE4
-	float fresnel2 = 1.0 - dotNV;
-	float fresnel = 0.03 + 0.1 * fresnel2 * fresnel2;
+	float fresnel = EvaluateFresnel(dotNV);
 
 	// specular shading (blurred reflections, assuming roughness is high)
 	vec3 reflectWS = normalize(reflectionDir);
@@ -66,7 +65,7 @@ void main() {
 	if (shadowing > 0.0 && dotNL > 0.0) {
 		float sunDiffuseShading = OrenNayar(0.8, dotNL, dotNV);
 		float sunSpecularShading = CookTorrance(eyeVec, viewSpaceLight, normal);
-	
+
 		diffuseShading += sunDiffuseShading * shadowing;
 		gl_FragColor.xyz += sunSpecularShading * shadowing;
 	}
@@ -76,6 +75,8 @@ void main() {
 
 	// apply fog fading
 	gl_FragColor.xyz = mix(gl_FragColor.xyz, fogColor, fogDensity);
+
+	// guard against negative values
 	gl_FragColor.xyz = max(gl_FragColor.xyz, 0.0);
 
 	// gamma correct
