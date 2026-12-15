@@ -67,6 +67,27 @@ namespace spades {
 
 			bool denyCameraBlur;
 
+			/**
+			 * Draw the frame as a still image: each pixel shows only what is at
+			 * it, and the frame leaves the state kept between frames as it is
+			 * (temporal AA history, exposure, time), so the frames around it
+			 * are unaffected. Filters that read neighbouring pixels or earlier
+			 * frames are skipped; multisampling, tone mapping at the exposure
+			 * reached, ambient occlusion and scaling still apply.
+			 *
+			 * Meant for scenes without the world (`skipWorld`): volumetric fog
+			 * (`r_fogShadow`) still runs and its noise varies per frame.
+			 */
+			bool stillImage;
+
+			/**
+			 * With `hasBackdrop`, the colour shown where nothing is drawn,
+			 * instead of the fog colour. Fog and lighting are unaffected. Only
+			 * honoured for scenes without the world (`skipWorld`).
+			 */
+			bool hasBackdrop;
+			Vector3 backdrop;
+
 			float blurVignette;
 			float globalBlur;
 			float saturation;
@@ -102,6 +123,8 @@ namespace spades {
 				depthOfFieldNearBlurStrength = 1.0F;
 				depthOfFieldFarBlurStrength = 0.0F;
 				denyCameraBlur = true;
+				stillImage = false;
+				hasBackdrop = false;
 				time = 0;
 				blurVignette = 0.0F;
 				globalBlur = 0.0F;

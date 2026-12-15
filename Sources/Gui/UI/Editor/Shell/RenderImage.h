@@ -34,9 +34,9 @@ namespace spades {
 		 *
 		 * A pixel that is the same in both is the subject; one that differs as
 		 * much as the backgrounds do is background; one in between is an edge,
-		 * part of each. Nothing has to be known of how the scene was drawn or
-		 * what was done to it afterwards, so the subject comes out as the
-		 * screen shows it, whatever the renderer's filters made of it.
+		 * part of each. Both pictures must be still images (see
+		 * `SceneDefinition::stillImage`): a filter that spreads the background
+		 * over the subject reads as transparency.
 		 *
 		 * The result is the subject over `background` (0x00BBGGRR), or with
 		 * `transparent` over nothing, its edges keeping their coverage as
