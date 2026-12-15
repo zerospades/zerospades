@@ -498,6 +498,12 @@ namespace spades {
 		}
 
 		void GLMapRenderer::RenderBackface() {
+			// The mirror pass draws the world flipped around the water plane, so faces built
+			// around the real eye would land in the wrong place. The reflection does not
+			// need this protection either.
+			if (renderer.IsRenderingMirror())
+				return;
+			
 			GLProfiler::Context profiler(renderer.GetGLProfiler(), "Back-face");
 			const auto& viewOrigin = renderer.GetSceneDef().viewOrigin.Floor();
 
