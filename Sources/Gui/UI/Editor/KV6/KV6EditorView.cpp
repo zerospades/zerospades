@@ -105,12 +105,11 @@ namespace spades {
 			// What the view is drawn on.
 			const Vector3 kBackground = MakeVector3(0.10F, 0.10F, 0.12F);
 			// How many times further than the far plane the fog is put for an
-			// image of the model: far enough to leave it its own colours.
+			// image of the model: far enough to leave it its own colours, not the
+			// haze the view puts on it with distance.
 			constexpr float kRenderFogReach = 1000.0F;
-			// The two backgrounds an image's model is told from. As dark between
-			// them as the view's own, so whatever the renderer's filters make of
-			// a scene by its background they make of these what the view shows;
-			// far apart in hue, so that background is unmistakable.
+			// The two backdrops an image's model is told from: far apart in hue,
+			// so that backdrop is unmistakable.
 			const Vector3 kRenderKeyFirst = MakeVector3(0.30F, 0.00F, 0.02F);
 			const Vector3 kRenderKeySecond = MakeVector3(0.00F, 0.30F, 0.02F);
 			const char* const kHomeViewKey = "Home";
@@ -879,18 +878,19 @@ namespace spades {
 		}
 
 		void KV6EditorView::ServeRender(const client::SceneDefinition& sceneDef) {
-			// The model alone, twice, on two backgrounds: what differs between
-			// the two pictures is background and what does not is the model,
-			// whatever the renderer's filters did to either (see LiftSubject).
-			// Each is a frame of its own, ahead of the one the user sees.
-			auto picture = [&](const Vector3& fog) {
-				renderer->SetFogColor(fog);
-				renderer->StartScene(sceneDef);
+			// The model twice, on two backdrops: what differs between the two
+			// pictures is backdrop (see LiftSubject). Still images, so no filter
+			// spreads the backdrop over the model.
+			auto picture = [&](const Vector3& backdrop) {
+				client::SceneDefinition still = sceneDef;
+				still.stillImage = true;
+				still.hasBackdrop = true;
+				still.backdrop = backdrop;
+				renderer->StartScene(still);
 				DrawSceneContents(true);
 				return renderer->EndSceneToBitmap();
 			};
-			// No fog near enough to reach the model, or it would take on each
-			// background's colour with distance and read as part of it.
+			// Put the fog out of the model's reach for the pictures, then back.
 			renderer->SetFogDistance(cam.ViewDistance() * kRenderFogReach);
 			try {
 				Handle<Bitmap> first = picture(kRenderKeyFirst);
@@ -902,7 +902,6 @@ namespace spades {
 				editor->SetStatus("Render failed");
 				SPLog("Editor render failed: %s", ex.what());
 			}
-			renderer->SetFogColor(kBackground);
 			renderer->SetFogDistance(cam.ViewDistance());
 		}
 

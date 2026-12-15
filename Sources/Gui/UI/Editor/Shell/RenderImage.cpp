@@ -74,8 +74,7 @@ namespace spades {
 			// Bare background differs by the same amount wherever it shows, so
 			// that amount is the one most pixels that differ at all differ by:
 			// it says how far apart the two backgrounds came out. Not the
-			// greatest difference, which a filter sharpening the model's edge
-			// overshoots.
+			// greatest difference, which a single stray pixel would set.
 			constexpr int kMostDifference = 3 * 255;
 			std::vector<std::size_t> pixelsDifferingBy(kMostDifference + 1, 0);
 			for (std::size_t i = 0; i < count; i++)
