@@ -179,7 +179,7 @@ Mirror the existing log line, e.g.
 ## Verification
 
 1. Configure locally with `-D ZEROSPADES_NIGHTLY_COMMIT=<sha of an older main
-   commit>` and launch with `--override-cvar s_audioDriver=null`. Expect the
+   commit>` and launch. Expect the
    banner, the modal once, the "N commits ahead" count, and the log line.
 2. Relaunch. Expect the banner but no modal (the cvar now holds the commit).
 3. Configure with the current nightly's SHA. Expect "Up to date (nightly …)".
