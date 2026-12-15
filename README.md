@@ -12,7 +12,7 @@
 ## What is OpenSpades?
 [OpenSpades](https://github.com/yvt/openspades) is a compatible client of [Ace Of Spades](https://en.wikipedia.org/wiki/Ace_of_Spades_(video_game)) 0.75.
 
-* Can connect to a vanilla/[pyspades](https://code.google.com/archive/p/pyspades)/[PySnip](https://github.com/NateShoffner/PySnip)/[piqueserver](https://github.com/piqueserver/piqueserver)/[SpadeX](https://github.com/SpadesX/SpadesX) server.
+* Can connect to a vanilla/[pyspades](https://code.google.com/archive/p/pyspades)/[PySnip](https://github.com/NateShoffner/PySnip)/[piqueserver](https://github.com/piqueserver/piqueserver)/[SpadesX](https://github.com/SpadesX/SpadesX)/[LSd](https://notaburner.mooo.com/lsd/) server.
 * Uses OpenGL/AL for better experience.
 * Open source, and cross platform.
 
@@ -54,6 +54,12 @@ Some of the most important changes are:
 * Demo recording compatible with [aos_replay](https://github.com/BR-/aos_replay) format.
 
 -- And a lot of other things that I forgot to mention here.
+
+## Hosting a server
+ZeroSpades is a client only. To host a game, use a server such as
+[LSd](https://notaburner.mooo.com/lsd/)
+or [piqueserver](https://github.com/piqueserver/piqueserver).
+See the [aosprotocol](https://github.com/zerospades/aosprotocol#servers) list for all known servers.
 
 ## Demo Recording & Playback
 
