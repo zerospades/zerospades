@@ -23,7 +23,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
-#include <set>
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -35,13 +34,11 @@
 #include <zlib.h>
 
 #include "CommandLine.h"
-#include "KV6Tools.h"
 #include "Main.h"
 #include "MainScreen.h"
 #include "Runner.h"
 #include "SplashWindow.h"
 #include <Client/Client.h>
-#include <Client/DemoRecorder.h>
 #include <Client/Fonts.h>
 #include <Client/GameMap.h>
 #include <Core/ConcurrentDispatch.h>
@@ -56,7 +53,6 @@
 #include <Core/Strings.h>
 #include <Core/Thread.h>
 #include <Core/ZipFileSystem.h>
-#include <Gui/AutomationOptions.h>
 #include <Gui/ConsoleScreen.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/StartupScreen.h>
@@ -201,14 +197,6 @@ namespace {
 	// What the command line asked for (see CommandLine.h), parsed once in main.
 	spades::CommandLine g_commandLine;
 
-	// An --override-cvar applied: the variable, what it held before, and what
-	// it was set to. Put back before the config is written, unless the player
-	// changed it again meanwhile: the config on disk is never changed by one.
-	struct CvarOverride {
-		std::string name, original, value;
-	};
-	std::vector<CvarOverride> g_appliedCvarOverrides;
-
 	bool pathExists(const std::string& path) {
 		struct stat st;
 		return ::stat(path.c_str(), &st) == 0;
@@ -239,23 +227,6 @@ namespace {
 				return c;
 		}
 		return std::string();
-	}
-
-	// Resolve the demo to use for --replay-demo. An explicit --demo value is used
-	// as-is (a bare name resolves under Demos/); otherwise the most recent
-	// recording is chosen. Returns "" if none is found.
-	std::string resolveCliDemoPath(const std::string& explicitPath) {
-		if (!explicitPath.empty()) {
-			if (explicitPath.find('/') == std::string::npos &&
-			    explicitPath.find('\\') == std::string::npos)
-				return "Demos/" + explicitPath;
-			return explicitPath;
-		}
-
-		auto demos = spades::client::DemoRecorder::ListRecordings();
-		if (demos.empty())
-			return std::string();
-		return demos.back();
 	}
 } // namespace
 
@@ -304,30 +275,6 @@ namespace spades {
 			DemoRunner(const std::string& path) : demoPath(path) {}
 		};
 		DemoRunner runner(demoPath);
-		runner.RunProtected();
-	}
-
-	void StartDemoReplayAutoFollow(const std::string& demoPath, const std::string& playerSpec) {
-		class DemoRunner : public spades::gui::Runner {
-			std::string demoPath;
-			std::string playerSpec;
-
-		protected:
-			spades::gui::View* CreateView(spades::client::IRenderer* renderer,
-			                              spades::client::IAudioDevice* audio) override {
-				auto fontManager = Handle<client::FontManager>::New(renderer);
-				auto innerView = Handle<client::Client>::New(
-				    renderer, audio, ServerAddress(), fontManager, demoPath);
-				innerView->EnableDemoReplayFollow(playerSpec);
-				return new spades::gui::ConsoleScreen(renderer, audio, fontManager,
-				                                      std::move(innerView).Cast<gui::View>());
-			}
-
-		public:
-			DemoRunner(const std::string& demoPath, const std::string& playerSpec)
-			    : demoPath(demoPath), playerSpec(playerSpec) {}
-		};
-		DemoRunner runner(demoPath, playerSpec);
 		runner.RunProtected();
 	}
 
@@ -504,13 +451,8 @@ int main(int argc, char** argv) {
 	if (spades::ParseCommandLine(argc, argv, commandLine) != spades::CommandLineResult::Run)
 		return 2;
 
-	// A command-line tool of its own: everything after it is its, and it runs
-	// with no window and none of the game's start-up.
-	if (commandLine.kv6Tools)
-		return spades::RunKV6Tools(commandLine.kv6ToolsArguments);
-
 	if (commandLine.printHelp) {
-		spades::PrintCommandLineHelp(argv[0], commandLine.debugTools);
+		spades::PrintCommandLineHelp(argv[0]);
 		return 0;
 	}
 
@@ -536,8 +478,6 @@ int main(int argc, char** argv) {
 	spades::g_openModsTab = commandLine.openModsTab;
 	spades::g_tryMod = !commandLine.tryMod.empty();
 	spades::g_openDocumentPath = commandLine.openDocument;
-	spades::gui::Automation().screenshotQuitAfter = commandLine.screenshotQuitAfter;
-	spades::gui::Automation().editorReferences = commandLine.editorReferences;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 
@@ -701,34 +641,6 @@ int main(int argc, char** argv) {
 
 		// load preferences.
 		spades::Settings::GetInstance()->Load();
-
-		// Apply --override-cvar values in memory. The previous value of each
-		// overridden variable is captured here and restored just before the
-		// config is flushed at shutdown, so an override never reaches the disk.
-		//
-		// Settings::Save() writes out every variable known to the instance, so
-		// referencing a brand-new name would add a stray line to the config.
-		// Only override variables that already exist (every real cvar is
-		// registered by static initializers before main runs); unknown names are
-		// skipped with a warning so the on-disk config is guaranteed untouched.
-		if (!g_commandLine.cvarOverrides.empty()) {
-			auto knownNames = spades::Settings::GetInstance()->GetAllItemNames();
-			std::set<std::string> known(knownNames.begin(), knownNames.end());
-			for (const auto& ov : g_commandLine.cvarOverrides) {
-				if (known.find(ov.first) == known.end()) {
-					fprintf(stderr, "Ignoring --override-cvar for an unknown config variable: %s\n",
-					        ov.first.c_str());
-					SPLog("Ignoring --override-cvar for unknown config variable: %s",
-					      ov.first.c_str());
-					continue;
-				}
-				spades::Settings::ItemHandle item(ov.first, nullptr);
-				g_appliedCvarOverrides.push_back({ov.first, (std::string)item, ov.second});
-				item = ov.second;
-				SPLog("Overriding config variable for this run: %s = %s",
-				      ov.first.c_str(), ov.second.c_str());
-			}
-		}
 
 		// record the absolute executable path (overwrites any stale value from
 		// a previous launch, then gets flushed back to the config at shutdown).
@@ -936,18 +848,7 @@ int main(int argc, char** argv) {
 		pumpEvents();
 
 		// everything is now ready!
-		if (g_commandLine.replayFollowing) {
-			splashWindow.reset();
-
-			std::string demoPath = resolveCliDemoPath(g_commandLine.followDemo);
-			if (demoPath.empty()) {
-				fprintf(stderr, "--replay-demo: there is no demo in Demos/ to play\n");
-				SPLog("No demos found in Demos/ for --replay-demo");
-				return 1;
-			}
-			SPLog("Starting menuless demo replay: '%s'", demoPath.c_str());
-			spades::StartDemoReplayAutoFollow(demoPath, g_commandLine.followPlayer);
-		} else if (!g_commandLine.replayPath.empty()) {
+		if (!g_commandLine.replayPath.empty()) {
 			splashWindow.reset();
 
 			SPLog("Starting demo replay: %s", g_commandLine.replayPath.c_str());
@@ -972,17 +873,6 @@ int main(int argc, char** argv) {
 
 			spades::ServerAddress host(g_commandLine.serverAddress, g_commandLine.protocolVersion);
 			spades::StartClient(host);
-		}
-
-		// Put back what --override-cvar changed, so the flush below writes the
-		// configuration as it was -- but not a variable the player has changed
-		// again since, in the game's options: that change is theirs to keep.
-		// Backwards, so a variable overridden more than once steps back
-		// through each override to its original value.
-		for (auto it = g_appliedCvarOverrides.rbegin(); it != g_appliedCvarOverrides.rend(); ++it) {
-			spades::Settings::ItemHandle item(it->name, nullptr);
-			if ((std::string)item == it->value)
-				item = it->original;
 		}
 
 		spades::Settings::GetInstance()->Flush();

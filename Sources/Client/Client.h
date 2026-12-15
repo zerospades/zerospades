@@ -136,12 +136,6 @@ namespace spades {
 			bool demoCursorHasPos = false;        // false until the first absolute motion event
 			bool demoTimelineDragging = false;
 
-			// Automated one-shot follow for menuless demo replay (--replay-demo):
-			// once the world has loaded the requested player is followed. Unused
-			// unless EnableDemoReplayFollow() has been called.
-			bool demoReplayFollowPending = false;
-			std::string demoReplayFollowSpec; // empty = first player; else id or name
-
 			std::string playerName;
 			std::unique_ptr<IStream> logStream;
 
@@ -752,10 +746,6 @@ namespace spades {
 
 			void TakeScreenShot(bool sceneOnly, bool scoreboardOnly = false);
 
-			// Demo helpers (see EnableDemoReplayFollow).
-			void UpdateDemoReplayFollow();
-			int ResolveDemoPlayer(const std::string& spec);
-
 			std::string BuildDemoContext();
 
 			std::string MapShotPath();
@@ -789,14 +779,6 @@ namespace spades {
 				return (net && !IsDemoMode()) ? net->GetServerExtensions()
 											  : std::vector<ServerExtensionInfo>();
 			}
-
-			/**
-			 * Auto-follows a player once the demo world has loaded (empty = first
-			 * player; otherwise a player id or name) and keeps normal playback
-			 * running. Used by menuless demo replay (--replay-demo). Only
-			 * meaningful when the client was created with a demo path.
-			 */
-			void EnableDemoReplayFollow(const std::string& playerSpec);
 
 			void RunFrame(float dt) override;
 
