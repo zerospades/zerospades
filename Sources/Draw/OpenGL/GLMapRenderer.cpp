@@ -469,25 +469,15 @@ namespace spades {
 
 #pragma mark - BackFaceBlock
 
-		struct BFVertex {
-			int16_t x, y, z;
-			uint16_t pad;
-
-			static BFVertex Make(int x, int y, int z) {
-				BFVertex v = {(int16_t)x, (int16_t)y, (int16_t)z, 0};
-				return v;
-			}
-		};
-
 		static void EmitBackFace(int x, int y, int z, int ux, int uy, int uz, int vx, int vy,
-		                         int vz, std::vector<BFVertex>& vertices,
+		                         int vz, std::vector<GLMapBackfaceVertex>& vertices,
 		                         std::vector<uint16_t>& indices) {
 			uint16_t idx = (uint16_t)vertices.size();
 
-			vertices.push_back(BFVertex::Make(x, y, z));
-			vertices.push_back(BFVertex::Make(x + ux, y + uy, z + uz));
-			vertices.push_back(BFVertex::Make(x + vx, y + vy, z + vz));
-			vertices.push_back(BFVertex::Make(x + ux + vx, y + uy + vy, z + uz + vz));
+			vertices.push_back(GLMapBackfaceVertex::Make(x, y, z));
+			vertices.push_back(GLMapBackfaceVertex::Make(x + ux, y + uy, z + uz));
+			vertices.push_back(GLMapBackfaceVertex::Make(x + vx, y + vy, z + vz));
+			vertices.push_back(GLMapBackfaceVertex::Make(x + ux + vx, y + uy + vy, z + uz + vz));
 
 			indices.push_back(idx);
 			indices.push_back(idx + 1);
@@ -507,8 +497,10 @@ namespace spades {
 			GLProfiler::Context profiler(renderer.GetGLProfiler(), "Back-face");
 			const auto& viewOrigin = renderer.GetSceneDef().viewOrigin.Floor();
 
-			std::vector<BFVertex> vertices;
-			std::vector<uint16_t> indices;
+			std::vector<GLMapBackfaceVertex>& vertices = backfaceVertices;
+			std::vector<uint16_t>& indices = backfaceIndices;
+			vertices.clear();
+			indices.clear();
 			client::GameMap* m = gameMap;
 
 			const int range = 1;
@@ -554,7 +546,7 @@ namespace spades {
 
 			device.BindBuffer(IGLDevice::ArrayBuffer, 0);
 			device.VertexAttribPointer(positionAttribute(), 3, IGLDevice::Short, false,
-			                           sizeof(BFVertex), vertices.data());
+			                           sizeof(GLMapBackfaceVertex), vertices.data());
 
 			device.EnableVertexAttribArray(positionAttribute(), true);
 

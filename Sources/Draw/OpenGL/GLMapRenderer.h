@@ -20,6 +20,9 @@
 
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #include "GLDynamicLight.h"
 #include "IGLDevice.h"
 #include <Client/IGameMapListener.h>
@@ -32,8 +35,19 @@ namespace spades {
 		class GLMapChunk;
 		class GLProgram;
 		class GLImage;
-		class GLMapRenderer {
 
+		/** A vertex of the back-face geometry drawn around the eye. */
+		struct GLMapBackfaceVertex {
+			int16_t x, y, z;
+			uint16_t pad;
+
+			static GLMapBackfaceVertex Make(int x, int y, int z) {
+				GLMapBackfaceVertex v = {(int16_t)x, (int16_t)y, (int16_t)z, 0};
+				return v;
+			}
+		};
+
+		class GLMapRenderer {
 			friend class GLMapChunk;
 
 		protected:
@@ -77,6 +91,10 @@ namespace spades {
 			void DrawColumnDynamicLight(int cx, int cy, int cz, Vector3 eye,
 			                            const std::vector<GLDynamicLight>& lights);
 			void DrawColumnOutline(int cx, int cy, int cz, Vector3 eye);
+
+			// kept from frame to frame so their storage is reused
+			std::vector<GLMapBackfaceVertex> backfaceVertices;
+			std::vector<uint16_t> backfaceIndices;
 
 			void RenderBackface();
 
