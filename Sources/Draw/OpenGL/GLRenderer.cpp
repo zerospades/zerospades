@@ -457,7 +457,8 @@ namespace spades {
 
 			Matrix4 mat = sceneDef.ToOpenGLProjectionMatrix();
 
-			if (settings.r_temporalAA && temporalAAFilter) {
+			// A still image skips temporal AA, so it is not jittered either.
+			if (settings.r_temporalAA && temporalAAFilter && !sceneDef.stillImage) {
 				float jitterX = 1.0F / GetRenderWidth();
 				float jitterY = 1.0F / GetRenderHeight();
 				Vector2 jitter = temporalAAFilter->GetProjectionMatrixJitter();
@@ -942,7 +943,11 @@ namespace spades {
 			return ReadBitmap();
 		}
 
-		/** Filters that read neighbouring pixels or earlier frames, or draw over the image. */
+		/**
+		 * Filters that read neighbouring pixels or earlier frames, or draw over
+		 * the image. Skipped for a still image, so a filter added here needs no
+		 * check of its own.
+		 */
 		void GLRenderer::ApplyNonLocalFilters(GLColorBuffer& handle) {
 			if (settings.r_depthOfField &&
 				(sceneDef.depthOfFieldFocalLength > 0.0F || sceneDef.blurVignette > 0.0F)) {
@@ -1028,7 +1033,11 @@ namespace spades {
 			}
 		}
 
-		/** Filters that take each pixel alone. */
+		/**
+		 * Filters that take each pixel alone. They also run for a still image,
+		 * so one added here must not read neighbouring pixels, and must leave
+		 * its state unchanged when `dt` is 0.
+		 */
 		void GLRenderer::ApplyPerPixelFilters(GLColorBuffer& handle, float dt) {
 			// FIXME: these passes should be combined for lower VRAM bandwidth usage
 
@@ -1062,7 +1071,8 @@ namespace spades {
 				handle = GLColorCorrectionFilter(*this).Filter(handle, tint * exposure, fogLuminance);
 
 				// update smoothed fog color
-				smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
+				if (!sceneDef.stillImage)
+					smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
 			}
 		}
 
@@ -1074,11 +1084,12 @@ namespace spades {
 
 			GLProfiler::Context pRoot(*profiler, "EndScene");
 
-			float dt = (float)(sceneDef.time - lastTime) / 1000.0F;
-			if (dt > 0.1F)
-				dt = 0.1F;
-			if (dt < 0.0F)
-				dt = 0.0F;
+			// A still image takes no time: nothing adapts to it or moves on.
+			float dt = 0.0F;
+			if (!sceneDef.stillImage) {
+				dt = Clamp((float)(sceneDef.time - lastTime) / 1000.0F, 0.0F, 0.1F);
+				lastTime = sceneDef.time;
+			}
 
 			duringSceneRendering = false;
 			renderingMirror = false;
@@ -1214,7 +1225,7 @@ namespace spades {
 			}
 
 			// render non-mirrored scene
-			bgCol = GetFogColorForSolidPass();
+			bgCol = sceneDef.hasBackdrop ? sceneDef.backdrop : GetFogColorForSolidPass();
 			if (settings.r_hdr)
 				bgCol *= bgCol;	 // linearlize
 
@@ -1320,7 +1331,9 @@ namespace spades {
 				device->BlendFunc(IGLDevice::SrcAlpha, IGLDevice::OneMinusSrcAlpha, IGLDevice::Zero,
 								  IGLDevice::One);
 
-				ApplyNonLocalFilters(handle);
+				// A still image skips these (see `SceneDefinition::stillImage`).
+				if (!sceneDef.stillImage)
+					ApplyNonLocalFilters(handle);
 				ApplyPerPixelFilters(handle, dt);
 			}
 
@@ -1332,9 +1345,12 @@ namespace spades {
 			} else if (scaleFilter == 1) {
 				// Bi-linear - trivial
 			} else if (scaleFilter == 2) {
-				// Bi-cubic - non-trivial
-				handle = GLResampleBicubicFilter{*this}.Filter(
-					handle, device->ScreenWidth(), device->ScreenHeight());
+				// Bi-cubic - non-trivial. It softens even at 1:1, which a still image skips.
+				const bool resizes = GetRenderWidth() != device->ScreenWidth() ||
+				                     GetRenderHeight() != device->ScreenHeight();
+				if (resizes || !sceneDef.stillImage)
+					handle = GLResampleBicubicFilter{*this}.Filter(
+						handle, device->ScreenWidth(), device->ScreenHeight());
 				scaleFilter = 0;
 			} else {
 				// I don't know this filter.
@@ -1755,8 +1771,6 @@ namespace spades {
 				DrawImage(*image, AABB2(0, sh, sw, -sh));
 				imageRenderer->Flush(); // must flush now because handle is released soon
 			}
-
-			lastTime = sceneDef.time;
 
 			// ready for 2d draw of next frame
 			Prepare2DRendering(true);
