@@ -942,6 +942,130 @@ namespace spades {
 			return ReadBitmap();
 		}
 
+		/** Filters that read neighbouring pixels or earlier frames, or draw over the image. */
+		void GLRenderer::ApplyNonLocalFilters(GLColorBuffer& handle) {
+			if (settings.r_depthOfField &&
+				(sceneDef.depthOfFieldFocalLength > 0.0F || sceneDef.blurVignette > 0.0F)) {
+				GLProfiler::Context p(*profiler, "Depth of Field");
+				handle = GLDepthOfFieldFilter(*this).Filter(
+				  handle, sceneDef.depthOfFieldFocalLength, sceneDef.blurVignette,
+				  sceneDef.globalBlur, sceneDef.depthOfFieldNearBlurStrength,
+				  sceneDef.depthOfFieldFarBlurStrength);
+			}
+
+			if (settings.r_cameraBlur && !sceneDef.denyCameraBlur) {
+				if (!cameraBlur)
+					cameraBlur = new GLCameraBlurFilter(*this);
+
+				GLProfiler::Context p(*profiler, "Camera Blur");
+				// FIXME: better (correctly constructed) radial blur algorithm
+				handle = cameraBlur->Filter(
+				  handle, std::min(settings.r_cameraBlur * 0.2F, 1.0F), sceneDef.radialBlur);
+			}
+
+			if (settings.r_temporalAA) {
+				if (!temporalAAFilter)
+					temporalAAFilter.reset(new GLTemporalAAFilter(*this));
+
+				GLProfiler::Context p(*profiler, "TXAA");
+				handle = temporalAAFilter->Filter(handle, settings.r_fxaa);
+			}
+
+			if (settings.r_bloom) {
+				GLProfiler::Context p(*profiler, "Bloom");
+				handle = lensDustFilter->Filter(handle);
+			}
+
+			// Do r_fxaa before lens filter so that color aberration looks nice.
+			if (settings.r_fxaa) {
+				GLProfiler::Context p(*profiler, "FXAA");
+				handle = GLFXAAFilter(*this).Filter(handle);
+			}
+
+			if (settings.r_lensFlare) {
+				GLProfiler::Context p(*profiler, "Lens Flare");
+				device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
+				GLLensFlareFilter(*this).Draw();
+			}
+
+			if (settings.r_lensFlare && settings.r_lensFlareDynamic) {
+				GLProfiler::Context p(*profiler, "Dynamic Light Lens Flare");
+				GLLensFlareFilter lensFlareRenderer(*this);
+				device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
+				for (const auto& light : lights) {
+					const auto& param = light.GetParam();
+					if (!param.useLensFlare)
+						continue;
+
+					Vector3 color = param.color * 0.6F;
+					{
+						// distance attenuation
+						float rad = (param.origin - sceneDef.viewOrigin).GetSquaredLength();
+						rad /= param.radius * param.radius * 18.0F;
+						if (rad > 1.0F)
+							continue;
+						color *= 1.0F - rad;
+					}
+
+					if (param.type == client::DynamicLightTypeSpotlight) { // spotlight
+						Vector3 diff = (sceneDef.viewOrigin - param.origin).Normalize();
+						Vector3 lightDir = param.spotAxis[2];
+						lightDir = lightDir.Normalize();
+						float cosVal = Vector3::Dot(diff, lightDir);
+						float minCosVal = cosf(param.spotAngle * 0.5F);
+						if (cosVal < minCosVal)
+							continue; // out of range
+
+						color *= (cosVal - minCosVal) / (1.0F - minCosVal);
+					}
+
+					// view cull
+					if (Vector3::Dot(sceneDef.viewAxis[2], (param.origin - sceneDef.viewOrigin)) < 0.0F)
+						continue;
+
+					lensFlareRenderer.Draw(param.origin - sceneDef.viewOrigin, true, color, false);
+				}
+			}
+		}
+
+		/** Filters that take each pixel alone. */
+		void GLRenderer::ApplyPerPixelFilters(GLColorBuffer& handle, float dt) {
+			// FIXME: these passes should be combined for lower VRAM bandwidth usage
+
+			if (settings.r_hdr) {
+				GLProfiler::Context p(*profiler, "Auto Exposure and Gamma Correction");
+				handle = autoExposureFilter->Filter(handle, dt);
+			}
+
+			if (settings.r_colorCorrection) {
+				GLProfiler::Context p(*profiler, "Color Correction");
+
+				// The fog as the scene shows it: none at night, where there is neither
+				// a haze to sharpen through nor a tint to correct. Sharpening a dark
+				// scene as if it were hazy picks out every speck on the ground.
+				const Vector3 sceneFogColor = GetFogColor();
+
+				Vector3 tint = smoothedFogColor + MakeVector3(1, 1, 1) * 0.5F;
+				tint = MakeVector3(1, 1, 1) / tint;
+				tint = Mix(tint, MakeVector3(1, 1, 1), 0.2F);
+				tint *= 1.0F / std::min(std::min(tint.x, tint.y), tint.z);
+
+				float fogLuminance =
+				  (sceneFogColor.x + sceneFogColor.y + sceneFogColor.z) * (1.0F / 3.0F);
+				if (settings.ShouldUseFogFilter2()) {
+					// `GLFogFilter2` adds a GI factor, so the fog receives some light
+					// even if the fog color is set to dark.
+					fogLuminance = fogLuminance * 0.9F + 0.2F;
+				}
+
+				float exposure = powf(2.0F, (float)settings.r_exposureValue * 0.5F);
+				handle = GLColorCorrectionFilter(*this).Filter(handle, tint * exposure, fogLuminance);
+
+				// update smoothed fog color
+				smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
+			}
+		}
+
 		void GLRenderer::EndScene() {
 			SPADES_MARK_FUNCTION();
 
@@ -1196,123 +1320,8 @@ namespace spades {
 				device->BlendFunc(IGLDevice::SrcAlpha, IGLDevice::OneMinusSrcAlpha, IGLDevice::Zero,
 								  IGLDevice::One);
 
-				if (settings.r_depthOfField &&
-					(sceneDef.depthOfFieldFocalLength > 0.0F || sceneDef.blurVignette > 0.0F)) {
-					GLProfiler::Context p(*profiler, "Depth of Field");
-					handle = GLDepthOfFieldFilter(*this).Filter(
-					  handle, sceneDef.depthOfFieldFocalLength, sceneDef.blurVignette,
-					  sceneDef.globalBlur, sceneDef.depthOfFieldNearBlurStrength,
-					  sceneDef.depthOfFieldFarBlurStrength);
-				}
-
-				if (settings.r_cameraBlur && !sceneDef.denyCameraBlur) {
-					if (!cameraBlur)
-						cameraBlur = new GLCameraBlurFilter(*this);
-
-					GLProfiler::Context p(*profiler, "Camera Blur");
-					// FIXME: better (correctly constructed) radial blur algorithm
-					handle = cameraBlur->Filter(
-					  handle, std::min(settings.r_cameraBlur * 0.2F, 1.0F), sceneDef.radialBlur);
-				}
-
-				if (settings.r_temporalAA) {
-					if (!temporalAAFilter)
-						temporalAAFilter.reset(new GLTemporalAAFilter(*this));
-
-					GLProfiler::Context p(*profiler, "TXAA");
-					handle = temporalAAFilter->Filter(handle, settings.r_fxaa);
-				}
-
-				if (settings.r_bloom) {
-					GLProfiler::Context p(*profiler, "Bloom");
-					handle = lensDustFilter->Filter(handle);
-				}
-
-				// Do r_fxaa before lens filter so that color aberration looks nice.
-				if (settings.r_fxaa) {
-					GLProfiler::Context p(*profiler, "FXAA");
-					handle = GLFXAAFilter(*this).Filter(handle);
-				}
-
-				if (settings.r_lensFlare) {
-					GLProfiler::Context p(*profiler, "Lens Flare");
-					device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
-					GLLensFlareFilter(*this).Draw();
-				}
-
-				if (settings.r_lensFlare && settings.r_lensFlareDynamic) {
-					GLProfiler::Context p(*profiler, "Dynamic Light Lens Flare");
-					GLLensFlareFilter lensFlareRenderer(*this);
-					device->BindFramebuffer(IGLDevice::Framebuffer, handle.GetFramebuffer());
-					for (const auto& light : lights) {
-						const auto& param = light.GetParam();
-						if (!param.useLensFlare)
-							continue;
-
-						Vector3 color = param.color * 0.6F;
-						{
-							// distance attenuation
-							float rad = (param.origin - sceneDef.viewOrigin).GetSquaredLength();
-							rad /= param.radius * param.radius * 18.0F;
-							if (rad > 1.0F)
-								continue;
-							color *= 1.0F - rad;
-						}
-
-						if (param.type == client::DynamicLightTypeSpotlight) { // spotlight
-							Vector3 diff = (sceneDef.viewOrigin - param.origin).Normalize();
-							Vector3 lightDir = param.spotAxis[2];
-							lightDir = lightDir.Normalize();
-							float cosVal = Vector3::Dot(diff, lightDir);
-							float minCosVal = cosf(param.spotAngle * 0.5F);
-							if (cosVal < minCosVal)
-								continue; // out of range
-
-							color *= (cosVal - minCosVal) / (1.0F - minCosVal);
-						}
-
-						// view cull
-						if (Vector3::Dot(sceneDef.viewAxis[2], (param.origin - sceneDef.viewOrigin)) < 0.0F)
-							continue;
-
-						lensFlareRenderer.Draw(param.origin - sceneDef.viewOrigin, true, color, false);
-					}
-				}
-
-				// FIXME: these passes should be combined for lower VRAM bandwidth usage
-
-				if (settings.r_hdr) {
-					GLProfiler::Context p(*profiler, "Auto Exposure and Gamma Correction");
-					handle = autoExposureFilter->Filter(handle, dt);
-				}
-
-				if (settings.r_colorCorrection) {
-					GLProfiler::Context p(*profiler, "Color Correction");
-
-					// The fog as the scene shows it: none at night, where there is neither
-					// a haze to sharpen through nor a tint to correct. Sharpening a dark
-					// scene as if it were hazy picks out every speck on the ground.
-					const Vector3 sceneFogColor = GetFogColor();
-
-					Vector3 tint = smoothedFogColor + MakeVector3(1, 1, 1) * 0.5F;
-					tint = MakeVector3(1, 1, 1) / tint;
-					tint = Mix(tint, MakeVector3(1, 1, 1), 0.2F);
-					tint *= 1.0F / std::min(std::min(tint.x, tint.y), tint.z);
-
-					float fogLuminance =
-					  (sceneFogColor.x + sceneFogColor.y + sceneFogColor.z) * (1.0F / 3.0F);
-					if (settings.ShouldUseFogFilter2()) {
-						// `GLFogFilter2` adds a GI factor, so the fog receives some light
-						// even if the fog color is set to dark.
-						fogLuminance = fogLuminance * 0.9F + 0.2F;
-					}
-
-					float exposure = powf(2.0F, (float)settings.r_exposureValue * 0.5F);
-					handle = GLColorCorrectionFilter(*this).Filter(handle, tint * exposure, fogLuminance);
-
-					// update smoothed fog color
-					smoothedFogColor = Mix(smoothedFogColor, sceneFogColor, 0.002F);
-				}
+				ApplyNonLocalFilters(handle);
+				ApplyPerPixelFilters(handle, dt);
 			}
 
 			// Resample the rendered image using a non-trivial filter if such

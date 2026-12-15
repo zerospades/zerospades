@@ -25,6 +25,7 @@
 
 #include "GLCameraBlurFilter.h"
 #include "GLDynamicLight.h"
+#include "GLFramebufferManager.h"
 #include "GLSettings.h"
 #include <Client/IGameMapListener.h>
 #include <Client/IRenderer.h>
@@ -180,6 +181,11 @@ namespace spades {
 			void UpdateRenderSize();
 
 			void Prepare2DRendering(bool reset = false);
+
+			/** The post-process filters, by what a pixel of theirs is made from.
+			 *  Each replaces `handle` with its result. */
+			void ApplyNonLocalFilters(GLColorBuffer& handle);
+			void ApplyPerPixelFilters(GLColorBuffer& handle, float dt);
 
 		protected:
 			~GLRenderer();
