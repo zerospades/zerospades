@@ -19,8 +19,12 @@
  */
 
 #include "PreferenceView.h"
+#include <Core/Math.h>
 #include <Core/Strings.h>
+#include <Gui/ServerListFetch.h>
+#include <Gui/ServerLists.h>
 #include <Gui/UI/Framework/UIManager.h>
+#include <Gui/UI/Widgets/TextPromptScreen.h>
 
 namespace spades {
 	namespace gui {
@@ -520,8 +524,9 @@ namespace spades {
 		// -- MiscOptionsPanel --
 
 		MiscOptionsPanel::MiscOptionsPanel(UIManager* manager, const PreferenceViewOptions& options,
-		                                   client::FontManager* fontManager, HeadingNavIndex* nav)
-		    : UIElement(manager) {
+		                                   client::FontManager* fontManager, UIElement* modalOwner,
+		                                   HeadingNavIndex* nav)
+		    : UIElement(manager), modalOwner(modalOwner) {
 			(void)options;
 			layouter = Handle<StandardPreferenceLayouter>::New(this, fontManager);
 			StandardPreferenceLayouter& l = *layouter;
@@ -533,17 +538,6 @@ namespace spades {
 			fpsSlider->mapper = [](float v) { return (v < 20) ? 0.0F : v; };
 			l.AddSliderField(_Tr("Preferences", "Console Scrollback Lines"),
 			                 "cl_consoleScrollbackLines", 100, 2000, 100, NumberFormatter(0, ""));
-			l.AddInputField(_Tr("Preferences", "Your Server Lists"), "cl_zsServerListUrls", true,
-			                true);
-			l.AddHelp(_Tr("Preferences",
-			              "Server lists to add to the known ones, separated by spaces. Every list "
-			              "is downloaded and merged into one. When lists disagree on a server's "
-			              "player count or capacity, the highest wins."));
-			l.AddInputField(_Tr("Preferences", "Excluded Server Lists"), "cl_zsServerListsExcluded",
-			                true, true);
-			l.AddHelp(_Tr("Preferences",
-			              "Server lists not to download, known ones included, separated by "
-			              "spaces."));
 			l.AddToggleField(_Tr("Preferences", "Allow Unicode"), "cg_unicode");
 			l.AddHelp(_Tr("Preferences",
 				"Lets you use other alphabets and symbols (such as Cyrillic or Japanese) "
@@ -580,7 +574,124 @@ namespace spades {
 			l.AddControl(_Tr("Preferences", "Seek Backward"), "cg_keyDemoSeekBackward");
 			l.AddControl(_Tr("Preferences", "Toggle Demo HUD"), "cg_keyDemoToggleHud");
 
+			// The last rows of the panel, as a list that is added goes under them.
+			l.AddHeading(_Tr("Preferences", "Server Lists"));
+			l.AddButtonField(_Tr("Preferences", "Add a Server List"), _Tr("Preferences", "Add..."),
+			                 [this](UIElement&) { OnAddServerListPressed(); });
+			l.AddHelp(_Tr("Preferences",
+			              "Every server list here is downloaded, and all are merged into one. "
+			              "When lists disagree on a server's player count or capacity, the "
+			              "highest wins. Point at a list to see here what its last download "
+			              "gave. The lists that come with the game are always used; those you "
+			              "add can be removed."));
+			for (const ServerListEntry& list : GetServerLists())
+				AddServerListRow(list.url, list.builtIn);
+
 			l.FinishLayout();
+		}
+
+		namespace {
+			/** Whether the player's own lists hold the one at `url`: a row stays
+			 *  when its list is removed, so that it can be added back. */
+			bool IsOwnServerList(const std::string& url) {
+				for (const ServerListEntry& list : GetServerLists()) {
+					if (list.url == url)
+						return !list.builtIn;
+				}
+				return false;
+			}
+		} // namespace
+
+		void MiscOptionsPanel::AddServerListRow(const std::string& url, bool builtIn) {
+			serverListRows.push_back(url);
+
+			// Whether the list is there is read anew each time, as nothing here
+			// is the only one to change it.
+			const auto isThere = [url, builtIn] { return builtIn || IsOwnServerList(url); };
+			if (builtIn) {
+				layouter->AddButtonField(ServerListHost(url), _Tr("Preferences", "Built-in"),
+				                         nullptr, false);
+			} else {
+				layouter->AddButtonField(
+				  ServerListHost(url),
+				  [url] {
+					  return IsOwnServerList(url) ? _Tr("Preferences", "Remove")
+					                              : _Tr("Preferences", "Add Back");
+				  },
+				  [url] {
+					  if (IsOwnServerList(url))
+						  RemoveServerList(url);
+					  else if (AddServerList(url))
+						  CheckServerList(url);
+				  });
+			}
+			// How the list works, as its last download found, when the row is entered.
+			layouter->AddHelp([url, builtIn, isThere] {
+				using State = ServerListStatus::State;
+				if (!isThere())
+					return url + "\n" + _Tr("Preferences", "Removed");
+				const ServerListStatus status = GetServerListStatus(url);
+				std::string words;
+				switch (status.state) {
+					case State::Checking: words = _Tr("Preferences", "Checking..."); break;
+					case State::Working:
+						words = _TrN("Preferences", "{0} server", "{0} servers", status.servers,
+						             status.servers);
+						break;
+					case State::Unreachable: words = _Tr("Preferences", "No answer"); break;
+					case State::Invalid: words = _Tr("Preferences", "Not a server list"); break;
+					case State::Unknown: break;
+				}
+				std::string text = url;
+				if (builtIn)
+					text += "\n" + _Tr("Preferences", "Comes with the game");
+				if (!words.empty())
+					text += "\n" + words;
+				return text;
+			});
+		}
+
+		void MiscOptionsPanel::OnAddServerListPressed() {
+			TextPromptScreen::Options options;
+			options.title = _Tr("Preferences", "Add a Server List");
+			options.placeholder = "https://";
+			options.confirmCaption = _Tr("Preferences", "Add");
+			options.validate = [](const std::string& text) {
+				const std::string url = TrimSpaces(text);
+				if (!IsServerListUrl(url))
+					return _Tr("Preferences", "Enter an address starting with http:// or https://");
+				// The same list over http and https is one list.
+				for (const ServerListEntry& list : GetServerLists()) {
+					if (SameServerList(list.url, url))
+						return _Tr("Preferences", "This list is already here: {0}", list.url);
+				}
+				return std::string();
+			};
+			Handle<TextPromptScreen> prompt =
+			  Handle<TextPromptScreen>::New(modalOwner, std::move(options));
+			prompt->closed = [this](UIElement& s) { OnServerListPromptClosed(s); };
+			prompt->Run();
+		}
+
+		void MiscOptionsPanel::OnServerListPromptClosed(UIElement& sender) {
+			TextPromptScreen* prompt = dynamic_cast<TextPromptScreen*>(&sender);
+			if (!prompt || !prompt->GetResult())
+				return;
+
+			const std::string url = TrimSpaces(prompt->GetText());
+			// A list removed here still has its row: it goes back to it.
+			for (const std::string& row : serverListRows) {
+				if (SameServerList(row, url)) {
+					if (AddServerList(row))
+						CheckServerList(row);
+					return;
+				}
+			}
+			if (!AddServerList(url))
+				return;
+			AddServerListRow(url, false);
+			layouter->LayoutAddedRows();
+			CheckServerList(url);
 		}
 	} // namespace gui
 } // namespace spades

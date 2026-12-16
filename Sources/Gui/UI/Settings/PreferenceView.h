@@ -160,10 +160,19 @@ namespace spades {
 
 		class MiscOptionsPanel : public ui::UIElement {
 			Handle<StandardPreferenceLayouter> layouter;
+			ui::UIElement* modalOwner; // weak; modal dialogs disable and cover it
+
+			// The lists that have a row, which stays when its list is removed.
+			std::vector<std::string> serverListRows;
+			void AddServerListRow(const std::string& url, bool builtIn);
+			void OnAddServerListPressed();
+			void OnServerListPromptClosed(ui::UIElement& sender);
 
 		public:
+			/** `modalOwner` is what a dialog opened from the panel stands in front of. */
 			MiscOptionsPanel(ui::UIManager* manager, const PreferenceViewOptions& options,
-			                 client::FontManager* fontManager, HeadingNavIndex* nav = nullptr);
+			                 client::FontManager* fontManager, ui::UIElement* modalOwner,
+			                 HeadingNavIndex* nav = nullptr);
 		};
 	} // namespace gui
 } // namespace spades
