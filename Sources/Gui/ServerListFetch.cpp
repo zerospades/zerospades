@@ -21,6 +21,7 @@
 #include "ServerListFetch.h"
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 
 #include <curl/curl.h>
@@ -86,7 +87,10 @@ namespace spades {
 				return numBytes;
 			}
 
-			void FetchAll(std::vector<std::unique_ptr<Source>>& sources) {
+			/** Downloads every source, and calls `finished` with each as soon as
+			 *  its transfer ends, well or not. */
+			void FetchAll(std::vector<std::unique_ptr<Source>>& sources,
+			              const std::function<void(Source&)>& finished) {
 				MultiGuard guard;
 				guard.multi.reset(curl_multi_init());
 				CURLM* multi = guard.multi.get();
@@ -123,23 +127,28 @@ namespace spades {
 				int running = 0;
 				do {
 					CURLMcode mc = curl_multi_perform(multi, &running);
-					if (mc == CURLM_OK && running)
-						mc = curl_multi_wait(multi, nullptr, 0, 1000, nullptr);
 					if (mc != CURLM_OK)
 						SPRaise("HTTP request error (%s).", curl_multi_strerror(mc));
-				} while (running);
 
-				int queued = 0;
-				while (CURLMsg* msg = curl_multi_info_read(multi, &queued)) {
-					if (msg->msg != CURLMSG_DONE)
-						continue;
-					Source* source = nullptr;
-					curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &source);
-					if (source) {
-						source->result = msg->data.result;
-						source->done = true;
+					int queued = 0;
+					while (CURLMsg* msg = curl_multi_info_read(multi, &queued)) {
+						if (msg->msg != CURLMSG_DONE)
+							continue;
+						Source* source = nullptr;
+						curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &source);
+						if (source && !source->done) {
+							source->result = msg->data.result;
+							source->done = true;
+							finished(*source);
+						}
 					}
-				}
+
+					if (running) {
+						mc = curl_multi_wait(multi, nullptr, 0, 1000, nullptr);
+						if (mc != CURLM_OK)
+							SPRaise("HTTP request error (%s).", curl_multi_strerror(mc));
+					}
+				} while (running);
 			}
 
 			void Record(const std::string& url, ServerListStatus::State state, int servers = 0) {
@@ -168,47 +177,34 @@ namespace spades {
 			};
 		} // namespace
 
-		std::vector<ServerListDownload> DownloadServerLists(const std::vector<std::string>& urls) {
-			std::vector<std::unique_ptr<Source>> sources;
-			for (const std::string& url : urls) {
-				sources.emplace_back(new Source());
-				sources.back()->url = url;
-			}
-
-			try {
-				FetchAll(sources);
-			} catch (...) {
-				for (const std::string& url : urls)
-					Record(url, ServerListStatus::State::Unreachable);
-				throw;
-			}
-
-			std::vector<ServerListDownload> downloads;
-			for (auto& source : sources) {
+		namespace {
+			/** What `source` gave, once its transfer has ended or been given
+			 *  up, with its status recorded. */
+			ServerListDownload Read(const Source& source) {
 				ServerListDownload download;
-				download.url = source->url;
+				download.url = source.url;
 				// Whether the trouble is with reaching the list, or with what is
 				// there in its place.
 				bool reached = true;
 				Json::Reader reader;
-				if (!source->done) {
+				if (!source.done) {
 					download.error = "HTTP request error (transfer did not finish).";
 					reached = false;
-				} else if (source->tooLarge) {
+				} else if (source.tooLarge) {
 					download.error = "Server list response is too large.";
-				} else if (source->result != CURLE_OK) {
+				} else if (source.result != CURLE_OK) {
 					download.error = std::string("HTTP request error (") +
-					                 curl_easy_strerror(source->result) + ").";
+					                 curl_easy_strerror(source.result) + ").";
 					// The host answered, with an error: nothing of a list is there.
-					reached = source->result == CURLE_HTTP_RETURNED_ERROR;
+					reached = source.result == CURLE_HTTP_RETURNED_ERROR;
 				}
 				// The bundled jsoncpp parses by recursion, with no depth limit:
 				// deep nesting would overflow this thread's stack.
-				else if (!ServerListNestingWithin(source->body, kMaxServerListNesting)) {
+				else if (!ServerListNestingWithin(source.body, kMaxServerListNesting)) {
 					download.error = "Invalid server list response (nested too deeply).";
 				}
 				// The bundled jsoncpp also calls null an array.
-				else if (!reader.parse(source->body, download.servers, false) ||
+				else if (!reader.parse(source.body, download.servers, false) ||
 				         download.servers.type() != Json::arrayValue) {
 					download.error = "Invalid server list response.";
 				}
@@ -225,7 +221,43 @@ namespace spades {
 					Record(download.url, ServerListStatus::State::Working,
 					       static_cast<int>(download.servers.size()));
 				}
-				downloads.push_back(std::move(download));
+				return download;
+			}
+		} // namespace
+
+		std::vector<ServerListDownload>
+		DownloadServerLists(const std::vector<std::string>& urls,
+		                    const std::function<void(std::size_t, const ServerListDownload&)>& arrived) {
+			std::vector<std::unique_ptr<Source>> sources;
+			for (const std::string& url : urls) {
+				sources.emplace_back(new Source());
+				sources.back()->url = url;
+			}
+
+			std::vector<ServerListDownload> downloads(sources.size());
+			const auto read = [&](Source& source) {
+				std::size_t index = 0;
+				while (sources[index].get() != &source)
+					index++;
+				downloads[index] = Read(source);
+				if (arrived)
+					arrived(index, downloads[index]);
+			};
+
+			try {
+				FetchAll(sources, read);
+			} catch (...) {
+				for (const auto& source : sources) {
+					if (!source->done)
+						Record(source->url, ServerListStatus::State::Unreachable);
+				}
+				throw;
+			}
+
+			// A transfer that never ended gave nothing.
+			for (auto& source : sources) {
+				if (!source->done)
+					read(*source);
 			}
 			return downloads;
 		}

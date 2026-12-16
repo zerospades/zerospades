@@ -1126,11 +1126,14 @@ namespace spades {
 					serverList->SetModel(Handle<ListViewModel>::New().GetPointerOrNull()); // empty
 					return;
 				}
+				// A list that answers after the first adds to what is shown:
+				// the view stays where it was scrolled to.
+				const bool first = !loaded;
 				loading = false;
 				loaded = true;
 				errorView->visible = false;
 				loadingView->visible = false;
-				UpdateServerList();
+				UpdateServerList(first);
 			}
 
 			// A server on this machine answered: show it, even if the master list failed to load

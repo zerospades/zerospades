@@ -71,6 +71,8 @@ namespace spades {
 		struct MainScreenServerList {
 			std::vector<Handle<MainScreenServerItem>> list;
 			std::string message;
+			/** False while lists that have not answered yet may still add to it. */
+			bool complete = true;
 
 			~MainScreenServerList();
 		};

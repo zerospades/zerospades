@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -44,8 +46,15 @@ namespace spades {
 		 *
 		 * Blocks until every list has answered or timed out: call from a thread
 		 * that may wait. Throws if no request could be made at all.
+		 *
+		 * With `arrived`, it is called on that thread with each list as soon
+		 * as it is known what it gave, and with its place in `urls`: a slow
+		 * list does not keep the others from being used meanwhile.
 		 */
-		std::vector<ServerListDownload> DownloadServerLists(const std::vector<std::string>& urls);
+		std::vector<ServerListDownload>
+		DownloadServerLists(const std::vector<std::string>& urls,
+		                    const std::function<void(std::size_t, const ServerListDownload&)>&
+		                      arrived = nullptr);
 
 		/**
 		 * Downloads the server list at `url` in the background, only to record

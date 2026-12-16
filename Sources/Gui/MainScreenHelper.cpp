@@ -24,6 +24,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <sys/stat.h>
@@ -121,40 +122,68 @@ namespace spades {
 				owner = NULL; // release owner
 			}
 
+			/** The servers of `lists` merged, as the server browser shows them. */
+			std::unique_ptr<MainScreenServerList>
+			Merge(const std::vector<Json::Value>& lists) const {
+				auto resp = stmp::make_unique<MainScreenServerList>();
+				for (const Json::Value& obj : MergeServerLists(lists)) {
+					std::unique_ptr<ServerItem> srv{ServerItem::Create(obj)};
+					if (srv) {
+						resp->list.emplace_back(
+						  new MainScreenServerItem(srv.get(),
+						                           favorites.count(srv->GetAddress()) >= 1),
+						  false);
+					}
+				}
+				return resp;
+			}
+
 		public:
 			ServerListQuery(MainScreenHelper* owner)
 			    : owner{owner}, favorites{owner->favorites}, urls{GetServerListUrls()} {}
 
 			void Run() override {
 				try {
-					// Merge whatever answered; fail only if nothing did.
-					std::vector<Json::Value> lists;
+					// Each list is shown as soon as it answers, merged with those
+					// that answered before it, so that a slow one holds up
+					// nothing but its own servers. They are kept by their place
+					// in `urls`, whichever comes first, as earlier lists win
+					// where lists disagree.
+					std::map<std::size_t, Json::Value> arrived;
+					const auto answered = [&arrived] {
+						std::vector<Json::Value> lists;
+						for (const auto& list : arrived)
+							lists.push_back(list.second);
+						return lists;
+					};
+
 					std::string firstError;
-					for (ServerListDownload& download : DownloadServerLists(urls)) {
-						if (download.error.empty())
-							lists.push_back(std::move(download.servers));
-						else if (firstError.empty())
-							firstError = download.error;
-					}
+					DownloadServerLists(
+					  urls, [&](std::size_t index, const ServerListDownload& download) {
+						  if (!download.error.empty()) {
+							  if (firstError.empty())
+								  firstError = download.error;
+							  return;
+						  }
+						  arrived[index] = download.servers;
+						  auto resp = Merge(answered());
+						  // One with no server would be taken for a failure.
+						  if (resp->list.empty())
+							  return;
+						  resp->complete = false;
+						  owner->resultCell.store(std::move(resp));
+					  });
+
+					// Fail only if nothing answered.
+					const std::vector<Json::Value> lists = answered();
 					if (lists.empty())
 						SPRaise("%s", firstError.c_str());
 
-					Json::Value merged = MergeServerLists(lists);
+					auto resp = Merge(lists);
 					SPLog("Server lists merged: %u of %u answered, %u servers",
 					      static_cast<unsigned>(lists.size()),
 					      static_cast<unsigned>(urls.size()),
-					      static_cast<unsigned>(merged.size()));
-
-					auto resp = stmp::make_unique<MainScreenServerList>();
-					for (const Json::Value& obj : merged) {
-						std::unique_ptr<ServerItem> srv{ServerItem::Create(obj)};
-						if (srv) {
-							resp->list.emplace_back(
-							  new MainScreenServerItem(srv.get(),
-							                           favorites.count(srv->GetAddress()) >= 1),
-							  false);
-						}
-					}
+					      static_cast<unsigned>(resp->list.size()));
 					ReturnResult(std::move(resp));
 				} catch (std::exception &ex) {
 					auto lst = stmp::make_unique<MainScreenServerList>();
@@ -291,11 +320,16 @@ namespace spades {
 			auto newResult = resultCell.take();
 			if (newResult) {
 				result = std::move(newResult);
-				query->MarkForAutoDeletion();
-				query = NULL;
+				// Lists still being downloaded will give another result.
+				if (result->complete) {
+					query->MarkForAutoDeletion();
+					query = NULL;
+				}
 
-				// Start the ping measurement
-				pingTester.reset(new PingTester());
+				// Start the ping measurement, or go on with it for the servers
+				// that an earlier result of this query had
+				if (!pingTester)
+					pingTester.reset(new PingTester());
 				for (const auto& item : result->list)
 					pingTester->AddTarget(item->GetAddress());
 				
