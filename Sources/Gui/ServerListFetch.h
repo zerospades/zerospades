@@ -1,0 +1,57 @@
+/*
+ Copyright (c) 2026 Fran6nd, ZeroSpades developers.
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ ZeroSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ ZeroSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with ZeroSpades.	 If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <json/json.h>
+
+namespace spades {
+	namespace gui {
+		/** What downloading one server list gave. */
+		struct ServerListDownload {
+			std::string url;
+			/** Why the list could not be used; empty if it could. */
+			std::string error;
+			/** The servers of the list, an array; null if it could not be used. */
+			Json::Value servers;
+		};
+
+		/**
+		 * Downloads the server lists at `urls`, all at the same time, so that a
+		 * dead one costs no more time than a single request does, and returns
+		 * what each gave, in the same order. A list that fails only leaves
+		 * itself out. Records the status of each (see `GetServerListStatus`).
+		 *
+		 * Blocks until every list has answered or timed out: call from a thread
+		 * that may wait. Throws if no request could be made at all.
+		 */
+		std::vector<ServerListDownload> DownloadServerLists(const std::vector<std::string>& urls);
+
+		/**
+		 * Downloads the server list at `url` in the background, only to record
+		 * whether it works: its status is `Checking` until it is known. Nothing
+		 * if it is being checked already.
+		 */
+		void CheckServerList(const std::string& url);
+	} // namespace gui
+} // namespace spades
