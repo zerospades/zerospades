@@ -84,7 +84,6 @@ namespace spades {
 			std::unique_ptr<PingTester> pingTester;
 			MainScreen *mainScreen;
 			std::unique_ptr<MainScreenServerList> result;
-			stmp::atomic_unique_ptr<MainScreenServerList> resultCell;
 			ServerListQuery *query;
 			std::string errorMessage;
 			std::unordered_set<std::string> favorites;
@@ -96,6 +95,8 @@ namespace spades {
 			bool lanListChanged = false;
 
 			void Update();
+			/** Adds the LAN servers found and not yet in `result`; whether it added any. */
+			bool MergeLanServers();
 
 		protected:
 			~MainScreenHelper();

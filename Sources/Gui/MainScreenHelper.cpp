@@ -110,16 +110,13 @@ namespace spades {
 		constexpr auto FAVORITE_PATH = "/favorite_servers.json";
 
 		class MainScreenHelper::ServerListQuery final : public Thread {
-			Handle<MainScreenHelper> owner;
-
 			// Copied on the UI thread when the query is made: the UI changes the
-			// owner's favorites and the settings while the query runs.
+			// favorites and the settings while the query runs.
 			const std::unordered_set<std::string> favorites;
 			std::vector<std::string> urls;
 
 			void ReturnResult(std::unique_ptr<MainScreenServerList> &&list) {
-				owner->resultCell.store(std::move(list));
-				owner = NULL; // release owner
+				resultCell.store(std::move(list));
 			}
 
 			/** The servers of `lists` merged, as the server browser shows them. */
@@ -139,8 +136,15 @@ namespace spades {
 			}
 
 		public:
-			ServerListQuery(MainScreenHelper* owner)
-			    : owner{owner}, favorites{owner->favorites}, urls{GetServerListUrls()} {}
+			/**
+			 * What the query has found and the UI thread has not taken yet. The
+			 * query's own, so that one given up for another, which runs to its
+			 * end all the same, is not taken for the new one.
+			 */
+			stmp::atomic_unique_ptr<MainScreenServerList> resultCell;
+
+			explicit ServerListQuery(const std::unordered_set<std::string>& favorites)
+			    : favorites{favorites}, urls{GetServerListUrls()} {}
 
 			void Run() override {
 				try {
@@ -171,7 +175,7 @@ namespace spades {
 						  if (resp->list.empty())
 							  return;
 						  resp->complete = false;
-						  owner->resultCell.store(std::move(resp));
+						  resultCell.store(std::move(resp));
 					  });
 
 					// Fail only if nothing answered.
@@ -217,10 +221,16 @@ namespace spades {
 				return;
 			lanDiscovery->Update();
 
-			// Servers found on the LAN are added once the master list has been replaced
-			if (!result || query)
-				return;
+			if (MergeLanServers())
+				lanListChanged = true;
+		}
 
+		bool MainScreenHelper::MergeLanServers() {
+			// There is nothing to add them to until a list of this query is shown.
+			if (!result || !lanDiscovery)
+				return false;
+
+			bool added = false;
 			for (const LanDiscoveryEntry& entry : lanDiscovery->GetServers()) {
 				if (lanMerged.count(entry.address))
 					continue;
@@ -245,12 +255,13 @@ namespace spades {
 				  new MainScreenServerItem(srv.get(), favorites.count(entry.address) >= 1),
 				  false);
 				lanMerged.insert(entry.address);
-				lanListChanged = true;
+				added = true;
 
 				// Let the ping tester refine the rough round-trip time
 				if (pingTester)
 					pingTester->AddTarget(entry.address);
 			}
+			return added;
 		}
 
 		bool MainScreenHelper::PollLanServers() {
@@ -317,7 +328,7 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			// Do we have a new result?
-			auto newResult = resultCell.take();
+			auto newResult = query ? query->resultCell.take() : nullptr;
 			if (newResult) {
 				result = std::move(newResult);
 				// Lists still being downloaded will give another result.
@@ -333,8 +344,10 @@ namespace spades {
 				for (const auto& item : result->list)
 					pingTester->AddTarget(item->GetAddress());
 				
-				// The new list replaces the old one, so LAN servers must be added again
+				// The new list replaces the old one, so the LAN servers found so
+				// far are added again, at once: they are in what is shown next.
 				lanMerged.clear();
+				MergeLanServers();
 				lanListChanged = false;
 
 				return true;
@@ -344,10 +357,11 @@ namespace spades {
 		}
 
 		void MainScreenHelper::StartQuery() {
-			if (query) {
-				// There already is an ongoing query
-				return;
-			}
+			// A query still waiting for a slow list is given up: it runs to its
+			// end on its own, and what it finds is no longer taken.
+			if (query)
+				query->MarkForAutoDeletion();
+			result.reset();
 
 			if (pingTester)
 				pingTester.reset();
@@ -357,7 +371,7 @@ namespace spades {
 			lanDiscovery->Scan();
 			lanMerged.clear();
 
-			query = new ServerListQuery(this);
+			query = new ServerListQuery(favorites);
 			query->Start();
 		}
 
