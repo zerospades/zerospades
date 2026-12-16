@@ -73,6 +73,7 @@ namespace spades {
 			StandardPreferenceLayouterModel(std::vector<Handle<ui::UIElement>> items)
 			    : items(std::move(items)) {}
 			int GetNumRows() override { return static_cast<int>(items.size()); }
+			void Append(Handle<ui::UIElement> item) { items.push_back(std::move(item)); }
 			Handle<ui::UIElement> CreateElement(int row) override { return items[row]; }
 		};
 
@@ -88,7 +89,14 @@ namespace spades {
 			client::FontManager* fontManager; // weak
 
 			std::vector<HeadingNavEntry> headings;
-			std::vector<std::string> rowHelp; // help text per row; empty = row clears the help box
+			// help text per row, asked for when the row is entered; none = row clears the help box
+			std::vector<std::function<std::string()>> rowHelp;
+
+			// The list the rows are shown in and what it reads them from, once
+			// `FinishLayout` has made them, and how many rows they have been given.
+			ui::ListView* list = nullptr; // weak; a child of `parent`
+			Handle<StandardPreferenceLayouterModel> model;
+			std::size_t laidOutRows = 0;
 
 			void OnKeyBound(ui::UIElement& sender);
 			ui::UIElement* CreateItem();
@@ -134,6 +142,10 @@ namespace spades {
 			                       bool enabled = true);
 			void AddButtonField(const std::string& caption, const std::string& btnCaption,
 			                    ui::EventHandler handler, bool enabled = true);
+			/** A button row whose button caption is asked anew each frame. */
+			void AddButtonField(const std::string& caption,
+			                    std::function<std::string()> btnCaption,
+			                    std::function<void()> action);
 			void AddTargetPreview();
 			void AddScopePreview();
 
@@ -143,8 +155,16 @@ namespace spades {
 
 			/** Shows `text` in the sidebar help box while the mouse is over the last row. */
 			void AddHelp(const std::string& text);
+			/** Help asked for each time the row is entered, as it may change. */
+			void AddHelp(std::function<std::string()> text);
 
 			void FinishLayout();
+
+			/**
+			 * Shows the rows added since the layout was finished, under those
+			 * that were there. Only the end of the list can grow this way.
+			 */
+			void LayoutAddedRows();
 		};
 	} // namespace gui
 } // namespace spades

@@ -270,6 +270,36 @@ namespace spades {
 			               {1, -1, 0}, enabled);
 		}
 
+		namespace {
+			/** A button whose caption follows what it would do now. */
+			class LiveCaptionButton : public SimpleButton {
+				std::function<std::string()> captionNow;
+
+			public:
+				LiveCaptionButton(UIManager* manager, std::function<std::string()> captionNow)
+				    : SimpleButton(manager), captionNow(std::move(captionNow)) {
+					caption = this->captionNow();
+				}
+
+				void Render() override {
+					caption = captionNow();
+					SimpleButton::Render();
+				}
+			};
+		} // namespace
+
+		void StandardPreferenceLayouter::AddButtonField(const std::string& caption,
+		                                                std::function<std::string()> btnCaption,
+		                                                std::function<void()> action) {
+			UIElement* container = CreateBasicLabel(caption);
+
+			Handle<LiveCaptionButton> button =
+			    Handle<LiveCaptionButton>::New(&parent->GetManager(), std::move(btnCaption));
+			button->SetBounds(AABB2(fieldX, 4.0F, fieldWidth, 24.0F));
+			button->activated = [action](UIElement&) { action(); };
+			container->AddChild(button.GetPointerOrNull());
+		}
+
 		void StandardPreferenceLayouter::AddButtonField(const std::string& caption,
 		                                                const std::string& btnCaption,
 		                                                EventHandler handler, bool enabled) {
@@ -376,12 +406,12 @@ namespace spades {
 		// deliberately no leave handler: the text stays until another row is entered.
 		static void ChainHelpEvents(UIElement* elm,
 		                            const std::function<void(const std::string&)>& handler,
-		                            const std::string& text) {
+		                            const std::function<std::string()>& text) {
 			EventHandler prevEnter = elm->mouseEntered;
 			elm->mouseEntered = [prevEnter, handler, text](UIElement& e) {
 				if (prevEnter)
 					prevEnter(e);
-				handler(text);
+				handler(text ? text() : std::string());
 			};
 
 			for (const Handle<UIElement>& child : elm->GetChildren())
@@ -395,44 +425,63 @@ namespace spades {
 			// the handlers are installed in FinishLayout, once every row is known
 			if (rowHelp.size() < items.size())
 				rowHelp.resize(items.size());
-			rowHelp[items.size() - 1] = text;
+			rowHelp[items.size() - 1] = [text] { return text; };
+		}
+
+		void StandardPreferenceLayouter::AddHelp(std::function<std::string()> text) {
+			if (items.empty())
+				return;
+			if (rowHelp.size() < items.size())
+				rowHelp.resize(items.size());
+			rowHelp[items.size() - 1] = std::move(text);
 		}
 
 		void StandardPreferenceLayouter::FinishLayout() {
-			Handle<ListView> list = Handle<ListView>::New(&parent->GetManager());
-			Handle<StandardPreferenceLayouterModel> model =
-			    Handle<StandardPreferenceLayouterModel>::New(items);
-			list->SetModel(model.GetPointerOrNull());
-			list->rowHeight = 32.0F;
-			list->SetBounds(AABB2(listX, 0.0F, listWidth + 30.0F, fieldHeight - 6.0F));
-			parent->AddChild(list.GetPointerOrNull());
+			Handle<ListView> listView = Handle<ListView>::New(&parent->GetManager());
+			model = Handle<StandardPreferenceLayouterModel>::New(
+			    std::vector<Handle<UIElement>>());
+			listView->SetModel(model.GetPointerOrNull());
+			listView->rowHeight = 32.0F;
+			listView->SetBounds(AABB2(listX, 0.0F, listWidth + 30.0F, fieldHeight - 6.0F));
+			parent->AddChild(listView.GetPointerOrNull());
+			list = listView.GetPointerOrNull();
 
 			// pass heading data to PreferenceView if it set a receiver
 			if (headingNav && headings.size() >= 2) {
 				headingNav->entries = headings;
-				headingNav->list = list.GetPointerOrNull();
+				headingNav->list = list;
 			}
+
+			LayoutAddedRows();
+		}
+
+		void StandardPreferenceLayouter::LayoutAddedRows() {
+			if (!list)
+				return; // `FinishLayout` lays them all out
 
 			// Hook every row, including those without help, so that entering a row
 			// without help clears the previous row's text.
-			if (headingNav) {
-				HeadingNavIndex* nav = headingNav.GetPointerOrNull();
-				std::function<void(const std::string&)> handler = [nav](const std::string& s) {
-					if (nav->helpHandler)
-						nav->helpHandler(s);
-				};
+			HeadingNavIndex* nav = headingNav.GetPointerOrNull();
+			std::function<void(const std::string&)> handler = [nav](const std::string& s) {
+				if (nav->helpHandler)
+					nav->helpHandler(s);
+			};
 
-				for (size_t i = 0; i < items.size(); i++) {
-					UIElement* row = items[i].GetPointerOrNull();
+			for (; laidOutRows < items.size(); laidOutRows++) {
+				UIElement* row = items[laidOutRows].GetPointerOrNull();
+				model->Append(items[laidOutRows]);
+				if (!nav)
+					continue;
 
-					// Labels ignore the mouse, so make the whole row hoverable. Child controls
-					// are hit-tested first, so the row only catches the caption and empty space.
-					row->isMouseInteractive = true;
+				// Labels ignore the mouse, so make the whole row hoverable. Child controls
+				// are hit-tested first, so the row only catches the caption and empty space.
+				row->isMouseInteractive = true;
 
-					ChainHelpEvents(row, handler,
-					                i < rowHelp.size() ? rowHelp[i] : std::string());
-				}
+				ChainHelpEvents(row, handler,
+				                laidOutRows < rowHelp.size() ? rowHelp[laidOutRows] : nullptr);
 			}
+
+			list->Reload();
 		}
 	} // namespace gui
 } // namespace spades
