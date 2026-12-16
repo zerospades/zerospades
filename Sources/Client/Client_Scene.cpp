@@ -752,7 +752,12 @@ namespace spades {
 						bool blockCursorActive = p.IsBlockCursorActive();
 						bool blockCursorDragging = p.IsBlockCursorDragging();
 
-						if (blockCursorActive || blockCursorDragging) {
+						// The SW renderer splats a 1x1x1 model as a single screen-aligned square and
+						// ignores ghost/opacity, so for the moment we draw the cursor as a wireframe cube.
+						int debugCursorType = (int)cg_debugBlockCursor;
+						bool debugCursor = (debugCursorType > 0) || renderer->IsRendererSW();
+
+						if (blockCursorActive || blockCursorDragging || debugCursor) {
 							std::vector<IntVector3> cells;
 							IntVector3 curPos = p.GetBlockCursorPos();
 							IntVector3 dragPos = p.GetBlockCursorDragPos();
@@ -765,10 +770,6 @@ namespace spades {
 							bool valid = blocks <= p.GetNumBlocks();
 							bool active = blockCursorActive && valid;
 
-							// The SW renderer splats a 1x1x1 model as a single screen-aligned square and
-							// ignores ghost/opacity, so for the moment we draw the cursor as a wireframe cube.
-							bool debugCursor = cg_debugBlockCursor || renderer->IsRendererSW();
-
 							for (const auto& v : cells) {
 								const Vector3 blockF = MakeVector3(v);
 								const Vector3 color(1.0F, valid, active);
@@ -780,9 +781,29 @@ namespace spades {
 								param.matrix = Matrix4::Translate(blockF + 0.5F);
 
 								if (debugCursor) {
-									AddDebugObjectToScene(
-									  AABB3(blockF.x, blockF.y, blockF.z, 1, 1, 1),
-									  MakeVector4(color.x, color.y, color.z, 1));
+									const Vector4 debugColor = MakeVector4(color.x, color.y, color.z, 1);
+
+									if (blockCursorActive || debugCursorType >= 2) {
+										// full wireframe cube
+										AddDebugObjectToScene(
+										  AABB3(blockF.x, blockF.y, blockF.z, 1, 1, 1), debugColor);
+									} else {
+										// only the 8 corners, 3 short lines each
+										const float ln = 0.1F;
+										for (int i = 0; i < 8; i++) {
+											const float dx = (i & 1) ? 1.0F : 0.0F;
+											const float dy = (i & 2) ? 1.0F : 0.0F;
+											const float dz = (i & 4) ? 1.0F : 0.0F;
+											const float sx = (i & 1) ? -ln : ln;
+											const float sy = (i & 2) ? -ln : ln;
+											const float sz = (i & 4) ? -ln : ln;
+
+											const Vector3 c(blockF.x + dx, blockF.y + dy, blockF.z + dz);
+											renderer->AddDebugLine(c, Vector3(c.x + sx, c.y, c.z), debugColor);
+											renderer->AddDebugLine(c, Vector3(c.x, c.y + sy, c.z), debugColor);
+											renderer->AddDebugLine(c, Vector3(c.x, c.y, c.z + sz), debugColor);
+										}
+									}
 									continue;
 								}
 
