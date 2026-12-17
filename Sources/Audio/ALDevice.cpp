@@ -416,6 +416,8 @@ namespace spades {
 
 			// The tag given to sounds played now, see `SetPlayTag`.
 			int playTag = 0;
+			// The emitter of sounds played now, see `SetPlayEmitter`.
+			int playEmitter = 0;
 
 			using Clock = std::chrono::steady_clock;
 			static float Seconds(Clock::duration d) {
@@ -432,6 +434,7 @@ namespace spades {
 				client::AudioParam param;
 				VoiceKind kind;
 				int tag;
+				int emitter;
 				Clock::time_point start;
 				// Playback time; 0 marks a voice to remove.
 				float duration;
@@ -461,22 +464,39 @@ namespace spades {
 			static constexpr float kStealMargin = 1.5F;
 			static constexpr float kLocalScore = 1.0e9F;
 			static constexpr size_t kMaxVoices = 1024;
+			// Voices one emitter may hold. A firing gun stacks the tails of its shots;
+			// past this, its own quietest tail makes room. The listener's own sounds
+			// get more, as they are heard closest, but still a limit.
+			static constexpr size_t kMaxEmitterVoices = 8;
+			static constexpr size_t kMaxLocalEmitterVoices = 16;
+			// Sounds started this close together are one event: the layers of a shot
+			// are not taken for tails, and the same sound is merged.
+			static constexpr float kEventSeconds = 0.03F;
+			// The same sound starting this close to a recent one plays as one voice.
+			static constexpr float kMergeDistance = 3.0F;
 
 			struct {
 				int submitted = 0, culled = 0, deferred = 0, promoted = 0, stolen = 0;
+				int merged = 0, capped = 0;
 				size_t peakLive = 0, peakVirtual = 0;
 				Clock::time_point lastLog;
 			} stats;
 
-			// The level at which the loudest remaining part of the voice is heard.
-			float Score(const Voice& v, Clock::time_point now) const {
-				if (v.kind != VoiceKind::World)
-					return kLocalScore;
-				float ref = v.param.referenceDistance;
-				float dist = std::max({(v.origin - listenerPos).GetLength(), ref, 1.0e-3F});
-				// OpenAL clamps the attenuated gain to 1.
-				float gain = std::min(v.param.volume * ref / dist, 1.0F);
+			// The level at which the loudest remaining part of the voice is heard; a
+			// local voice is heard at its own volume.
+			float Level(const Voice& v, Clock::time_point now) const {
+				float gain = v.param.volume;
+				if (v.kind == VoiceKind::World) {
+					float ref = v.param.referenceDistance;
+					float dist = std::max({(v.origin - listenerPos).GetLength(), ref, 1.0e-3F});
+					// OpenAL clamps the attenuated gain to 1.
+					gain = std::min(gain * ref / dist, 1.0F);
+				}
 				return gain * v.chunk->GetLevelAfter(Seconds(now - v.start) * v.param.pitch);
+			}
+
+			float Score(const Voice& v, Clock::time_point now) const {
+				return v.kind == VoiceKind::World ? Level(v, now) : kLocalScore;
 			}
 
 			void Release(Voice& v) {
@@ -595,6 +615,70 @@ namespace spades {
 							 voices.end());
 			}
 
+			// Folds world voice `v` into the same sound started by the same event
+			// nearby, if any: uncorrelated levels add as powers.
+			bool Merge(const Voice& v, Clock::time_point now) {
+				if (v.kind != VoiceKind::World)
+					return false;
+				// `voices` is in start order.
+				for (auto it = voices.rbegin(); it != voices.rend(); ++it) {
+					Voice& o = *it;
+					if (Seconds(now - o.start) > kEventSeconds)
+						break;
+					if (o.kind != VoiceKind::World || !(o.chunk == v.chunk) || o.fadingOut ||
+						o.duration <= 0.0F || o.tag != v.tag ||
+						o.param.referenceDistance != v.param.referenceDistance ||
+						o.param.pitch != v.param.pitch ||
+						(o.origin - v.origin).GetLength() > kMergeDistance)
+						continue;
+					o.param.volume = std::hypot(o.param.volume, v.param.volume);
+					if (o.src) {
+						// The fade, if any, stays in `gainScale`.
+						o.src->param.volume = o.param.volume;
+						o.src->ApplyGain();
+						ALCheckErrorPrecise();
+					}
+					return true;
+				}
+				return false;
+			}
+
+			// Keeps the emitter of `v` within its limit once `v` is added: its quietest
+			// voice stops, sparing the ones of the same event as `v`. Returns false when
+			// that is `v` itself.
+			bool CapEmitter(const Voice& v, Clock::time_point now) {
+				if (v.emitter == 0)
+					return true;
+				bool local = v.kind != VoiceKind::World;
+				size_t count = 0;
+				Voice* victim = nullptr;
+				bool victimOld = false;
+				float victimLevel = 0.0F;
+				for (Voice& o : voices) {
+					if (o.emitter != v.emitter || (o.kind != VoiceKind::World) != local ||
+						o.fadingOut || o.duration <= 0.0F)
+						continue;
+					count++;
+					bool old = Seconds(now - o.start) > kEventSeconds;
+					float level = Level(o, now);
+					if (!victim || (old && !victimOld) || (old == victimOld && level < victimLevel)) {
+						victim = &o;
+						victimOld = old;
+						victimLevel = level;
+					}
+				}
+				if (count < (local ? kMaxLocalEmitterVoices : kMaxEmitterVoices))
+					return true;
+				stats.capped++;
+				if (victimOld && Level(v, now) <= victimLevel)
+					return false;
+				if (victim->src)
+					FadeOut(*victim, now);
+				else
+					victim->duration = 0.0F;
+				return true;
+			}
+
 			void Submit(ALAudioChunk* chunk, const Vector3& origin, const client::AudioParam& param,
 						VoiceKind kind) {
 				SPADES_MARK_FUNCTION();
@@ -611,6 +695,7 @@ namespace spades {
 				v.param = param;
 				v.kind = kind;
 				v.tag = playTag;
+				v.emitter = playEmitter;
 				v.start = now;
 				v.duration = chunk->GetDuration() / std::max(param.pitch, 0.01F);
 				v.score = Score(v, now);
@@ -620,11 +705,15 @@ namespace spades {
 					stats.culled++;
 					return;
 				}
-				if (!TryStart(v, now)) {
-					stats.deferred++;
-					if (voices.size() >= kMaxVoices)
-						return;
+				if (Merge(v, now)) {
+					stats.merged++;
+					return;
 				}
+				// Checked before anything is stopped to make room for `v`.
+				if (voices.size() >= kMaxVoices || !CapEmitter(v, now))
+					return;
+				if (!TryStart(v, now))
+					stats.deferred++;
 				voices.push_back(std::move(v));
 			}
 
@@ -698,10 +787,11 @@ namespace spades {
 				}
 
 				if (s_voiceStats && Seconds(now - stats.lastLog) >= 1.0F) {
-					SPLog("voices: %d submitted, %d culled, %d deferred, %d promoted, %d stolen, "
-						  "peak %d live / %d virtual",
-						  stats.submitted, stats.culled, stats.deferred, stats.promoted,
-						  stats.stolen, (int)stats.peakLive, (int)stats.peakVirtual);
+					SPLog("voices: %d submitted, %d culled, %d merged, %d capped, %d deferred, "
+						  "%d promoted, %d stolen, peak %d live / %d virtual",
+						  stats.submitted, stats.culled, stats.merged, stats.capped,
+						  stats.deferred, stats.promoted, stats.stolen, (int)stats.peakLive,
+						  (int)stats.peakVirtual);
 					stats = {};
 					stats.lastLog = now;
 				}
@@ -1124,6 +1214,9 @@ namespace spades {
 		}
 
 		void ALDevice::SetPlayTag(int tag) { d->playTag = tag; }
+
+		void ALDevice::SetPlayEmitter(int emitter) { d->playEmitter = emitter; }
+		int ALDevice::GetPlayEmitter() { return d->playEmitter; }
 
 		void ALDevice::StopTagged(int tag) {
 			SPADES_MARK_FUNCTION();

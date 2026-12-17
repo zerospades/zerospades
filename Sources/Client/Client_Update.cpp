@@ -789,6 +789,7 @@ namespace spades {
 
 		void Client::PlayerJumped(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (!IsMuted()) {
 				const int playerId = p.GetId();
@@ -811,6 +812,7 @@ namespace spades {
 
 		void Client::PlayerLanded(spades::client::Player& p, bool hurt) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (!IsMuted()) {
 				const int playerId = p.GetId();
@@ -838,6 +840,7 @@ namespace spades {
 
 		void Client::PlayerMadeFootstep(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			static constexpr std::array<const char*, 4> snds = {
 			  "Sounds/Player/Footstep1.opus", "Sounds/Player/Footstep2.opus",
@@ -928,6 +931,7 @@ namespace spades {
 
 		void Client::PlayerDryFiredWeapon(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (!IsMuted()) {
 				Handle<IAudioChunk> c = audioDevice->RegisterSound("Sounds/Weapons/DryFire.opus");
@@ -994,6 +998,7 @@ namespace spades {
 
 		void Client::PlayerChangedTool(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (p.IsLocalPlayer())
 				return; // played by ClientPlayer::Update
@@ -1018,6 +1023,7 @@ namespace spades {
 		}
 
 		void Client::PlayerRestocked(spades::client::Player& p) {
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 			if (!IsMuted()) {
 				Handle<IAudioChunk> c;
 				if (IsPlayerInFirstPerson(p.GetId())) {
@@ -1044,6 +1050,7 @@ namespace spades {
 
 		void Client::PlayerPulledGrenadePin(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (!IsMuted()) {
 				Handle<IAudioChunk> c =
@@ -1071,6 +1078,7 @@ namespace spades {
 		void Client::PlayerThrewGrenade(spades::client::Player& p,
 			stmp::optional<const Grenade&> g) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (g && p.IsLocalPlayer())
 				activeNet->SendGrenade(*g);
@@ -1100,6 +1108,7 @@ namespace spades {
 
 		void Client::PlayerMissedSpade(spades::client::Player& p) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			if (!IsMuted()) {
 				Handle<IAudioChunk> c =
@@ -1126,6 +1135,7 @@ namespace spades {
 		void Client::PlayerHitBlockWithSpade(spades::client::Player& p, Vector3 hitPos,
 											 IntVector3 blockPos, IntVector3 normal) {
 			SPADES_MARK_FUNCTION();
+			AudioEmitterScope emitter(*audioDevice, AudioEmitterOf(p));
 
 			bool isFirstPerson = IsPlayerInFirstPerson(p.GetId());
 			if (isFirstPerson)
