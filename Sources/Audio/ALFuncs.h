@@ -185,8 +185,15 @@ namespace al {
 	extern LPALCCAPTURESTOP qalcCaptureStop;
 	extern LPALCCAPTURESAMPLES qalcCaptureSamples;
 
+	// AL_SOFT_deferred_updates; both null when the implementation lacks it.
+	using DeferUpdatesProc = void(AL_APIENTRY *)(void);
+	extern DeferUpdatesProc qalDeferUpdatesSOFT;
+	extern DeferUpdatesProc qalProcessUpdatesSOFT;
+
 	void Link(void);
 	void InitEAX(void);
+	// Needs a current context. Returns whether the functions above are set.
+	bool InitDeferredUpdates(void);
 
 	const char *DescribeError(ALenum);
 	void CheckError(void);
