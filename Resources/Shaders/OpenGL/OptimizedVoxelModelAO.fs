@@ -27,10 +27,12 @@ const float kTilesPerRow = kAtlasSize / kTileSize;
 
 // normalizedAOID: AO ID read from the model texture's alpha (0.0 to 1.0)
 float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord) {
-	// 255.0 turns the normalized alpha back into the byte value
-	float aoY = normalizedAOID * (255.0 / kTilesPerRow);
-	float aoX = fract(aoY);
-	aoY = floor(aoY) / kTilesPerRow;
+	// round to the nearest integer so float error cannot select the wrong tile
+	float aoId = floor(normalizedAOID * 255.0 + 0.5);
+
+	// tile column and row of this AO ID in the atlas
+	float aoX = mod(aoId, kTilesPerRow) / kTilesPerRow;
+	float aoY = floor(aoId / kTilesPerRow) / kTilesPerRow;
 
 	// map the face from the first to the last texel center of the tile
 	vec2 coord = vec2(aoX, aoY);
