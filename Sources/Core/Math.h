@@ -978,6 +978,13 @@ namespace spades {
 			vec[index] = vec[vec.size() - 1];
 		vec.resize(vec.size() - 1);
 	}
+	
+	/** Converts [0, 1] to an integer in [0, 255], rounding to nearest. */
+	inline int ToFixed8(float v) { return Clamp(static_cast<int>(v * 255.0F + 0.5F), 0, 255); }
+	/** Converts [0, 1] to an 8.8 fixed-point factor in [0, 256], rounding to nearest. */
+	inline int ToFixedFactor8(float v) { return Clamp(static_cast<int>(v * 256.0F + 0.5F), 0, 256); }
+	/** Converts [-1, 1] to an integer in [0, 255], rounding to nearest. */
+	inline int ToFixedSigned8(float v) { return ToFixed8(v * 0.5F + 0.5F); }
 
 	/** Index of the highest set bit of `v`, which must not be zero. */
 	inline int HighestSetBit(std::uint64_t v) {

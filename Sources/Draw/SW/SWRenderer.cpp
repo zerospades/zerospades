@@ -903,16 +903,12 @@ namespace spades {
 			plane.color = drawColorAlphaPremultiplied;
 		}
 
-		static uint32_t ConvertColor32(Vector4 col) {
-			auto convertColor = [](float f) {
-				int i = static_cast<int>(f * 255.0F + 0.5F);
-				return static_cast<uint32_t>(Clamp(i, 0, 255));
-			};
+		static uint32_t ConvertColor32(const Vector4& col) {
 			uint32_t c;
-			c = convertColor(col.x);
-			c |= convertColor(col.y) << 8;
-			c |= convertColor(col.z) << 16;
-			c |= convertColor(col.w) << 24;
+			c = static_cast<uint32_t>(ToFixed8(col.x));
+			c |= static_cast<uint32_t>(ToFixed8(col.y)) << 8;
+			c |= static_cast<uint32_t>(ToFixed8(col.z)) << 16;
+			c |= static_cast<uint32_t>(ToFixed8(col.w)) << 24;
 			return c;
 		}
 

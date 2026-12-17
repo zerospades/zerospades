@@ -64,8 +64,6 @@ namespace spades {
 				disp[i]->Join();
 		}
 
-		static inline PURE int ToFixed8(float v) { return Clamp(static_cast<int>(v * 255.0F + 0.5F), 0, 255); }
-		static inline PURE int ToFixedFactor8(float v) { return Clamp(static_cast<int>(v * 256.0F + 0.5F), 0, 256); }
 		static inline PURE int ToIntClamped(float v, float limit) { return static_cast<int>(Clamp(v, -limit, limit)); }
 
 		/**

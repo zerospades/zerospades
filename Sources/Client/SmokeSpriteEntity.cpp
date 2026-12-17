@@ -102,10 +102,10 @@ namespace spades {
 						float n2 = Fbm(u * 5.5F + 3.0F, v * 5.5F + 3.0F, seed + 999U);
 						float dark = Clamp(Ramp(v * 0.6F - u * 0.25F, -0.1F, 0.6F), 0.0F, 1.0F);
 						float shade = (0.5F + 0.8F * n2) * (1.0F - 0.4F * dark * dark);
-						shade = Clamp(shade * brightness, 0.0F, 1.0F);
+						shade *= brightness;
 
-						uint32_t a = static_cast<uint32_t>(alpha * 255.0F + 0.5F);
-						uint32_t c = static_cast<uint32_t>(shade * 255.0F + 0.5F);
+						uint32_t a = static_cast<uint32_t>(ToFixed8(alpha));
+						uint32_t c = static_cast<uint32_t>(ToFixed8(shade));
 						pixels[x + y * size] = c | (c << 8) | (c << 16) | (a << 24);
 					}
 				}

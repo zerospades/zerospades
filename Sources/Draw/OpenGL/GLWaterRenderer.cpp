@@ -53,18 +53,6 @@ namespace spades {
 		private:
 			uint32_t* bitmap;
 
-			int Encode8bit(float v) {
-				v = (v + 1.0F) * 0.5F * 255.0F;
-				v = floorf(v + 0.5F);
-
-				int i = (int)v;
-				if (i < 0)
-					i = 0;
-				if (i > 255)
-					i = 255;
-				return i;
-			}
-
 			uint32_t MakeBitmapPixel(float dx, float dy, float h) {
 				float x = dx, y = dy, z = 0.04F;
 				float scale = 200.0F;
@@ -73,10 +61,10 @@ namespace spades {
 				z *= scale;
 
 				uint32_t out;
-				out = Encode8bit(z);
-				out |= Encode8bit(y) << 8;
-				out |= Encode8bit(x) << 16;
-				out |= Encode8bit(h * -10.0F) << 24;
+				out = static_cast<uint32_t>(ToFixedSigned8(z));
+				out |= static_cast<uint32_t>(ToFixedSigned8(y)) << 8;
+				out |= static_cast<uint32_t>(ToFixedSigned8(x)) << 16;
+				out |= static_cast<uint32_t>(ToFixedSigned8(h * -10.0F)) << 24;
 				return out;
 			}
 

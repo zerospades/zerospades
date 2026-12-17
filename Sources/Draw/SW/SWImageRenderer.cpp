@@ -955,16 +955,11 @@ namespace spades {
 				if (std::max(std::max(x1, x2), x3) <= 0)
 					return; // viewport cull
 
-				auto convertColor = [](float v) {
-					// 255.0F, not 256.0F here because for solid rendering
-					// this color is directly used
-					int i = static_cast<int>(v * 255.0F + 0.5F);
-					return static_cast<unsigned short>(Clamp(i, 0, 255));
-				};
-				unsigned short mulR = convertColor(v1.color.x);
-				unsigned short mulG = convertColor(v1.color.y);
-				unsigned short mulB = convertColor(v1.color.z);
-				unsigned short mulA = convertColor(v1.color.w);
+				// ToFixed8 and not ToFixedFactor8: for solid rendering this color is used directly
+				unsigned short mulR = static_cast<unsigned short>(ToFixed8(v1.color.x));
+				unsigned short mulG = static_cast<unsigned short>(ToFixed8(v1.color.y));
+				unsigned short mulB = static_cast<unsigned short>(ToFixed8(v1.color.z));
+				unsigned short mulA = static_cast<unsigned short>(ToFixed8(v1.color.w));
 
 				if (mulA == 0 && mulR == 0 && mulG == 0 && mulB == 0)
 					return;
