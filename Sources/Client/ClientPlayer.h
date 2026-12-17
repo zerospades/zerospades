@@ -38,6 +38,9 @@ namespace spades {
 		class IAudioDevice;
 		class SandboxedRenderer;
 
+		/** The audio emitter of a player's sounds, see `IAudioDevice::SetPlayEmitter`. */
+		inline int AudioEmitterOf(Player& p) { return p.GetId() + 1; }
+
 		// TODO: Use `shared_ptr` instead of `RefCountedObject`
 		/** Representation of player which is used by
 		 * drawing/view layer of game client. */
