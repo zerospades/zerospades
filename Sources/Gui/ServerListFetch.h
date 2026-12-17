@@ -45,7 +45,8 @@ namespace spades {
 		 * itself out. Records the status of each (see `GetServerListStatus`).
 		 *
 		 * Blocks until every list has answered or timed out: call from a thread
-		 * that may wait. Throws if no request could be made at all.
+		 * that may wait. Throws if the requests cannot be made or carried on,
+		 * which may be after `arrived` was called for some lists.
 		 *
 		 * With `arrived`, it is called on that thread with each list as soon
 		 * as it is known what it gave, and with its place in `urls`: a slow

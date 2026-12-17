@@ -101,6 +101,8 @@ namespace spades {
 			void OnKeyBound(ui::UIElement& sender);
 			ui::UIElement* CreateItem();
 			ui::UIElement* CreateBasicLabel(const std::string& caption, bool enabled = true);
+			/** Gives the list the rows it does not have yet. */
+			void LayoutRows();
 			void CreatePreview(ui::UIElement* field, ui::EventHandler resetHandler,
 			                   ui::EventHandler randomizeHandler);
 
@@ -158,7 +160,8 @@ namespace spades {
 
 			/**
 			 * Shows the rows added since the layout was finished, under those
-			 * that were there. Only the end of the list can grow this way.
+			 * that were there, and scrolls to them. Only the end of the list
+			 * can grow this way.
 			 */
 			void LayoutAddedRows();
 		};

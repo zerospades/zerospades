@@ -422,13 +422,17 @@ namespace spades {
 				headingNav->list = list;
 			}
 
-			LayoutAddedRows();
+			LayoutRows();
 		}
 
 		void StandardPreferenceLayouter::LayoutAddedRows() {
 			if (!list)
 				return; // `FinishLayout` lays them all out
+			LayoutRows();
+			list->ScrollToEnd();
+		}
 
+		void StandardPreferenceLayouter::LayoutRows() {
 			// Hook every row, including those without help, so that entering a row
 			// without help clears the previous row's text.
 			HeadingNavIndex* nav = headingNav.GetPointerOrNull();

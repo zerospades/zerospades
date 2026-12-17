@@ -39,6 +39,7 @@
 #include <Core/FileManager.h>
 #include <Core/IStream.h>
 #include <Core/Settings.h>
+#include <Core/TMPUtils.h>
 #include <Core/Thread.h>
 #include <Gui/ServerListFetch.h>
 #include <Gui/ServerListMerge.h>
@@ -110,26 +111,19 @@ namespace spades {
 		constexpr auto FAVORITE_PATH = "/favorite_servers.json";
 
 		class MainScreenHelper::ServerListQuery final : public Thread {
-			// Copied on the UI thread when the query is made: the UI changes the
-			// favorites and the settings while the query runs.
-			const std::unordered_set<std::string> favorites;
-			std::vector<std::string> urls;
+			// Read on the UI thread when the query is made: the UI changes the
+			// settings while the query runs.
+			const std::vector<std::string> urls = GetServerListUrls();
 
-			void ReturnResult(std::unique_ptr<MainScreenServerList> &&list) {
-				resultCell.store(std::move(list));
-			}
-
-			/** The servers of `lists` merged, as the server browser shows them. */
+			/** The servers of `lists` merged, as the server browser shows them,
+			 *  but for the favorites, which are the UI thread's to tell. */
 			std::unique_ptr<MainScreenServerList>
 			Merge(const std::vector<Json::Value>& lists) const {
 				auto resp = stmp::make_unique<MainScreenServerList>();
 				for (const Json::Value& obj : MergeServerLists(lists)) {
 					std::unique_ptr<ServerItem> srv{ServerItem::Create(obj)};
 					if (srv) {
-						resp->list.emplace_back(
-						  new MainScreenServerItem(srv.get(),
-						                           favorites.count(srv->GetAddress()) >= 1),
-						  false);
+						resp->list.emplace_back(new MainScreenServerItem(srv.get(), false), false);
 					}
 				}
 				return resp;
@@ -143,30 +137,27 @@ namespace spades {
 			 */
 			stmp::atomic_unique_ptr<MainScreenServerList> resultCell;
 
-			explicit ServerListQuery(const std::unordered_set<std::string>& favorites)
-			    : favorites{favorites}, urls{GetServerListUrls()} {}
-
 			void Run() override {
-				try {
-					// Each list is shown as soon as it answers, merged with those
-					// that answered before it, so that a slow one holds up
-					// nothing but its own servers. They are kept by their place
-					// in `urls`, whichever comes first, as earlier lists win
-					// where lists disagree.
-					std::map<std::size_t, Json::Value> arrived;
-					const auto answered = [&arrived] {
-						std::vector<Json::Value> lists;
-						for (const auto& list : arrived)
-							lists.push_back(list.second);
-						return lists;
-					};
+				// Each list is shown as soon as it answers, merged with those
+				// that answered before it, so that a slow one holds up nothing
+				// but its own servers. They are kept by their place in `urls`,
+				// whichever comes first, as earlier lists win where lists
+				// disagree.
+				std::map<std::size_t, Json::Value> arrived;
+				const auto answered = [&arrived] {
+					std::vector<Json::Value> lists;
+					for (const auto& list : arrived)
+						lists.push_back(list.second);
+					return lists;
+				};
 
-					std::string firstError;
+				std::string error;
+				try {
 					DownloadServerLists(
 					  urls, [&](std::size_t index, const ServerListDownload& download) {
 						  if (!download.error.empty()) {
-							  if (firstError.empty())
-								  firstError = download.error;
+							  if (error.empty())
+								  error = download.error;
 							  return;
 						  }
 						  arrived[index] = download.servers;
@@ -177,27 +168,26 @@ namespace spades {
 						  resp->complete = false;
 						  resultCell.store(std::move(resp));
 					  });
-
-					// Fail only if nothing answered.
-					const std::vector<Json::Value> lists = answered();
-					if (lists.empty())
-						SPRaise("%s", firstError.c_str());
-
-					auto resp = Merge(lists);
-					SPLog("Server lists merged: %u of %u answered, %u servers",
-					      static_cast<unsigned>(lists.size()),
-					      static_cast<unsigned>(urls.size()),
-					      static_cast<unsigned>(resp->list.size()));
-					ReturnResult(std::move(resp));
-				} catch (std::exception &ex) {
-					auto lst = stmp::make_unique<MainScreenServerList>();
-					lst->message = ex.what();
-					ReturnResult(std::move(lst));
+				} catch (std::exception& ex) {
+					error = ex.what();
 				} catch (...) {
-					auto lst = stmp::make_unique<MainScreenServerList>();
-					lst->message = "Unknown error.";
-					ReturnResult(std::move(lst));
+					error = "Unknown error.";
 				}
+
+				// What answered is kept whatever went wrong after it: the query
+				// fails only if nothing did.
+				std::unique_ptr<MainScreenServerList> resp;
+				try {
+					resp = Merge(answered());
+				} catch (...) {
+					resp = stmp::make_unique<MainScreenServerList>();
+				}
+				SPLog("Server lists merged: %u of %u answered, %u servers",
+				      static_cast<unsigned>(arrived.size()), static_cast<unsigned>(urls.size()),
+				      static_cast<unsigned>(resp->list.size()));
+				if (arrived.empty())
+					resp->message = error;
+				resultCell.store(std::move(resp));
 			}
 		};
 
@@ -331,6 +321,11 @@ namespace spades {
 			auto newResult = query ? query->resultCell.take() : nullptr;
 			if (newResult) {
 				result = std::move(newResult);
+				// The query does not know the favorites, which may change while
+				// it runs.
+				for (const auto& item : result->list)
+					item->SetFavorite(favorites.count(item->GetAddress()) >= 1);
+
 				// Lists still being downloaded will give another result.
 				if (result->complete) {
 					query->MarkForAutoDeletion();
@@ -371,7 +366,7 @@ namespace spades {
 			lanDiscovery->Scan();
 			lanMerged.clear();
 
-			query = new ServerListQuery(favorites);
+			query = new ServerListQuery();
 			query->Start();
 		}
 

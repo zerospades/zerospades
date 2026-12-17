@@ -642,8 +642,6 @@ namespace spades {
 		}
 
 		void MainScreenMainMenu::LoadServerList() {
-			if (loading)
-				return;
 			loaded = false;
 			loading = true;
 			serverList->SetModel(Handle<ListViewModel>::New().GetPointerOrNull()); // empty
