@@ -456,8 +456,13 @@ namespace spades {
 
 				int maxDepth = map->GroundDepth();
 
+				// maximum ray length (in steps) used to find the block cursor cell.
+				const int maxCursorSteps = 12;
+
 				GameMap::RayCastResult mapResult;
-				mapResult = map->CastRay2(muzzle, dir, 12);
+				mapResult = map->CastRay2(muzzle, dir, maxCursorSteps);
+
+				auto cursorCell = [&]() { return mapResult.hitBlock + mapResult.normal; };
 
 				canPending = false;
 				if (blockCursorDragging) {
@@ -470,15 +475,15 @@ namespace spades {
 				}
 
 				if (mapResult.hit
-					&& InBuildRange(mapResult.hitBlock + mapResult.normal)
-					&& !OverlapsWithBlock(mapResult.hitBlock + mapResult.normal)
+					&& InBuildRange(cursorCell())
+					&& !OverlapsWithBlock(cursorCell())
 					&& map->IsValidMapCoord(mapResult.hitBlock.x, mapResult.hitBlock.y, mapResult.hitBlock.z)
-					&& (mapResult.hitBlock + mapResult.normal).z >= 0
-					&& (mapResult.hitBlock + mapResult.normal).z < maxDepth
+					&& cursorCell().z >= 0
+					&& cursorCell().z < maxDepth
 					&& !pendingPlaceBlock) {
 					// Building is possible, and there's no delayed block placement.
 					blockCursorActive = true;
-					blockCursorPos = mapResult.hitBlock + mapResult.normal;
+					blockCursorPos = cursorCell();
 				} else if (pendingPlaceBlock) {
 					// Delayed Placement: When player attempts to place a block
 					// while jumping and placing block is currently impossible
@@ -488,7 +493,7 @@ namespace spades {
 						// player is no longer airborne, or doesn't have a block to place.
 						pendingPlaceBlock = false;
 						lastSingleBlockBuildSeqDone = true;
-					} else if (InBuildRange(mapResult.hitBlock + mapResult.normal)
+					} else if (InBuildRange(cursorCell())
 						&& !OverlapsWithBlock(pendingPlaceBlockPos)
 						&& map->IsValidMapCoord(pendingPlaceBlockPos.x, pendingPlaceBlockPos.y, pendingPlaceBlockPos.z)
 						&& pendingPlaceBlockPos.z < maxDepth) {
@@ -505,30 +510,21 @@ namespace spades {
 					// when the only reason making placement impossible
 					// is that block to be placed overlaps with the player's hitbox.
 					canPending = mapResult.hit
-						&& InBuildRange(mapResult.hitBlock + mapResult.normal)
+						&& InBuildRange(cursorCell())
 						&& map->IsValidMapCoord(mapResult.hitBlock.x, mapResult.hitBlock.y, mapResult.hitBlock.z)
-						&& (mapResult.hitBlock + mapResult.normal).z >= 0
-						&& (mapResult.hitBlock + mapResult.normal).z < maxDepth;
+						&& cursorCell().z >= 0
+						&& cursorCell().z < maxDepth;
 					blockCursorActive = false;
 
-					// Walk the ray in/out to find the nearest buildable cell, but
-					// never adopt a missed cast: CastRay2 with a too-short ray (down
-					// to 0 steps when the target is right at the feet) returns hit ==
-					// false, and using its hitBlock would corrupt blockCursorPos.
-					int dist = 11;
-					for (; (dist >= 1) && InBuildRange(mapResult.hitBlock + mapResult.normal); dist--) {
-						GameMap::RayCastResult r = map->CastRay2(muzzle, dir, dist);
-						if (!r.hit)
-							break;
-						mapResult = r;
-					}
-					for (; (dist >= 1) && (dist < 12) && InBuildRange(mapResult.hitBlock + mapResult.normal); dist++) {
-						GameMap::RayCastResult r = map->CastRay2(muzzle, dir, dist);
-						if (!r.hit)
-							break;
-						mapResult = r;
-					}
-					blockCursorPos = mapResult.hitBlock + mapResult.normal;
+					// The targeted cell is not buildable, so re-cast the ray with different
+					// lengths to end up next to the edge of the build range. A missed cast is
+					// fine here: its hitBlock + normal is the last cell traversed by the ray.
+					int steps = maxCursorSteps - 1;
+					for (; steps >= 1 && !InBuildRange(cursorCell()); steps--)
+						mapResult = map->CastRay2(muzzle, dir, steps);
+					for (; steps >= 1 && steps < maxCursorSteps && InBuildRange(cursorCell()); steps++)
+						mapResult = map->CastRay2(muzzle, dir, steps);
+					blockCursorPos = cursorCell();
 				}
 			} else if (tool == ToolBlock) {
 				if (weapInput.primary && world.GetTime() > nextBlockTime)
