@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -51,11 +52,16 @@ namespace spades {
 		 * With `arrived`, it is called on that thread with each list as soon
 		 * as it is known what it gave, and with its place in `urls`: a slow
 		 * list does not keep the others from being used meanwhile.
+		 *
+		 * With `stop`, the download ends shortly after it is set, by any
+		 * thread: the lists not yet known are dropped, with no status recorded
+		 * and no call of `arrived`, and are left empty in what is returned.
 		 */
 		std::vector<ServerListDownload>
 		DownloadServerLists(const std::vector<std::string>& urls,
 		                    const std::function<void(std::size_t, const ServerListDownload&)>&
-		                      arrived = nullptr);
+		                      arrived = nullptr,
+		                    const std::atomic<bool>* stop = nullptr);
 
 		/**
 		 * Downloads the server list at `url` in the background, only to record

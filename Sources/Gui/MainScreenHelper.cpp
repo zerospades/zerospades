@@ -21,6 +21,7 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -114,6 +115,7 @@ namespace spades {
 			// Read on the UI thread when the query is made: the UI changes the
 			// settings while the query runs.
 			const std::vector<std::string> urls = GetServerListUrls();
+			std::atomic<bool> givenUp{false};
 
 			/** The servers of `lists` merged, as the server browser shows them,
 			 *  but for the favorites, which are the UI thread's to tell. */
@@ -136,6 +138,13 @@ namespace spades {
 			 * end all the same, is not taken for the new one.
 			 */
 			stmp::atomic_unique_ptr<MainScreenServerList> resultCell;
+
+			/** Ends the download and leaves the query to delete itself: nothing
+			 *  it found is wanted any more. */
+			void GiveUp() {
+				givenUp = true;
+				MarkForAutoDeletion();
+			}
 
 			void Run() override {
 				// Each list is shown as soon as it answers, merged with those
@@ -167,12 +176,16 @@ namespace spades {
 							  return;
 						  resp->complete = false;
 						  resultCell.store(std::move(resp));
-					  });
+					  },
+					  &givenUp);
 				} catch (std::exception& ex) {
 					error = ex.what();
 				} catch (...) {
 					error = "Unknown error.";
 				}
+
+				if (givenUp)
+					return;
 
 				// What answered is kept whatever went wrong after it: the query
 				// fails only if nothing did.
@@ -198,9 +211,8 @@ namespace spades {
 
 		MainScreenHelper::~MainScreenHelper() {
 			SPADES_MARK_FUNCTION();
-			if (query) {
-				query->MarkForAutoDeletion();
-			}
+			if (query)
+				query->GiveUp();
 		}
 
 		void MainScreenHelper::Update() {
@@ -352,10 +364,9 @@ namespace spades {
 		}
 
 		void MainScreenHelper::StartQuery() {
-			// A query still waiting for a slow list is given up: it runs to its
-			// end on its own, and what it finds is no longer taken.
+			// A query still waiting for a slow list is given up.
 			if (query)
-				query->MarkForAutoDeletion();
+				query->GiveUp();
 			result.reset();
 
 			if (pingTester)

@@ -88,9 +88,10 @@ namespace spades {
 			}
 
 			/** Downloads every source, and calls `finished` with each as soon as
-			 *  its transfer ends, well or not. */
+			 *  its transfer ends, well or not. Gives up once `stop` is set. */
 			void FetchAll(std::vector<std::unique_ptr<Source>>& sources,
-			              const std::function<void(Source&)>& finished) {
+			              const std::function<void(Source&)>& finished,
+			              const std::atomic<bool>* stop) {
 				MultiGuard guard;
 				guard.multi.reset(curl_multi_init());
 				CURLM* multi = guard.multi.get();
@@ -144,11 +145,12 @@ namespace spades {
 					}
 
 					if (running) {
-						mc = curl_multi_wait(multi, nullptr, 0, 1000, nullptr);
+						// Short, so that `stop` is seen soon.
+						mc = curl_multi_wait(multi, nullptr, 0, 100, nullptr);
 						if (mc != CURLM_OK)
 							SPRaise("HTTP request error (%s).", curl_multi_strerror(mc));
 					}
-				} while (running);
+				} while (running && !(stop && *stop));
 			}
 
 			void Record(const std::string& url, ServerListStatus::State state, int servers = 0) {
@@ -225,7 +227,8 @@ namespace spades {
 
 		std::vector<ServerListDownload>
 		DownloadServerLists(const std::vector<std::string>& urls,
-		                    const std::function<void(std::size_t, const ServerListDownload&)>& arrived) {
+		                    const std::function<void(std::size_t, const ServerListDownload&)>& arrived,
+		                    const std::atomic<bool>* stop) {
 			std::vector<std::unique_ptr<Source>> sources;
 			for (const std::string& url : urls) {
 				sources.emplace_back(new Source());
@@ -243,7 +246,7 @@ namespace spades {
 			};
 
 			try {
-				FetchAll(sources, read);
+				FetchAll(sources, read, stop);
 			} catch (...) {
 				for (const auto& source : sources) {
 					if (!source->done)
@@ -251,6 +254,9 @@ namespace spades {
 				}
 				throw;
 			}
+
+			if (stop && *stop)
+				return downloads;
 
 			// A transfer that never ended gave nothing.
 			for (auto& source : sources) {
