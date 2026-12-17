@@ -174,6 +174,9 @@ namespace al {
 	LPALCCAPTURESTOP qalcCaptureStop;
 	LPALCCAPTURESAMPLES qalcCaptureSamples;
 
+	DeferUpdatesProc qalDeferUpdatesSOFT = NULL;
+	DeferUpdatesProc qalProcessUpdatesSOFT = NULL;
+
 	static spades::DynamicLibrary *alLibrary = NULL;
 
 	static void *GPA(const char *str) {
@@ -268,6 +271,22 @@ namespace al {
 		} else {
 			SPRaise("Extension not found: '%s'", ALC_EXT_EFX_NAME);
 		}
+	}
+
+	bool InitDeferredUpdates(void) {
+		qalDeferUpdatesSOFT = NULL;
+		qalProcessUpdatesSOFT = NULL;
+		if (!qalIsExtensionPresent("AL_SOFT_deferred_updates"))
+			return false;
+		// Through alGetProcAddress, which both the built-in and a loaded library have.
+		*(void **)(&qalDeferUpdatesSOFT) = qalGetProcAddress("alDeferUpdatesSOFT");
+		*(void **)(&qalProcessUpdatesSOFT) = qalGetProcAddress("alProcessUpdatesSOFT");
+		if (!qalDeferUpdatesSOFT || !qalProcessUpdatesSOFT) {
+			qalDeferUpdatesSOFT = NULL;
+			qalProcessUpdatesSOFT = NULL;
+			return false;
+		}
+		return true;
 	}
 
 	void Link(void) {
