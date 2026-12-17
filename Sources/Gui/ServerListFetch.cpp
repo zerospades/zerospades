@@ -158,26 +158,6 @@ namespace spades {
 				SetServerListStatus(url, status);
 			}
 
-			/** Downloads one list for its status alone, then is done with. */
-			class Check final : public Thread {
-				const std::string url;
-
-			public:
-				explicit Check(std::string url) : url(std::move(url)) {}
-
-				void Run() override {
-					try {
-						DownloadServerLists({url});
-					} catch (const std::exception& ex) {
-						// The download records the status before it throws.
-						SPLog("[!] Server list %s could not be checked: %s", url.c_str(),
-						      ex.what());
-					}
-				}
-			};
-		} // namespace
-
-		namespace {
 			/** What `source` gave, once its transfer has ended or been given
 			 *  up, with its status recorded. */
 			ServerListDownload Read(const Source& source) {
@@ -223,6 +203,24 @@ namespace spades {
 				}
 				return download;
 			}
+
+			/** Downloads one list for its status alone, then is done with. */
+			class Check final : public Thread {
+				const std::string url;
+
+			public:
+				explicit Check(std::string url) : url(std::move(url)) {}
+
+				void Run() override {
+					try {
+						DownloadServerLists({url});
+					} catch (const std::exception& ex) {
+						// The download records the status before it throws.
+						SPLog("[!] Server list %s could not be checked: %s", url.c_str(),
+						      ex.what());
+					}
+				}
+			};
 		} // namespace
 
 		std::vector<ServerListDownload>

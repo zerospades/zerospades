@@ -142,10 +142,6 @@ namespace spades {
 			                       bool enabled = true);
 			void AddButtonField(const std::string& caption, const std::string& btnCaption,
 			                    ui::EventHandler handler, bool enabled = true);
-			/** A button row whose button caption is asked anew each frame. */
-			void AddButtonField(const std::string& caption,
-			                    std::function<std::string()> btnCaption,
-			                    std::function<void()> action);
 			void AddTargetPreview();
 			void AddScopePreview();
 

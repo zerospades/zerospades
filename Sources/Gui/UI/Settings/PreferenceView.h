@@ -162,9 +162,7 @@ namespace spades {
 			Handle<StandardPreferenceLayouter> layouter;
 			ui::UIElement* modalOwner; // weak; modal dialogs disable and cover it
 
-			// The lists that have a row, which stays when its list is removed.
-			std::vector<std::string> serverListRows;
-			void AddServerListRow(const std::string& url, bool builtIn);
+			void AddServerListRow(const std::string& url);
 			void OnAddServerListPressed();
 			void OnServerListPromptClosed(ui::UIElement& sender);
 

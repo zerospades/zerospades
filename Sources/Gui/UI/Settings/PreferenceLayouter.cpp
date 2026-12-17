@@ -270,36 +270,6 @@ namespace spades {
 			               {1, -1, 0}, enabled);
 		}
 
-		namespace {
-			/** A button whose caption follows what it would do now. */
-			class LiveCaptionButton : public SimpleButton {
-				std::function<std::string()> captionNow;
-
-			public:
-				LiveCaptionButton(UIManager* manager, std::function<std::string()> captionNow)
-				    : SimpleButton(manager), captionNow(std::move(captionNow)) {
-					caption = this->captionNow();
-				}
-
-				void Render() override {
-					caption = captionNow();
-					SimpleButton::Render();
-				}
-			};
-		} // namespace
-
-		void StandardPreferenceLayouter::AddButtonField(const std::string& caption,
-		                                                std::function<std::string()> btnCaption,
-		                                                std::function<void()> action) {
-			UIElement* container = CreateBasicLabel(caption);
-
-			Handle<LiveCaptionButton> button =
-			    Handle<LiveCaptionButton>::New(&parent->GetManager(), std::move(btnCaption));
-			button->SetBounds(AABB2(fieldX, 4.0F, fieldWidth, 24.0F));
-			button->activated = [action](UIElement&) { action(); };
-			container->AddChild(button.GetPointerOrNull());
-		}
-
 		void StandardPreferenceLayouter::AddButtonField(const std::string& caption,
 		                                                const std::string& btnCaption,
 		                                                EventHandler handler, bool enabled) {

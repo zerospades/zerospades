@@ -26,16 +26,6 @@
 namespace spades {
 	namespace gui {
 		/**
-		 * A server list the client downloads: where from, and whether it is one
-		 * this version is built with. Those are always downloaded and cannot be
-		 * removed; the others are the player's own, added and removed in Setup.
-		 */
-		struct ServerListEntry {
-			std::string url;
-			bool builtIn;
-		};
-
-		/**
 		 * Whether `url` can be a server list's: `http://` or `https://` and a
 		 * host, with no space in it, as spaces part the lists of the setting.
 		 */
@@ -43,32 +33,30 @@ namespace spades {
 
 		/**
 		 * Whether two URLs are the same server list's: the same host, whatever
-		 * its case, and the same path after it, over `http` or `https` and with
-		 * or without a slash at the end. A list is known once, by the first URL
-		 * it was given with.
+		 * its case, and the same path, over `http` or `https` and with or
+		 * without a slash at the end.
 		 */
 		bool SameServerList(const std::string& a, const std::string& b);
 
-		/**
-		 * The host of a server list's URL, and its port if it names one: what a
-		 * list is shown as where the whole URL would not fit.
-		 */
+		/** The host of a server list's URL, and its port if it names one. */
 		std::string ServerListHost(const std::string& url);
 
 		/**
-		 * Every server list downloaded: the built-in ones, then the player's
-		 * own, those of `cl_zsServerLists`. Read and written on the UI thread.
+		 * Whether `url` is a list the game is built with. Those are always
+		 * downloaded and cannot be removed; the others are the player's own,
+		 * those of `cl_zsServerLists`.
 		 */
-		std::vector<ServerListEntry> GetServerLists();
-		/** Their URLs, in the same order. */
-		std::vector<std::string> GetServerListUrls();
+		bool IsBuiltInServerList(const std::string& url);
+
 		/**
-		 * Adds the list at `url` to the player's own. False, with nothing
-		 * changed, if `url` is no server list's or the list is there already,
-		 * built in or the player's.
+		 * Every server list downloaded, in the order they are merged in: the
+		 * built-in ones, then the player's own. For the UI thread, as are
+		 * `AddServerList` and `RemoveServerList`.
 		 */
+		std::vector<std::string> GetServerListUrls();
+		/** Adds the player a list; false if `url` is no list's or is there already. */
 		bool AddServerList(const std::string& url);
-		/** Removes the list at `url` from the player's own; nothing if it is not one. */
+		/** Removes one of the player's lists; nothing if `url` is not one. */
 		void RemoveServerList(const std::string& url);
 
 		/** Whether a server list works, as its last download found. */
@@ -88,6 +76,5 @@ namespace spades {
 		ServerListStatus GetServerListStatus(const std::string& url);
 		/** Records it, as whoever downloads a list does. Safe to call from any thread. */
 		void SetServerListStatus(const std::string& url, const ServerListStatus& status);
-
 	} // namespace gui
 } // namespace spades

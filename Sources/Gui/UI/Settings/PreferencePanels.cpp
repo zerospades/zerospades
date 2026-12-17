@@ -584,70 +584,43 @@ namespace spades {
 			              "highest wins. Point at a list to see here what its last download "
 			              "gave. The lists that come with the game are always used; those you "
 			              "add can be removed."));
-			for (const ServerListEntry& list : GetServerLists())
-				AddServerListRow(list.url, list.builtIn);
+			for (const std::string& url : GetServerListUrls())
+				AddServerListRow(url);
 
 			l.FinishLayout();
 		}
 
-		namespace {
-			/** Whether the player's own lists hold the one at `url`: a row stays
-			 *  when its list is removed, so that it can be added back. */
-			bool IsOwnServerList(const std::string& url) {
-				for (const ServerListEntry& list : GetServerLists()) {
-					if (list.url == url)
-						return !list.builtIn;
-				}
-				return false;
-			}
-		} // namespace
-
-		void MiscOptionsPanel::AddServerListRow(const std::string& url, bool builtIn) {
-			serverListRows.push_back(url);
-
-			// Whether the list is there is read anew each time, as nothing here
-			// is the only one to change it.
-			const auto isThere = [url, builtIn] { return builtIn || IsOwnServerList(url); };
-			if (builtIn) {
+		void MiscOptionsPanel::AddServerListRow(const std::string& url) {
+			if (IsBuiltInServerList(url)) {
 				layouter->AddButtonField(ServerListHost(url), _Tr("Preferences", "Built-in"),
 				                         nullptr, false);
 			} else {
-				layouter->AddButtonField(
-				  ServerListHost(url),
-				  [url] {
-					  return IsOwnServerList(url) ? _Tr("Preferences", "Remove")
-					                              : _Tr("Preferences", "Add Back");
-				  },
-				  [url] {
-					  if (IsOwnServerList(url))
-						  RemoveServerList(url);
-					  else if (AddServerList(url))
-						  CheckServerList(url);
-				  });
+				// The row stays, with its button spent: only the end of the
+				// rows can change.
+				layouter->AddButtonField(ServerListHost(url), _Tr("Preferences", "Remove"),
+				                         [url](UIElement& sender) {
+					                         RemoveServerList(url);
+					                         sender.enable = false;
+					                         static_cast<ui::ButtonBase&>(sender).caption =
+					                           _Tr("Preferences", "Removed");
+				                         });
 			}
 			// How the list works, as its last download found, when the row is entered.
-			layouter->AddHelp([url, builtIn, isThere] {
+			layouter->AddHelp([url] {
 				using State = ServerListStatus::State;
-				if (!isThere())
-					return url + "\n" + _Tr("Preferences", "Removed");
 				const ServerListStatus status = GetServerListStatus(url);
-				std::string words;
 				switch (status.state) {
-					case State::Checking: words = _Tr("Preferences", "Checking..."); break;
+					case State::Checking: return url + "\n" + _Tr("Preferences", "Checking...");
 					case State::Working:
-						words = _TrN("Preferences", "{0} server", "{0} servers", status.servers,
-						             status.servers);
-						break;
-					case State::Unreachable: words = _Tr("Preferences", "No answer"); break;
-					case State::Invalid: words = _Tr("Preferences", "Not a server list"); break;
+						return url + "\n" +
+						       _TrN("Preferences", "{0} server", "{0} servers", status.servers,
+						            status.servers);
+					case State::Unreachable: return url + "\n" + _Tr("Preferences", "No answer");
+					case State::Invalid:
+						return url + "\n" + _Tr("Preferences", "Not a server list");
 					case State::Unknown: break;
 				}
-				std::string text = url;
-				if (builtIn)
-					text += "\n" + _Tr("Preferences", "Comes with the game");
-				if (!words.empty())
-					text += "\n" + words;
-				return text;
+				return url;
 			});
 		}
 
@@ -661,9 +634,9 @@ namespace spades {
 				if (!IsServerListUrl(url))
 					return _Tr("Preferences", "Enter an address starting with http:// or https://");
 				// The same list over http and https is one list.
-				for (const ServerListEntry& list : GetServerLists()) {
-					if (SameServerList(list.url, url))
-						return _Tr("Preferences", "This list is already here: {0}", list.url);
+				for (const std::string& list : GetServerListUrls()) {
+					if (SameServerList(list, url))
+						return _Tr("Preferences", "This list is already here: {0}", list);
 				}
 				return std::string();
 			};
@@ -679,17 +652,9 @@ namespace spades {
 				return;
 
 			const std::string url = TrimSpaces(prompt->GetText());
-			// A list removed here still has its row: it goes back to it.
-			for (const std::string& row : serverListRows) {
-				if (SameServerList(row, url)) {
-					if (AddServerList(row))
-						CheckServerList(row);
-					return;
-				}
-			}
 			if (!AddServerList(url))
 				return;
-			AddServerListRow(url, false);
+			AddServerListRow(url);
 			layouter->LayoutAddedRows();
 			CheckServerList(url);
 		}
