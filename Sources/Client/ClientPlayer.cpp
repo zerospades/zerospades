@@ -452,6 +452,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::Update(float dt) {
+			AudioEmitterScope emitter(client.GetAudioDevice(), AudioEmitterOf(player));
 			time += dt;
 
 			{
@@ -1780,6 +1781,7 @@ namespace spades {
 			}
 
 			{
+				AudioEmitterScope emitter(client.GetAudioDevice(), AudioEmitterOf(p));
 				ScriptIWeaponSkin interface(skin);
 				interface.WeaponFired();
 			}
@@ -1892,6 +1894,7 @@ namespace spades {
 					~TagScope() { dev.SetPlayTag(0); }
 				} scope{audioDevice};
 				audioDevice.SetPlayTag(reloadSoundTag);
+				AudioEmitterScope emitter(audioDevice, AudioEmitterOf(player));
 
 				ScriptIWeaponSkin interface(skin);
 				interface.ReloadingWeapon();
@@ -1907,8 +1910,10 @@ namespace spades {
 			// that does not know about aborts has them faded out.
 			bool stopSounds = true;
 			ScriptIWeaponSkin4 interface(skin);
-			if (interface.ImplementsInterface())
+			if (interface.ImplementsInterface()) {
+				AudioEmitterScope emitter(client.GetAudioDevice(), AudioEmitterOf(player));
 				stopSounds = interface.ReloadAborted(progress);
+			}
 
 			if (stopSounds)
 				client.GetAudioDevice().StopTagged(reloadSoundTag);
@@ -1919,6 +1924,7 @@ namespace spades {
 			asIScriptObject* skin = ShouldRenderInThirdPersonView() ? weaponSkin : weaponViewSkin;
 
 			{
+				AudioEmitterScope emitter(client.GetAudioDevice(), AudioEmitterOf(player));
 				ScriptIWeaponSkin interface(skin);
 				interface.ReloadedWeapon();
 			}
