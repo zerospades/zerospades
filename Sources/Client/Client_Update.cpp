@@ -354,19 +354,19 @@ namespace spades {
 				class CorpseUpdateDispatch : public ConcurrentDispatch {
 					Client& client;
 					float dt;
+					float worldTime;
 
 				public:
-					CorpseUpdateDispatch(Client& c, float dt) : client{c}, dt{dt} {}
+					CorpseUpdateDispatch(Client& c, float dt, float worldTime)
+						: client{c}, dt{dt}, worldTime{worldTime} {}
 					void Run() override {
-						for (const auto& c : client.corpses) {
-							for (int i = 0; i < 4; i++)
-								c->Update(dt / 4.0F);
-						}
+						for (const auto& c : client.corpses)
+							c->Update(dt, worldTime);
 					}
 				};
 
 				// run corpse update concurrently while the main thread processes other entities
-				CorpseUpdateDispatch corpseDispatch{*this, gameplayDt};
+				CorpseUpdateDispatch corpseDispatch{*this, gameplayDt, GetTime()};
 				corpseDispatch.Start();
 
 				// local entities should be done in the client thread
@@ -1201,13 +1201,13 @@ namespace spades {
 					break;
 				default: break;
 			}
-			
+
 			if (!modelName)
 				return;
 
 			Handle<IModel> model = renderer->RegisterModel(modelName);
 			Handle<IAudioChunk> bounce = audioDevice->RegisterSound("Sounds/Misc/BlockBounce.opus");
-			
+
 			// derive the scale from the model's size so every model ends up the same size
 			const AABB3 bounds = model->GetBoundingBox();
 			const Vector3 modelSize = bounds.max - bounds.min;
@@ -1228,7 +1228,7 @@ namespace spades {
 			vel.x += (SampleRandomFloat() - SampleRandomFloat()) * 2.0F;
 			vel.y += (SampleRandomFloat() - SampleRandomFloat()) * 2.0F;
 			vel.z -= 2.0F + SampleRandomFloat() * 2.0F;
-			
+
 			const Vector3 color = ConvertColorRGB(p.GetColor());
 
 			float lifetime = std::max((float)cg_throwWeaponLifetime, 0.1F);
@@ -1236,7 +1236,7 @@ namespace spades {
 			auto ent = stmp::make_unique<GunDebris>(*this, model, mat, vel, params);
 			AddLocalEntity(std::move(ent));
 		}
-		
+
 		void Client::PlayerKilledPlayer(spades::client::Player& killer,
 			spades::client::Player& victim, KillType kt) {
 
@@ -1508,9 +1508,11 @@ namespace spades {
 						}
 					}
 
-					// add extra head impulse if its a headshot or melee kill
-					if (kt == KillTypeHeadshot || kt == KillTypeMelee)
-						corp->AddHeadImpulse(dir * 4.0F);
+					// add extra head impulse and spin if its a headshot or melee kill
+					if (kt == KillTypeHeadshot)
+						corp->AddHeadImpulse(dir * 4.0F, 1.0F);
+					else if (kt == KillTypeMelee)
+						corp->AddHeadImpulse(dir * 4.0F, 0.35F);
 
 					if (!victim.IsLocalPlayer() && cg_corpseDisableGravity) {
 						dir *= 2.0F;

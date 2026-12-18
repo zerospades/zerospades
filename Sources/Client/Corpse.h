@@ -20,6 +20,9 @@
 
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include <Core/Math.h>
 
 namespace spades {
@@ -36,28 +39,27 @@ namespace spades {
 				Torso2,
 				Torso3,
 				Torso4,
-
 				Arm1, // Torso1
 				Arm2, // Torso2
 				Leg1, // Torso3
 				Leg2, // Torso4
-
 				Head,
-
 				NodeCount
 			};
 
 			struct Node {
-				Vector3 pos, vel;
-				Vector3 lastPos;
-				Vector3 lastForce;
+				Vector3 pos;
+				Vector3 prev;
+				float radius;
+				float invMass;
 			};
 
-			struct Edge {
-				NodeType node1, node2;
-				Vector3 lastVelDiff;
-				Vector3 velDiff;
-				Edge() { node1 = node2 = NodeCount; }
+			struct Constraint {
+				NodeType a, b;
+				float rest;
+				float stiffness;
+				// Only pushes the nodes apart when they are closer than `rest`.
+				bool minOnly;
 			};
 
 			IRenderer& renderer;
@@ -70,20 +72,34 @@ namespace spades {
 			bool isChristmasOn;
 
 			Node nodes[NodeCount];
-			Edge edges[8];
+			std::vector<Constraint> constraints;
+
+			/** Time that has not been simulated yet. */
+			float timeAccum;
+
+			/**
+			 * Extra rotation of the head around the neck (rotation vector, world
+			 * space) and its angular velocity. It makes the head snap when hit.
+			 */
+			Vector3 headSpin;
+			Vector3 headSpinVel;
 
 			void SetNode(NodeType n, Vector3);
 			void SetNode(NodeType n, Vector4);
 
-			void Spring(NodeType n1, NodeType n2, float distance, float dt);
-			void Spring(NodeType n1a, NodeType n1b, NodeType n2, float distance, float dt);
-			void AngleSpring(NodeType base, NodeType a, NodeType b,
-				float minDot, float maxDot, float dt);
-			void AngleSpring(NodeType a, NodeType b, Vector3 dir,
-				float minDot, float maxDot, float dt);
-			void AngularMomentum(int eId, NodeType a, NodeType b);
-			void ApplyConstraint(float dt);
-			void LineCollision(NodeType a, NodeType b, float dt);
+			void AddBone(NodeType a, NodeType b);
+			void AddLimit(NodeType a, NodeType b, float minDistance);
+			void AddVelocity(NodeType n, const Vector3& v);
+
+			void SolveDistance(const Constraint& c);
+			void SolveNeck();
+			void SolveConstraints();
+
+			void CollideNode(Node& n);
+			void CollideEdge(const Constraint& c);
+
+			/** Advance one fixed step. `worldTime` is the shared clock at the start of the step. */
+			void Step(float worldTime);
 
 		public:
 			/**
@@ -97,7 +113,13 @@ namespace spades {
 			Corpse(IRenderer& renderer, GameMap& map, Player& p, bool isChristmasOn);
 			~Corpse();
 
-			void Update(float dt);
+			/**
+			 * Advance the simulation.
+			 *
+			 * @param dt The time to simulate.
+			 * @param worldTime A clock shared by all corpses.
+			 */
+			void Update(float dt, float worldTime);
 
 			int GetPlayerId() { return playerId; }
 
@@ -106,8 +128,13 @@ namespace spades {
 			Vector3 GetCenter();
 			bool IsVisibleFrom(Vector3 eye);
 
-			void AddHeadImpulse(Vector3);
-			void AddImpulse(Vector3);
+			/**
+			 * Hit the head with the velocity `v`. The shoulders are dragged along.
+			 * `spin` scales how hard the head snaps around the neck (0 for none,
+			 * 1 for a headshot).
+			 */
+			void AddHeadImpulse(const Vector3&, float spin = 0.0F);
+			void AddImpulse(const Vector3&);
 		};
 	} // namespace client
 } // namespace spades
