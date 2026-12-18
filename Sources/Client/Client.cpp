@@ -193,20 +193,25 @@ namespace spades {
 					return ConvertColorRGB(world->GetTeamColor(teamId));
 				}
 				std::string GetPlayerHeadModelPath(int teamId, WeaponType weapon) override {
-					// Same choice as ClientPlayer: the hat replaces the head, zombie or not.
-					if (client->isChristmasOn)
-						return "Models/Player/XmasHat.kv6";
-
 					// A team is zombie by name; IsTeamZombie also rejects spectators.
 					World* world = client->GetWorld();
 					const bool zombie = world && world->IsTeamZombie(teamId);
+
+					// Same choice as ClientPlayer: zombies have their own Christmas head,
+					// everyone else shares one.
+					if (client->isChristmasOn && !zombie)
+						return "Models/Player/XmasHat.kv6";
 
 					const char* name = "Rifle";
 					if (weapon == SMG_WEAPON)
 						name = "SMG";
 					else if (weapon == SHOTGUN_WEAPON)
 						name = "Shotgun";
-					return ClientPlayer::GetModelPath(zombie, name) + "Head.kv6";
+
+					const std::string modelPath = ClientPlayer::GetModelPath(zombie, name);
+					if (client->isChristmasOn)
+						return modelPath + "XmasHat.kv6";
+					return modelPath + "Head.kv6";
 				}
 				bool HasLocalPlayer() override { return client->HasLocalPlayer(); }
 				float GetTime() const override { return client->GetTime(); }
@@ -693,6 +698,7 @@ namespace spades {
 				renderer->RegisterModel("Models/MapObjects/XmasTree.kv6");
 				renderer->RegisterModel("Models/MapObjects/XmasGift.kv6");
 				renderer->RegisterModel("Models/Player/XmasHat.kv6");
+				renderer->RegisterModel("Models/Player/Zombie/XmasHat.kv6");
 			}
 
 			std::string fullHostStr = hostname.ToString(false);

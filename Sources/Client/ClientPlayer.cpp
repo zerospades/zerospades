@@ -1433,9 +1433,13 @@ namespace spades {
 
 			// Head
 			{
-				model = client.isChristmasOn
-					? renderer.RegisterModel("Models/Player/XmasHat.kv6")
-					: renderer.RegisterModel((modelPath + "Head.kv6").c_str());
+				// Zombies have their own Christmas head, everyone else shares one.
+				if (!client.isChristmasOn)
+					model = renderer.RegisterModel((modelPath + "Head.kv6").c_str());
+				else if (p.IsZombie())
+					model = renderer.RegisterModel((modelPath + "XmasHat.kv6").c_str());
+				else
+					model = renderer.RegisterModel("Models/Player/XmasHat.kv6");
 
 				param.matrix = head * scaler;
 				renderer.RenderModel(*model, param);

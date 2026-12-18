@@ -651,9 +651,12 @@ namespace spades {
 
 			// Head
 			{
-				model = isChristmasOn
-					? renderer.RegisterModel("Models/Player/XmasHat.kv6")
-					: renderer.RegisterModel((modelPath + "Head.kv6").c_str());
+				if (!isChristmasOn)
+					model = renderer.RegisterModel((modelPath + "Head.kv6").c_str());
+				else if (isZombiePlayer)
+					model = renderer.RegisterModel((modelPath + "XmasHat.kv6").c_str());
+				else
+					model = renderer.RegisterModel("Models/Player/XmasHat.kv6");
 
 				const Vector3 headBase = center;
 
