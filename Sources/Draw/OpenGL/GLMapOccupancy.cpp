@@ -120,7 +120,9 @@ namespace spades {
 		} // namespace
 
 		GLMapOccupancy::GLMapOccupancy(GLRenderer& renderer, const client::GameMap& map)
-		    : device(renderer.GetGLDevice()), map(map) {
+		    : device(renderer.GetGLDevice()),
+		      map(map),
+		      waterLayerOpen((int)renderer.GetSettings().r_water != 0) {
 			SPADES_MARK_FUNCTION();
 
 			const IntVector3 size = MakeIntVector3(map.Width(), map.Height(), map.Depth());
@@ -184,7 +186,14 @@ namespace spades {
 				const int y = Wrap(y0 - margin + gy, map.Height());
 				for (int gx = 0; gx < gridWidth; gx++) {
 					const int x = Wrap(x0 - margin + gx, map.Width());
-					grown[gx + (std::size_t)gy * gridWidth] = map.GetSolidMap(x, y);
+					std::uint64_t column = map.GetSolidMap(x, y);
+					// With the water drawn, the bottom layer is water wherever the layer
+					// above it is open, and solid only under a solid block: the light
+					// must see it as it is drawn, or the part of a wall below the
+					// water's surface is buried, and black.
+					if (waterLayerOpen)
+						column = (column & ~kBottomLayer) | ((column << 1) & kBottomLayer);
+					grown[gx + (std::size_t)gy * gridWidth] = column;
 				}
 			}
 
