@@ -637,21 +637,15 @@ namespace spades {
 		}
 
 		void StartupScreenGraphicsDisplayResolutionEditor::Render() {
-			// Follow the setup window when it is dragged onto another monitor. A few
-			// checks a second are plenty for a window drag, and spare an SDL call
-			// per frame.
-			float now = GetManager().time;
-			if (now >= nextDisplayCheck) {
-				nextDisplayCheck = now + 0.25F;
-				// Not while a list is up: its rows, and the "(native)" one among them,
-				// describe the monitor it was built for. Re-detecting under it would
-				// leave the row that matches the newly shown size looking like the
-				// native one, and picking it would turn auto-detection off. The check
-				// after the list closes follows the move instead.
-				if (!dropdownOpen && display::IsAutoResolution() &&
-				    helper->GetCurrentDisplay() != shownDisplay)
-					ApplyDetectedResolution();
-			}
+			// Follow the setup window when it is dragged onto another monitor. Not
+			// while a list is up: its rows, and the "(native)" one among them, describe
+			// the monitor it was built for. Re-detecting under it would leave the row
+			// that matches the newly shown size looking like the native one, and
+			// picking it would turn auto-detection off. The check after the list
+			// closes follows the move instead.
+			if (!dropdownOpen && display::IsAutoResolution() &&
+			    helper->GetCurrentDisplay() != shownDisplay)
+				ApplyDetectedResolution();
 
 			client::IFont* font = GetFont();
 			if (font)
