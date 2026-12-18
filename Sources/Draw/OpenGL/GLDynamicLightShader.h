@@ -108,6 +108,10 @@ namespace spades {
 			std::uint32_t uploadedFrame = 0;
 			bool uploadedMirror = false;
 			std::vector<const GLDynamicLight*> uploadedBatch;
+			// Whether `uploadedBatch` is in the program: not yet once it is set up
+			// anew, when it still holds whatever the last frame left in it, even no
+			// light at all when the batch has none.
+			bool batchUploaded = false;
 
 			/** The image a spotlight projects, or none for another kind of light. */
 			static GLImage* GetSpotImage(const GLDynamicLight&);
