@@ -1,0 +1,80 @@
+/*
+ Copyright (c) 2026 Fran6nd, ZeroSpades developers.
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ ZeroSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ ZeroSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with ZeroSpades.	 If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace spades {
+	namespace gui {
+		/**
+		 * Whether `url` can be a server list's: `http://` or `https://` and a
+		 * host, with no space in it, as spaces part the lists of the setting.
+		 */
+		bool IsServerListUrl(const std::string& url);
+
+		/**
+		 * Whether two URLs are the same server list's: the same host, whatever
+		 * its case, and the same path, over `http` or `https` and with or
+		 * without a slash at the end.
+		 */
+		bool SameServerList(const std::string& a, const std::string& b);
+
+		/** The host of a server list's URL, and its port if it names one. */
+		std::string ServerListHost(const std::string& url);
+
+		/**
+		 * Whether `url` is a list the game is built with. Those are always
+		 * downloaded and cannot be removed; the others are the player's own,
+		 * those of `cl_zsServerLists`.
+		 */
+		bool IsBuiltInServerList(const std::string& url);
+
+		/**
+		 * Every server list downloaded, in the order they are merged in: the
+		 * built-in ones, then the player's own. For the UI thread, as are
+		 * `AddServerList` and `RemoveServerList`.
+		 */
+		std::vector<std::string> GetServerListUrls();
+		/** Adds the player a list; false if `url` is no list's or is there already. */
+		bool AddServerList(const std::string& url);
+		/** Removes one of the player's lists; nothing if `url` is not one. */
+		void RemoveServerList(const std::string& url);
+
+		/** Whether a server list works, as its last download found. */
+		struct ServerListStatus {
+			enum class State {
+				Unknown,     // not downloaded since the program started
+				Checking,    // being downloaded, to find out
+				Working,     // it gave `servers` servers
+				Unreachable, // nothing answered at its address
+				Invalid,     // what answered is no server list
+			};
+			State state = State::Unknown;
+			int servers = 0;
+		};
+
+		/** The status of the list at `url`. Safe to call from any thread. */
+		ServerListStatus GetServerListStatus(const std::string& url);
+		/** Records it, as whoever downloads a list does. Safe to call from any thread. */
+		void SetServerListStatus(const std::string& url, const ServerListStatus& status);
+	} // namespace gui
+} // namespace spades
