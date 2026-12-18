@@ -44,6 +44,9 @@ namespace spades {
 		class GLMapOccupancy {
 			IGLDevice& device;
 			const client::GameMap& map;
+			/** Whether the bottom layer is open where the layer above it is, as the
+			 * water shows it (`GLMapChunk::IsSolid`) */
+			bool waterLayerOpen;
 			IGLDevice::UInteger texture;
 
 			/**
