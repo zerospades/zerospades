@@ -191,6 +191,7 @@ namespace spades {
 				uploadedFrame = frame;
 				uploadedMirror = mirror;
 				uploadedBatch.clear();
+				batchUploaded = false;
 
 				projectionTexture.SetValue(units.projection);
 				mapOccupancy.SetValue(units.occupancy);
@@ -219,9 +220,10 @@ namespace spades {
 				tileOnly.SetValue(mirror ? 1.F : 0.F);
 			}
 
-			if (batch == uploadedBatch)
+			if (batchUploaded && batch == uploadedBatch)
 				return;
 			uploadedBatch = batch;
+			batchUploaded = true;
 
 			// Any light at all means dynamic lights are on, and the table was made.
 			SPAssert(batch.empty() || lightTable);
