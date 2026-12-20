@@ -19,26 +19,7 @@
 
  */
 
-uniform mat4 projectionViewMatrix;
-uniform mat4 modelMatrix;
-uniform mat4 viewMatrix;
-uniform vec3 viewOriginVector;
-
-// [x, y]
-attribute vec2 positionAttribute;
-
-varying vec3 fogDensity;
-varying vec3 screenPosition;
-varying vec3 viewPosition;
-varying vec3 worldPosition;
-varying vec2 worldPositionOriginal;
-// The height of the water's surface, before the waves move it up or down
-varying float surfaceHeight;
-
-uniform sampler2DArray waveTextureArray;
-
-void PrepareShadow(vec3 worldOrigin, vec3 normal);
-vec4 ComputeFogDensity(float poweredLength);
+#include "WaterDisplaced.glsl"
 
 vec3 DisplaceWater(vec2 worldPos) {
 	vec4 waveCoord = worldPos.xyxy
@@ -60,24 +41,4 @@ vec3 DisplaceWater(vec2 worldPos) {
 	vec2 dispHorz = (waveDerivatives - 0.5) * -2.0;
 
 	return vec3(dispHorz, disp * 4.0);
-}
-
-void main() {
-	vec4 vertexPos = vec4(positionAttribute.xy, 0.0, 1.0);
-
-	worldPosition = (modelMatrix * vertexPos).xyz;
-	worldPositionOriginal = worldPosition.xy;
-	surfaceHeight = worldPosition.z;
-	worldPosition += DisplaceWater(worldPositionOriginal);
-	viewPosition = (viewMatrix * vec4(worldPosition, 1.0)).xyz;
-	
-	gl_Position = projectionViewMatrix * vec4(worldPosition, 1.0);
-	screenPosition = gl_Position.xyw;
-	screenPosition.xy = (screenPosition.xy + screenPosition.z) * 0.5;
-
-	vec2 horzRelativePos = worldPosition.xy - viewOriginVector.xy;
-	float horzDistance = dot(horzRelativePos, horzRelativePos);
-	fogDensity = ComputeFogDensity(horzDistance).xyz;
-
-	PrepareShadow(worldPosition, vec3(0.0, 0.0, -1.0));
 }

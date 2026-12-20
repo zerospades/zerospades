@@ -31,11 +31,16 @@ float EvaluateFresnel(float cosTheta) {
 	return 0.03 + 0.1 * f * f;
 }
 
+// The vector halfway between the eye and the light, or an arbitrary unit
+// vector where they cancel out.
+vec3 ComputeHalfVector(vec3 eyeVec, vec3 lightVec) {
+	vec3 halfVec = lightVec + eyeVec;
+	return (dot(halfVec, halfVec) < 1.0e-11) ? vec3(1.0, 0.0, 0.0) : normalize(halfVec);
+}
+
 // http://en.wikipedia.org/wiki/Specular_highlight#Cook.E2.80.93Torrance_model
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal) {
-	vec3 halfVec = lightVec + eyeVec;
-	halfVec = (dot(halfVec, halfVec) < 0.00000000001)
-		? vec3(1.0, 0.0, 0.0) : normalize(halfVec);
+	vec3 halfVec = ComputeHalfVector(eyeVec, lightVec);
 
 	float dotNL = max(dot(normal, lightVec), 0.0);
 	float dotNV = max(dot(normal, eyeVec), 0.0);

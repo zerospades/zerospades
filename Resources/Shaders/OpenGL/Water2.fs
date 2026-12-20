@@ -19,42 +19,14 @@
 
  */
 
-varying vec3 fogDensity;
-varying vec3 screenPosition;
-varying vec3 viewPosition;
-varying vec3 worldPosition;
+#include "WaterCommon.glsl"
+#include "WaterReflection.glsl"
+
 varying vec2 worldPositionOriginal;
 varying float surfaceHeight;
 
-uniform sampler2D screenTexture;
-uniform sampler2D depthTexture;
-uniform sampler2D mainTexture;
 uniform sampler2DArray waveTextureArray;
 uniform sampler2D mirrorTexture;
-uniform mat4 viewMatrix;
-uniform vec3 fogColor;
-uniform vec3 skyColor;
-uniform vec2 zNearFar;
-uniform vec4 fovTan;
-uniform vec4 waterPlane;
-uniform vec3 viewOriginVector;
-
-uniform vec2 displaceScale;
-
-vec3 EvaluateSunLight();
-vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
-vec3 EvaluateDynamicLights(vec3 position, vec3 normal);
-vec3 EvaluateWaterDynamicLightGlint(vec3 position, vec3 wave, vec3 ongoing);
-float GGXDistribution(float m, float dotHalf);
-
-float decodeDepth(float w, float near, float far) {
-	return far * near / mix(far, near, w);
-}
-
-float depthAt(vec2 pt) {
-	float w = texture2D(depthTexture, pt).x;
-	return decodeDepth(w, zNearFar.x, zNearFar.y);
-}
 
 void main() {
 	vec3 worldPositionFromOrigin = worldPosition - viewOriginVector;
@@ -127,17 +99,7 @@ void main() {
 	vec3 dynamicLight = EvaluateDynamicLights(litPosition, vec3(0.0, 0.0, -1.0));
 
 	// water color
-	// TODO: correct integral
-	vec2 waterCoord = worldPosition.xy;
-	vec2 integralCoord = floor(waterCoord) + 0.5;
-	vec2 blurDir = (worldPositionFromOrigin.xy);
-	blurDir /= max(length(blurDir), 1.0);
-	vec2 blurDirSign = mix(vec2(-1.0), vec2(1.0), step(0.0, blurDir));
-	vec2 startPos = (waterCoord - integralCoord) * blurDirSign;
-	vec2 diffPos = blurDir * envelope * blurDirSign * 0.5 /*limit blur*/;
-	vec2 subCoord = 1.0 - clamp((vec2(0.5) - startPos) / diffPos, 0.0, 1.0);
-	vec2 sampCoord = integralCoord + subCoord * blurDirSign;
-	vec3 waterColor = texture2D(mainTexture, sampCoord / 512.0).xyz;
+	vec3 waterColor = SampleWaterColor(worldPosition, worldPositionFromOrigin, envelope);
 	waterColor *= sunlight + diffuseShading + dynamicLight;
 
 	// underwater object color
@@ -161,10 +123,7 @@ void main() {
 	vec3 ongoing = normalize(worldPositionFromOrigin);
 
 	// bluring for far surface
-	float lodBias = 1.0 / ongoing.z;
-	float dispScaleByLod = min(1.0, ongoing.z * 0.5);
-	lodBias = log2(lodBias);
-	lodBias = clamp(lodBias, 0.0, 2.0);
+	float lodBias = WaterLodBias(ongoing);
 
 	// compute reflection color
 	vec2 scrPos2 = origScrPos;
@@ -178,12 +137,7 @@ void main() {
 
 	// reflectivity
 	float dotNV = dot(wave, ongoing);
-	float reflective = clamp(1.0 - dotNV, 0.0, 1.0);
-	float orig_reflective = reflective;
-	reflective *= reflective;
-	reflective *= reflective;
-	reflective = mix(reflective, orig_reflective * 0.6, clamp(lodBias * 0.13 - 0.13, 0.0, 1.0));
-	//reflective += 0.03;
+	float reflective = WaterReflectivity(dotNV, lodBias);
 
 	// reflection
 #if USE_VOLUMETRIC_FOG
@@ -197,30 +151,7 @@ void main() {
 
 	// specular reflection
 	if (dot(sunlight, vec3(1.0)) > 0.0001) {
-		// can't use CookTorrance here -- CookTorrance's fresenel term
-		// is hard-coded for higher roughness values
-		vec3 lightVec = vec3(0.0, 1.0, 1.0);
-		vec3 halfVec = lightVec + ongoing;
-		halfVec = (dot(halfVec, halfVec) < 0.00000000001) 
-			? vec3(1.0, 0.0, 0.0) : normalize(halfVec);		
-		
-		float dotNL = max(dot(wave, lightVec), 0.0);
-		float dotNH = max(dot(wave, halfVec), 0.00001);
-		
-		// distribution
-		float m = 0.002 + 0.0003 / (abs(ongoing.z) + 0.0006); // roughness
-		float spec = GGXDistribution(m, dotNH);
-
-		// fresnel
-		spec *= reflective;
-
-		// geometric shadowing (Kelemen)
-		float visibility = (dotNL*dotNV) / (dotNH*dotNH);
-		spec *= max(0.0, visibility);
-
-		// limit brightness (flickering specular reflection might cause seizure to some people)
-		spec = min(spec, 50.0);
-
+		float spec = WaterSunSpecular(wave, ongoing, dotNV, reflective, 1.0, 50.0);
 		gl_FragColor.xyz += sunlight * spec * att;
 	}
 

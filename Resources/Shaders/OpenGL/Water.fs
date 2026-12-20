@@ -18,37 +18,9 @@
 
  */
 
-varying vec3 fogDensity;
-varying vec3 screenPosition;
-varying vec3 viewPosition;
-varying vec3 worldPosition;
+#include "WaterCommon.glsl"
 
-uniform sampler2D screenTexture;
-uniform sampler2D depthTexture;
-uniform sampler2D mainTexture;
 uniform sampler2D waveTexture;
-uniform vec3 fogColor;
-uniform vec3 skyColor;
-uniform vec2 zNearFar;
-uniform vec4 fovTan;
-uniform vec4 waterPlane;
-uniform vec3 viewOriginVector;
-
-uniform vec2 displaceScale;
-
-vec3 EvaluateSunLight();
-vec3 EvaluateAmbientLight(float detailAmbientOcclusion);
-vec3 EvaluateDynamicLights(vec3 position, vec3 normal);
-vec3 EvaluateWaterDynamicLightGlint(vec3 position, vec3 wave, vec3 ongoing);
-
-float decodeDepth(float w, float near, float far) {
-	return far * near / mix(far, near, w);
-}
-
-float depthAt(vec2 pt) {
-	float w = texture2D(depthTexture, pt).x;
-	return decodeDepth(w, zNearFar.x, zNearFar.y);
-}
 
 void main() {
 	vec3 worldPositionFromOrigin = worldPosition - viewOriginVector;
@@ -118,17 +90,7 @@ void main() {
 	vec3 dynamicLight = EvaluateDynamicLights(worldPosition, vec3(0.0, 0.0, -1.0));
 
 	// water color
-	// TODO: correct integral
-	vec2 waterCoord = worldPosition.xy;
-	vec2 integralCoord = floor(waterCoord) + 0.5;
-	vec2 blurDir = (worldPositionFromOrigin.xy);
-	blurDir /= max(length(blurDir), 1.0);
-	vec2 blurDirSign = mix(vec2(-1.0), vec2(1.0), step(0.0, blurDir));
-	vec2 startPos = (waterCoord - integralCoord) * blurDirSign;
-	vec2 diffPos = blurDir * envelope * blurDirSign * 0.5 /*limit blur*/;
-	vec2 subCoord = 1.0 - clamp((vec2(0.5) - startPos) / diffPos, 0.0, 1.0);
-	vec2 sampCoord = integralCoord + subCoord * blurDirSign;
-	vec3 waterColor = texture2D(mainTexture, sampCoord / 512.0).xyz;
+	vec3 waterColor = SampleWaterColor(worldPosition, worldPositionFromOrigin, envelope);
 	waterColor *= sunlight + diffuseShading + dynamicLight;
 
 	// underwater object color
@@ -166,13 +128,13 @@ void main() {
 		float spec = max(dot(refl, normalize(vec3(0.0, -1.0, -1.0))), 0.0);
 		spec *= spec; // ^2
 		spec *= spec; // ^4
+		spec *= spec; // ^8
 		spec *= spec; // ^16
 		spec *= spec; // ^32
 		spec *= spec; // ^64
 		spec *= spec; // ^128
 		spec *= spec; // ^256
 		spec *= spec; // ^512
-		spec *= spec; // ^1024
 		spec *= reflective;
 		gl_FragColor.xyz += sunlight * spec * 1000.0 * att;
 	}
