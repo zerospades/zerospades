@@ -1,64 +1,64 @@
-#: Sources/Client/Client.cpp:184 Sources/Client/Client.cpp:1326
+#: Sources/Client/Client.cpp:184 Sources/Client/Client.cpp:1282
 #: Sources/Client/Client_NetHandler.cpp:417
-#: Sources/Gui/UI/Components/LimboMenu.cpp:66
+#: Sources/Gui/UI/Components/LimboMenu.cpp:77
 msgctxt "Client"
 msgid "Spectator"
 msgstr ""
 
-#: Sources/Client/Client.cpp:758
+#: Sources/Client/Client.cpp:787
 msgctxt "Client"
 msgid "This server does not offer a quick menu."
 msgstr ""
 
-#: Sources/Client/Client.cpp:1285
+#: Sources/Client/Client.cpp:1241
 #, c++-format
 msgctxt "Client"
 msgid "Map saved: {0}"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1289 Sources/Client/Client.cpp:1294
+#: Sources/Client/Client.cpp:1245 Sources/Client/Client.cpp:1250
 msgctxt "Client"
 msgid "Saving map failed: "
 msgstr ""
 
-#: Sources/Client/Client.cpp:1323 Sources/Gui/UI/InGame/ChatWindow.cpp:599
+#: Sources/Client/Client.cpp:1279 Sources/Gui/UI/InGame/ChatWindow.cpp:599
 #: Sources/Gui/UI/InGame/ChatWindow.cpp:694
 msgctxt "Client"
 msgid "Global"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1323 Sources/Gui/UI/InGame/ChatWindow.cpp:609
+#: Sources/Client/Client.cpp:1279 Sources/Gui/UI/InGame/ChatWindow.cpp:609
 #: Sources/Gui/UI/InGame/ChatWindow.cpp:704
 msgctxt "Client"
 msgid "Team"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1333
+#: Sources/Client/Client.cpp:1289
 msgctxt "Client"
 msgid "(DEAD)"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1335
+#: Sources/Client/Client.cpp:1291
 msgctxt "Client"
 msgid "(SPEC)"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1342
+#: Sources/Client/Client.cpp:1298
 msgctxt "Client"
 msgid "[Global]"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1400
+#: Sources/Client/Client.cpp:1356
 msgctxt "Client"
 msgid "The server"
 msgstr ""
 
-#: Sources/Client/Client.cpp:1515
+#: Sources/Client/Client.cpp:1471
 msgctxt "Client"
 msgid "This server does not allow team pings."
 msgstr ""
 
-#: Sources/Client/Client.cpp:1581
+#: Sources/Client/Client.cpp:1537
 msgctxt "Client"
 msgid "[PM] "
 msgstr ""
@@ -74,276 +74,276 @@ msgid "Set the block color (all values 0-255)"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:359
-#: Sources/Client/Client_Draw.cpp:2321
+#: Sources/Client/Client_Draw.cpp:2367
 msgctxt "Client"
 msgid "N"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:359
-#: Sources/Client/Client_Draw.cpp:2321
+#: Sources/Client/Client_Draw.cpp:2367
 msgctxt "Client"
 msgid "NE"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:359
-#: Sources/Client/Client_Draw.cpp:2322
+#: Sources/Client/Client_Draw.cpp:2368
 msgctxt "Client"
 msgid "E"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:360
-#: Sources/Client/Client_Draw.cpp:2322
+#: Sources/Client/Client_Draw.cpp:2368
 msgctxt "Client"
 msgid "SE"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:360
-#: Sources/Client/Client_Draw.cpp:2323
+#: Sources/Client/Client_Draw.cpp:2369
 msgctxt "Client"
 msgid "S"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:360
-#: Sources/Client/Client_Draw.cpp:2323
+#: Sources/Client/Client_Draw.cpp:2369
 msgctxt "Client"
 msgid "SW"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:361
-#: Sources/Client/Client_Draw.cpp:2324
+#: Sources/Client/Client_Draw.cpp:2370
 msgctxt "Client"
 msgid "W"
 msgstr ""
 
 #: Sources/Client/Client_DebugScreen.cpp:361
-#: Sources/Client/Client_Draw.cpp:2324
+#: Sources/Client/Client_Draw.cpp:2370
 msgctxt "Client"
 msgid "NW"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:134
+#: Sources/Client/Client_Draw.cpp:135
 msgctxt "Client"
 msgid "Unbound"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:180
-#, c++-format
-msgctxt "Client"
-msgid "Sceneshot saved: {0}"
 msgstr ""
 
 #: Sources/Client/Client_Draw.cpp:181
 #, c++-format
 msgctxt "Client"
+msgid "Sceneshot saved: {0}"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:182
+#, c++-format
+msgctxt "Client"
 msgid "Screenshot saved: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:186 Sources/Client/Client_Draw.cpp:191
+#: Sources/Client/Client_Draw.cpp:187 Sources/Client/Client_Draw.cpp:192
 msgctxt "Client"
 msgid "Screenshot failed: "
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:229
+#: Sources/Client/Client_Draw.cpp:230
 msgctxt "Client"
 msgid "NOW LOADING"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1143
+#: Sources/Client/Client_Draw.cpp:1138
 msgctxt "Client"
 msgid "YOU ARE MARKED"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1541
+#: Sources/Client/Client_Draw.cpp:1535
 #, c++-format
 msgctxt "Client"
 msgid "[{0}] Grab color"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1542
+#: Sources/Client/Client_Draw.cpp:1536
 #, c++-format
 msgctxt "Client"
 msgid "[{0}/{1}] Navigate up/down"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1544
+#: Sources/Client/Client_Draw.cpp:1538
 #, c++-format
 msgctxt "Client"
 msgid "[{0}/{1}] Navigate left/right"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1546
+#: Sources/Client/Client_Draw.cpp:1540
 #, c++-format
 msgctxt "Client"
 msgid "[{0}] Toggle extended palette"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1554
+#: Sources/Client/Client_Draw.cpp:1548
 #, c++-format
 msgctxt "Client"
 msgid "#{0} / RGB({1}, {2}, {3})"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1602
+#: Sources/Client/Client_Draw.cpp:1596
 #, c++-format
 msgctxt "Client"
 msgid "Accuracy: {0}%"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1606
+#: Sources/Client/Client_Draw.cpp:1600
 #, c++-format
 msgctxt "Client"
 msgid "Kill/Death Ratio: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1607
+#: Sources/Client/Client_Draw.cpp:1601
 #, c++-format
 msgctxt "Client"
 msgid "Kill Streak: {0}, Best: {1}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1608
+#: Sources/Client/Client_Draw.cpp:1602
 #, c++-format
 msgctxt "Client"
 msgid "Melee Kills: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1609
+#: Sources/Client/Client_Draw.cpp:1603
 #, c++-format
 msgctxt "Client"
 msgid "Grenade Kills: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1612
+#: Sources/Client/Client_Draw.cpp:1606
 #, c++-format
 msgctxt "Client"
 msgid "Blocks Placed: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1968
+#: Sources/Client/Client_Draw.cpp:2018
 msgctxt "Client"
 msgid "Reloading"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:1976
+#: Sources/Client/Client_Draw.cpp:2026
 #, c++-format
 msgctxt "Client"
 msgid "Press [{0}] to Reload"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:2128
+#: Sources/Client/Client_Draw.cpp:2178
 #, c++-format
 msgctxt "Client"
 msgid "You will respawn in: {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:2129
+#: Sources/Client/Client_Draw.cpp:2179
 msgctxt "Client"
 msgid "Waiting for respawn"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2205
-#, c++-format
-msgctxt "Client"
-msgid "Following {0} [#{1}]"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2210
-#, c++-format
-msgctxt "Client"
-msgid "Respawning in: {0}"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2215
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Cycle camera mode"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2216
-#, c++-format
-msgctxt "Client"
-msgid "[{0}/{1}] Next/Prev player"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2219
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Unfollow"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2222
-#, c++-format
-msgctxt "Client"
-msgid "[{0}/{1}] Follow a player"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2227
-#, c++-format
-msgctxt "Client"
-msgid "[{0}/{1}] Go up/down"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2229
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Hold to Zoom"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2233
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Toggle player names"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2236
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Toggle ESP"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2244
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Resume"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2245
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Pause"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2246
-#, c++-format
-msgctxt "Client"
-msgid "[{0}/{1}] Seek +/-5s"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2251
-#, c++-format
-msgctxt "Client"
-msgid "[{0}/{1}] Speed: {2}x"
-msgstr ""
-
-#: Sources/Client/Client_Draw.cpp:2253
-#, c++-format
-msgctxt "Client"
-msgid "[{0}] Toggle Demo HUD"
 msgstr ""
 
 #: Sources/Client/Client_Draw.cpp:2255
 #, c++-format
 msgctxt "Client"
+msgid "Following {0} [#{1}]"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2260
+#, c++-format
+msgctxt "Client"
+msgid "Respawning in: {0}"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2265
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Cycle camera mode"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2266
+#, c++-format
+msgctxt "Client"
+msgid "[{0}/{1}] Next/Prev player"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2269
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Unfollow"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2272
+#, c++-format
+msgctxt "Client"
+msgid "[{0}/{1}] Follow a player"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2277
+#, c++-format
+msgctxt "Client"
+msgid "[{0}/{1}] Go up/down"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2279
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Hold to Zoom"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2283
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Toggle player names"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2286
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Toggle ESP"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2294
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Resume"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2295
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Pause"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2296
+#, c++-format
+msgctxt "Client"
+msgid "[{0}/{1}] Seek +/-5s"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2301
+#, c++-format
+msgctxt "Client"
+msgid "[{0}/{1}] Speed: {2}x"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2303
+#, c++-format
+msgctxt "Client"
+msgid "[{0}] Toggle Demo HUD"
+msgstr ""
+
+#: Sources/Client/Client_Draw.cpp:2305
+#, c++-format
+msgctxt "Client"
 msgid "[{0}] Select Team/Weapon"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:2827
+#: Sources/Client/Client_Draw.cpp:2871
 #, c++-format
 msgctxt "Client"
 msgid "Connecting to {0}"
 msgstr ""
 
-#: Sources/Client/Client_Draw.cpp:2833
+#: Sources/Client/Client_Draw.cpp:2877
 msgctxt "Client"
 msgid "[Esc] Cancel"
 msgstr ""
@@ -538,7 +538,7 @@ msgctxt "Client"
 msgid "{0} wins!"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:759
+#: Sources/Client/Client_Update.cpp:762
 #, c++-format
 msgctxt "Client"
 msgid "{0} block"
@@ -546,123 +546,123 @@ msgid_plural "{0} blocks"
 msgstr[0] ""
 msgstr[1] ""
 
-#: Sources/Client/Client_Update.cpp:764
+#: Sources/Client/Client_Update.cpp:767
 msgctxt "Client"
 msgid "-- blocks"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1297
-#: Sources/Gui/UI/Components/LimboMenu.cpp:67
+#: Sources/Client/Client_Update.cpp:1355
+#: Sources/Gui/UI/Components/LimboMenu.cpp:78
 msgctxt "Client"
 msgid "Rifle"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1298
-#: Sources/Gui/UI/Components/LimboMenu.cpp:68
+#: Sources/Client/Client_Update.cpp:1356
+#: Sources/Gui/UI/Components/LimboMenu.cpp:79
 msgctxt "Client"
 msgid "SMG"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1299
-#: Sources/Gui/UI/Components/LimboMenu.cpp:69
+#: Sources/Client/Client_Update.cpp:1357
+#: Sources/Gui/UI/Components/LimboMenu.cpp:80
 msgctxt "Client"
 msgid "Shotgun"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1303
+#: Sources/Client/Client_Update.cpp:1361
 msgctxt "Client"
 msgid "Fall"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1304
+#: Sources/Client/Client_Update.cpp:1362
 msgctxt "Client"
 msgid "Melee"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1305
+#: Sources/Client/Client_Update.cpp:1363
 msgctxt "Client"
 msgid "Grenade"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1306
+#: Sources/Client/Client_Update.cpp:1364
 msgctxt "Client"
 msgid "Headshot"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1307
+#: Sources/Client/Client_Update.cpp:1365
 msgctxt "Client"
 msgid "Team Change"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1308
+#: Sources/Client/Client_Update.cpp:1366
 msgctxt "Client"
 msgid "Weapon Change"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1360
+#: Sources/Client/Client_Update.cpp:1418
 msgctxt "Client"
 msgid "Revenge!"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1368
+#: Sources/Client/Client_Update.cpp:1426
 msgctxt "Client"
 msgid "Dominating!"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1406
+#: Sources/Client/Client_Update.cpp:1464
 #, c++-format
 msgctxt "Client"
 msgid "You were killed by {0}"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1408
+#: Sources/Client/Client_Update.cpp:1466
 #, c++-format
 msgctxt "Client"
 msgid "You have killed {0}"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1604
+#: Sources/Client/Client_Update.cpp:1667
 #, c++-format
 msgctxt "Client"
 msgid "You hit {0} from: {1} blocks "
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1624
+#: Sources/Client/Client_Update.cpp:1687
 msgctxt "Client"
 msgid "TORSO"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1625
+#: Sources/Client/Client_Update.cpp:1688
 msgctxt "Client"
 msgid "ARMS"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1626
+#: Sources/Client/Client_Update.cpp:1689
 msgctxt "Client"
 msgid "LEGS"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1627
+#: Sources/Client/Client_Update.cpp:1690
 msgctxt "Client"
 msgid "MELEE"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1628
+#: Sources/Client/Client_Update.cpp:1691
 msgctxt "Client"
 msgid "HEAD"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1957
+#: Sources/Client/Client_Update.cpp:2020
 msgctxt "Client"
 msgid "You are taking damage. Find solid ground!"
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1975
+#: Sources/Client/Client_Update.cpp:2038
 msgctxt "Client"
 msgid "Insufficient blocks."
 msgstr ""
 
-#: Sources/Client/Client_Update.cpp:1978
+#: Sources/Client/Client_Update.cpp:2041
 msgctxt "Client"
 msgid "You cannot place a block there."
 msgstr ""
@@ -802,7 +802,7 @@ msgid_plural "{0} minutes remaining"
 msgstr[0] ""
 msgstr[1] ""
 
-#: Sources/Client/PieMenuView.cpp:678
+#: Sources/Client/PieMenuView.cpp:704
 #, c++-format
 msgctxt "Client"
 msgid "{0} More"
@@ -827,6 +827,46 @@ msgctxt "Client"
 msgid "{0}'s Territory"
 msgstr ""
 
+#: Sources/Core/LocalFileSystem.cpp:255 Sources/Core/LocalFileSystem.cpp:293
+msgctxt "LocalFileSystem"
+msgid "The path is empty."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:259 Sources/Core/LocalFileSystem.cpp:301
+msgctxt "LocalFileSystem"
+msgid "An item with this name already exists."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:276 Sources/Core/LocalFileSystem.cpp:297
+msgctxt "LocalFileSystem"
+msgid "The item does not exist."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:404
+msgctxt "LocalFileSystem"
+msgid "The name is empty."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:408
+msgctxt "LocalFileSystem"
+msgid "This name is reserved."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:414
+msgctxt "LocalFileSystem"
+msgid "Names cannot contain control characters or any of / \\ < > : \" | ? *"
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:419
+msgctxt "LocalFileSystem"
+msgid "Names cannot end with a dot or a space."
+msgstr ""
+
+#: Sources/Core/LocalFileSystem.cpp:435
+msgctxt "LocalFileSystem"
+msgid "This name is reserved by the system."
+msgstr ""
+
 #: Sources/Core/ServerAddress.cpp:114
 msgctxt "ServerAddress"
 msgid "Localhost"
@@ -847,13 +887,28 @@ msgctxt "Client"
 msgid "Clear the SFX cache, forcing reload"
 msgstr ""
 
-#: Sources/Gui/Main.cpp:983 Sources/Gui/Main.cpp:990
+#: Sources/Gui/DocumentTypes.cpp:84
+msgctxt "Editor"
+msgid "Voxel files"
+msgstr ""
+
+#: Sources/Gui/DocumentTypes.cpp:86
+msgctxt "Editor"
+msgid "(not implemented)"
+msgstr ""
+
+#: Sources/Gui/DocumentTypes.cpp:98
+#, c++-format
+msgctxt "Editor"
+msgid "This file type is not supported yet. Only {0} files can be edited."
+msgstr ""
+
+#: Sources/Gui/Main.cpp:840
 msgctxt "Main"
 msgid "Localization System Loaded"
 msgstr ""
 
-#: Sources/Gui/Main.cpp:1061 Sources/Gui/Runner.cpp:56
-#: Sources/Gui/Main.cpp:1068
+#: Sources/Gui/Main.cpp:903 Sources/Gui/Runner.cpp:56
 #, c++-format
 msgctxt "Main"
 msgid ""
@@ -864,13 +919,12 @@ msgid ""
 "See SystemMessages.log for more details."
 msgstr ""
 
-#: Sources/Gui/Main.cpp:1069 Sources/Gui/Runner.cpp:62
-#: Sources/Gui/Main.cpp:1076
+#: Sources/Gui/Main.cpp:911 Sources/Gui/Runner.cpp:62
 msgctxt "Main"
 msgid "ZeroSpades Fatal Error"
 msgstr ""
 
-#: Sources/Gui/MainScreen.cpp:179
+#: Sources/Gui/MainScreen.cpp:212
 msgctxt "MainScreen"
 msgid "NOW LOADING"
 msgstr ""
@@ -985,51 +1039,197 @@ msgid ""
 "{0} pak(s) failed to install; download the official mods again to retry:"
 msgstr ""
 
-#: Sources/Gui/UI/Components/LimboMenu.cpp:70
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:89
+msgctxt "FileBrowser"
+msgid "Save"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:90
+msgctxt "FileBrowser"
+msgid "Create"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:91
+msgctxt "FileBrowser"
+msgid "Open"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:105
+msgctxt "FileBrowser"
+msgid "Type a path and press [Enter]"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:113
+msgctxt "FileBrowser"
+msgid "Home"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:120
+msgctxt "FileBrowser"
+msgid "Up"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:127
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:444
+msgctxt "FileBrowser"
+msgid "New Folder"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:134
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:481
+msgctxt "FileBrowser"
+msgid "Rename"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:141
+msgctxt "FileBrowser"
+msgid "Delete"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:159
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:179
+msgctxt "FileBrowser"
+msgid "Name"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:204
+msgctxt "FileBrowser"
+msgid "Cancel"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:315
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Could not open this folder: {0}"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:361
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:690
+msgctxt "FileBrowser"
+msgid "No such folder."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:431
+msgctxt "FileBrowser"
+msgid "This item cannot be used."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:450
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:488
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:610
+#, c++-format
+msgctxt "FileBrowser"
+msgid "An item named '{0}' already exists."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:466
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Could not create the folder: {0}"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:479
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Rename '{0}'"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:500
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Could not rename: {0}"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:514
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Delete '{0}'?"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:528
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Could not delete: {0}"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:545
+msgctxt "FileBrowser"
+msgid "Select a file first."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:570
+msgctxt "FileBrowser"
+msgid "The selection contains items that cannot be used."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:582
+msgctxt "FileBrowser"
+msgid "Enter a name."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:606
+msgctxt "FileBrowser"
+msgid "A folder with this name already exists."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:633
+#, c++-format
+msgctxt "FileBrowser"
+msgid "Overwrite '{0}'?"
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:705
+msgctxt "FileBrowser"
+msgid "No such file or folder."
+msgstr ""
+
+#: Sources/Gui/UI/Components/FileBrowser/FileBrowserView.cpp:709
+msgctxt "FileBrowser"
+msgid "This file is not listed here."
+msgstr ""
+
+#: Sources/Gui/UI/Components/LimboMenu.cpp:81
 msgctxt "Client"
 msgid "Spawn"
 msgstr ""
 
-#: Sources/Gui/UI/Components/LimboMenu.cpp:263
+#: Sources/Gui/UI/Components/LimboMenu.cpp:306
 msgctxt "Client"
 msgid "Select Team:"
 msgstr ""
 
-#: Sources/Gui/UI/Components/LimboMenu.cpp:269
+#: Sources/Gui/UI/Components/LimboMenu.cpp:312
 msgctxt "Client"
 msgid "Select Weapon:"
 msgstr ""
 
-#: Sources/Gui/UI/Components/LimboMenu.cpp:325
+#: Sources/Gui/UI/Components/LimboMenu.cpp:368
 #: Sources/Gui/UI/InGame/ChatLogWindow.cpp:95
 #: Sources/Gui/UI/InGame/ChatWindow.cpp:584
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:647
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:562
 #: Sources/Gui/UI/Settings/PreferenceView.cpp:138
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:175
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:138
 msgctxt "Client"
 msgid "[Esc]"
 msgstr ""
 
-#: Sources/Gui/UI/Components/LimboMenu.cpp:338
+#: Sources/Gui/UI/Components/LimboMenu.cpp:381
 msgctxt "Client"
 msgid "[1, 2, 3]"
 msgstr ""
 
-#: Sources/Gui/UI/Components/OfficialModsNotice.cpp:68
 #: Sources/Gui/UI/Components/OfficialModsNotice.cpp:64
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0} are available (you have {1}). Click to download them."
 msgstr ""
 
-#: Sources/Gui/UI/Components/OfficialModsNotice.cpp:80
 #: Sources/Gui/UI/Components/OfficialModsNotice.cpp:76
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0} need a newer ZeroSpades. Click to update the game."
 msgstr ""
 
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:99
 #: Sources/Gui/UI/Components/UpdateNotice.cpp:104
 #, c++-format
 msgctxt "MainScreen"
@@ -1037,15 +1237,50 @@ msgid ""
 "ZeroSpades {0} is available (you have {1}). Click to open the release page."
 msgstr ""
 
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:127
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:147
+#: Sources/Gui/UI/Components/UpdateNotice.cpp:108
+#, c++-format
+msgctxt "MainScreen"
+msgid ""
+"A newer nightly is out ({1}, {0} new commit; you have {2}). Click to open "
+"the release page."
+msgid_plural ""
+"A newer nightly is out ({1}, {0} new commits; you have {2}). Click to open "
+"the release page."
+msgstr[0] ""
+msgstr[1] ""
+
+#: Sources/Gui/UI/Components/UpdateNotice.cpp:116
+#, c++-format
+msgctxt "MainScreen"
+msgid ""
+"A newer nightly is out ({0}; you have {1}). Click to open the release page."
+msgstr ""
+
+#: Sources/Gui/UI/Components/UpdateNotice.cpp:146
+#, c++-format
+msgctxt "MainScreen"
+msgid "Up to date (nightly {0})"
+msgstr ""
+
 #: Sources/Gui/UI/Components/UpdateNotice.cpp:148
 #, c++-format
 msgctxt "MainScreen"
 msgid "Up to date ({0})"
 msgstr ""
 
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:199
+#: Sources/Gui/UI/Components/UpdateNotice.cpp:228
+#, c++-format
+msgctxt "MainScreen"
+msgid ""
+"A newer ZeroSpades nightly is available!\n"
+"\n"
+"Installed nightly: {0}\n"
+"Latest nightly: {1}\n"
+"\n"
+"Open the release page to download it? ZeroSpades will close so the update "
+"can be installed."
+msgstr ""
+
 #: Sources/Gui/UI/Components/UpdateNotice.cpp:234
 #, c++-format
 msgctxt "MainScreen"
@@ -1059,19 +1294,17 @@ msgid ""
 "can be installed."
 msgstr ""
 
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:215
 #: Sources/Gui/UI/Components/UpdateNotice.cpp:250
 msgctxt "MainScreen"
 msgid "Open Release Page"
 msgstr ""
 
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:215
 #: Sources/Gui/UI/Components/UpdateNotice.cpp:250
 msgctxt "MainScreen"
 msgid "Later"
 msgstr ""
 
-#: Sources/Gui/UI/Console/ConsoleCommandField.cpp:113
+#: Sources/Gui/UI/Console/ConsoleCommandField.cpp:112
 #: Sources/Gui/UI/InGame/ChatWindow.cpp:364
 #, c++-format
 msgctxt "Client"
@@ -1239,11 +1472,11 @@ msgid "Send"
 msgstr ""
 
 #: Sources/Gui/UI/InGame/ChatWindow.cpp:575
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:248
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:457
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:153
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:362
 #: Sources/Gui/UI/StartupScreen/StartupMainMenu.cpp:55
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:156
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:174
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:119
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:137
 msgctxt "Client"
 msgid "[Enter]"
 msgstr ""
@@ -1417,296 +1650,321 @@ msgctxt "CreateProfileScreen"
 msgid "You can change it later in the Setup dialog."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:115
+#: Sources/Gui/UI/MainScreen/EditorBrowserPanel.cpp:81
 msgctxt "MainScreen"
-msgid "Rename Demo"
+msgid "Which resource to create?"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:130
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:447
+#: Sources/Gui/UI/MainScreen/EditorBrowserPanel.cpp:149
 msgctxt "MainScreen"
-msgid "Rename"
+msgid "New"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:137
+#: Sources/Gui/UI/MainScreen/EditorBrowserPanel.cpp:207
+#, c++-format
 msgctxt "MainScreen"
-msgid "Cancel"
+msgid "An item named '{0}' already exists."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:247
+#: Sources/Gui/UI/MainScreen/EditorBrowserPanel.cpp:224
+#, c++-format
+msgctxt "MainScreen"
+msgid "New {0}"
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/EditorBrowserPanel.cpp:230
+msgctxt "MainScreen"
+msgid "The name is empty."
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:152
 msgctxt "MainScreen"
 msgid "Connect"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:259
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:164
 msgctxt "MainScreen"
 msgid "Quick Connect"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:276
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:381
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:181
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:286
 msgctxt "MainScreen"
 msgid "0.75"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:287
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:394
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:192
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:299
 msgctxt "MainScreen"
 msgid "0.76"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:303
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:208
 msgctxt "MainScreen"
 msgid "Server Name"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:311
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:216
 msgctxt "MainScreen"
 msgid "Slots"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:320
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:225
 msgctxt "MainScreen"
 msgid "Map Name"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:328
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:487
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:233
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:392
 msgctxt "MainScreen"
 msgid "Game Mode"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:337
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:242
 msgctxt "MainScreen"
 msgid "Ver."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:346
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:251
 msgctxt "MainScreen"
 msgid "Ping"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:371
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:418
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:276
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:323
 msgctxt "MainScreen"
 msgid "Filter"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:408
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:313
 msgctxt "MainScreen"
 msgid "Not Full"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:430
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:335
 msgctxt "MainScreen"
 msgid "Select a demo"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:438
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:343
 msgctxt "MainScreen"
 msgid "Delete"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:456
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:352
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:985
+msgctxt "MainScreen"
+msgid "Rename"
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:361
 msgctxt "MainScreen"
 msgid "Play"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:473
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:378
 msgctxt "MainScreen"
 msgid "Server"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:480
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:385
 msgctxt "MainScreen"
 msgid "Map"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:494
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:399
 msgctxt "MainScreen"
 msgid "Timestamp"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:501
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:598
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:406
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:503
 msgctxt "MainScreen"
 msgid "Size"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:517
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:422
 msgctxt "MainScreen"
 msgid "Download official mods..."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:527
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:432
 msgctxt "MainScreen"
 msgid "Disable all"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:536
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:441
 msgctxt "MainScreen"
 msgid "Apply changes"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:563
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:468
 msgctxt "MainScreen"
 msgid "Status"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:570
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:475
 msgctxt "MainScreen"
 msgid "Apply Order"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:577
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:482
 msgctxt "MainScreen"
 msgid "Type"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:584
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:489
 msgctxt "MainScreen"
 msgid "Mod"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:591
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:496
 msgctxt "MainScreen"
 msgid "Author"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:605
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:510
 msgctxt "MainScreen"
 msgid "Official"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:626
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:540
 msgctxt "MainScreen"
 msgid "Servers"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:627
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:541
 msgctxt "MainScreen"
 msgid "Demos"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:631
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:545
 msgctxt "MainScreen"
 msgid "Mods"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:646
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:546
+msgctxt "MainScreen"
+msgid "Editor"
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:561
 msgctxt "MainScreen"
 msgid "Quit"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:655
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:570
 msgctxt "MainScreen"
 msgid "Setup"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:690
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:605
 #: Sources/Gui/UI/StartupScreen/StartupMainMenu.cpp:68
 msgctxt "StartupScreen"
 msgid "Website"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:692
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:607
 #: Sources/Gui/UI/StartupScreen/StartupMainMenu.cpp:70
 msgctxt "StartupScreen"
 msgid "GitHub"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:694
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:609
 #: Sources/Gui/UI/StartupScreen/StartupMainMenu.cpp:72
 msgctxt "StartupScreen"
 msgid "Discord"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:715
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:630
 msgctxt "MainScreen"
 msgid "Credits"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:857
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:776
 msgctxt "MainScreen"
 msgid "Press 'Apply changes' to restart and apply your mods."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:867
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:786
 msgctxt "MainScreen"
 msgid ""
 "Mods/index.txt is missing, so no mod can be verified as official. Download "
 "the official mods to write it."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:874
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:793
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0}: {1} is available."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:881
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:889
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:800
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:808
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0} (up to date)."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:884
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:803
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0}: {1} needs a newer ZeroSpades."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:891
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:810
 #, c++-format
 msgctxt "MainScreen"
 msgid "Official mods {0}."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:899
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:818
 msgctxt "MainScreen"
 msgid "Download the latest official ZeroSpades mods?"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:901
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:820
 msgctxt "MainScreen"
 msgid "These are mods reviewed and hosted by the ZeroSpades team."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:903
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:822
 msgctxt "MainScreen"
 msgid "Source: "
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:904
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:823
 msgctxt "MainScreen"
 msgid ""
 "They are saved into your Mods/ folder, replacing the official mods installed "
 "before. Mods you added yourself stay, unless a new pak has the same name."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:911
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:916
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:831
+#, c++-format
+msgctxt "MainScreen"
+msgid ""
+"A newer nightly ({0}) is out: update the game first to get the newest mods."
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:835
 #, c++-format
 msgctxt "MainScreen"
 msgid ""
 "ZeroSpades {0} is available: update the game first to get the newest mods."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:949
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:954
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:873
 msgctxt "MainScreen"
 msgid "Disable all mods? This takes effect after a restart."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1000
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1005
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:924
 msgctxt "MainScreen"
 msgid "Mod download failed:"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1038
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1043
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:962
 #, c++-format
 msgctxt "MainScreen"
 msgid ""
@@ -1714,27 +1972,28 @@ msgid ""
 "This action cannot be undone."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1076
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1081
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:983
+msgctxt "MainScreen"
+msgid "Rename Demo"
+msgstr ""
+
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1003
 msgctxt "MainScreen"
 msgid "Failed to rename demo."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1237
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1242
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1167
 msgctxt "MainScreen"
 msgid "Are you sure you want to quit?"
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1268
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1205
 #: Sources/Gui/UI/StartupScreen/StartupMainMenu.cpp:157
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1273
 msgctxt "StartupScreen"
 msgid "An unknown error has occurred while opening this url."
 msgstr ""
 
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1319
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1324
+#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1258
 #, c++-format
 msgctxt "MainScreen"
 msgid ""
@@ -1830,6 +2089,7 @@ msgid "Backspace"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/ConfigWidgets.cpp:209
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:486
 msgctxt "Preferences"
 msgid "Delete"
 msgstr ""
@@ -1931,8 +2191,8 @@ msgstr ""
 
 #: Sources/Gui/UI/Settings/Formatters.cpp:99
 #: Sources/Gui/UI/Settings/Formatters.cpp:147
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:134
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:275
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:138
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:278
 msgctxt "Preferences"
 msgid "Default"
 msgstr ""
@@ -2020,7 +2280,7 @@ msgstr ""
 #: Sources/Gui/UI/Settings/Formatters.cpp:176
 #: Sources/Gui/UI/Settings/Formatters.cpp:197
 #: Sources/Gui/UI/Settings/Formatters.cpp:210
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:276
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:279
 msgctxt "Preferences"
 msgid "Custom"
 msgstr ""
@@ -2047,27 +2307,27 @@ msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferenceLayouter.cpp:261
 #: Sources/Gui/UI/Settings/PreferenceLayouter.cpp:268
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:82
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:86
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:205
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:90
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:209
 msgctxt "Preferences"
 msgid "ON"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferenceLayouter.cpp:261
 #: Sources/Gui/UI/Settings/PreferenceLayouter.cpp:269
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:50
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:77
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:83
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:54
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:81
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:87
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:94
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:91
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:98
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:205
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:227
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:102
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:209
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:231
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:264
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:275
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:318
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:235
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:267
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:278
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:321
 msgctxt "Preferences"
 msgid "OFF"
 msgstr ""
@@ -2097,843 +2357,838 @@ msgctxt "Preferences"
 msgid "MOD."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:39
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:43
 msgctxt "Preferences"
 msgid "Player Information"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:41
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:45
 msgctxt "Preferences"
 msgid "Player Name"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:47
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:51
 msgctxt "Preferences"
 msgid "Gameplay"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:48
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:52
 msgctxt "Preferences"
 msgid "Aiming Animation"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:49
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:53
 msgctxt "Preferences"
 msgid "FAST"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:49
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:76
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:93
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:53
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:80
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:97
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:104
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:106
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:220
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:101
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:108
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:110
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:224
 msgctxt "Preferences"
 msgid "NORMAL"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:52
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:56
 msgctxt "Preferences"
 msgid "Full Aim Down Sight"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:54
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:58
 msgctxt "Preferences"
 msgid ""
 "Lets the viewmodel reach full aiming. When off, ADS stops halfway (partial / "
 "hip-style aim)."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:56
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:60
 msgctxt "Preferences"
 msgid "Classic Weapon Recoil"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:58
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:62
 msgctxt "Preferences"
 msgid ""
 "Original `AoS 0.75` recoil (stronger while jumping/moving, especially with "
 "the SMG). When off, uses the more controllable `OpenSpades 0.1.3` style."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:60
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:64
 msgctxt "Preferences"
 msgid "Classic Sprinting"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:62
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:66
 msgctxt "Preferences"
 msgid ""
 "Sprint input stays active even while standing still. When off, sprint "
 "cancels as soon as you stop moving."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:64
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:68
 msgctxt "Preferences"
 msgid "Classic Zoom"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:66
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:70
 msgctxt "Preferences"
 msgid ""
 "Uses the same zoom level for every weapon, `AoS 0.75` behavior. When off, "
 "each weapon has its own zoom: rifle stronger, SMG moderate, shotgun weaker."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:68
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:72
 msgctxt "Preferences"
 msgid "Automatic Unscope"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:70
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:74
 msgctxt "Preferences"
 msgid ""
 "Automatically exits aim down sights after firing (except with the SMG). "
 "Useful for faster follow-up shots with rifle and shotgun."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:74
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:78
 msgctxt "Preferences"
 msgid "Effects"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:75
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:79
 msgctxt "Preferences"
 msgid "Blood"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:76
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:80
 msgctxt "Preferences"
 msgid "MARKS"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:79
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:83
 msgctxt "Preferences"
 msgid "Ragdoll Corpses"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:80
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:84
 msgctxt "Preferences"
 msgid "Enhanced Ragdoll Physics"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:81
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:85
 msgctxt "Preferences"
 msgid "Bullet Tracers"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:82
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:86
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:90
 msgctxt "Preferences"
 msgid "3rd Person"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:85
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:89
 msgctxt "Preferences"
 msgid "Muzzle Flashes"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:89
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:93
 msgctxt "Preferences"
 msgid "Eject Bullet Casings"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:90
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:94
 msgctxt "Preferences"
 msgid "Hurt Screen Effects"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:91
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:95
 msgctxt "Preferences"
 msgid "Heal Screen Effects"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:92
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:96
 msgctxt "Preferences"
 msgid "Camera Shake"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:93
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:97
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:101
 msgctxt "Preferences"
 msgid "MORE"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:96
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:100
 msgctxt "Preferences"
 msgid "Particles"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:100
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:104
 msgctxt "Preferences"
 msgid "Water Splash"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:102
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:106
 msgctxt "Preferences"
 msgid "Feedbacks"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:103
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:107
 msgctxt "Preferences"
 msgid "Center Messages"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:104
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:108
 msgctxt "Preferences"
 msgid "LESS"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:105
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:109
 msgctxt "Preferences"
 msgid "Center Messages Size"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:106
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:110
 msgctxt "Preferences"
 msgid "SMALL"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:108
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:112
 msgctxt "Preferences"
 msgid "Ignore Chat Messages"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:109
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:113
 msgctxt "Preferences"
 msgid "Ignore Private Messages"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:110
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:114
 msgctxt "Preferences"
 msgid "Master Volume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:112
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:116
 msgctxt "Preferences"
 msgid "Death Camera Volume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:113
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:117
 msgctxt "Preferences"
 msgid "Respawn Beep Volume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:114
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:118
 msgctxt "Preferences"
 msgid "Hit Feedback Volume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:115
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:119
 msgctxt "Preferences"
 msgid "Headshot Feedback Volume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:117
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:121
 msgctxt "Preferences"
 msgid "Chat Notify Sounds"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:118
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:122
 msgctxt "Preferences"
 msgid "Show Alerts"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:119
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:123
 msgctxt "Preferences"
 msgid "Show Server Alerts"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:120
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:124
 msgctxt "Preferences"
 msgid "Alert Sounds"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:121
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:125
 msgctxt "Preferences"
 msgid "Hit Log"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:123
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:127
 msgctxt "Preferences"
 msgid ""
 "Logs each of your hits with the target name, distance, and body part. "
 "Messages appear in the chat window."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:125
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:129
 msgctxt "Preferences"
 msgid "Hit Indicator"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:127
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:131
 msgctxt "Preferences"
 msgid "Viewmodel"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:128
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:132
 msgctxt "Preferences"
 msgid "Weapon Keychains"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:130
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:134
 msgctxt "Preferences"
 msgid ""
 "Shows decorative keychains and charms hanging from weapons. Only visible if "
 "the active weapon skin supports them."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:133
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:137
 msgctxt "Preferences"
 msgid "Viewmodel Position"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:134
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:138
 msgctxt "Preferences"
 msgid "Balanced"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:135
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:139
 msgctxt "Preferences"
 msgid "Minimal"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:137
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:141
 msgctxt "Preferences"
 msgid "Viewmodel Alignment"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:139
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:143
 msgctxt "Preferences"
 msgid "Switch Viewmodel Handedness"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:140
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:144
 msgctxt "Preferences"
 msgid "Hide Player Arms"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:141
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:145
 msgctxt "Preferences"
 msgid "Hide Player Body"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:142
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:146
 msgctxt "Preferences"
 msgid "Classic Player Model"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:144
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:148
 msgctxt "Preferences"
 msgid "Uses the original `AoS 0.75` player models instead of the new ones."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:145
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:149
 msgctxt "Preferences"
 msgid "Classic Viewmodel"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:147
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:151
 msgctxt "Preferences"
 msgid ""
 "Uses the original `AoS 0.75` first-person weapon positions and animations "
 "instead of the new ones."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:150
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:482
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:154
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:488
 #: Sources/Gui/UI/Settings/PreferenceView.cpp:131
 msgctxt "Preferences"
 msgid "Misc"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:151
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:155
 msgctxt "Preferences"
 msgid "Field of View"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:153
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:157
 msgctxt "Preferences"
 msgid "Horizontal FOV"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:155
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:159
 msgctxt "Preferences"
 msgid ""
 "Applies the FOV value to the horizontal axis instead of the vertical. Useful "
 "on ultrawide monitors to keep a consistent horizontal view."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:157
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:161
 msgctxt "Preferences"
 msgid "Environmental Audio"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:159
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:163
 msgctxt "Preferences"
 msgid ""
 "Adds environmental reverb to weapon sounds based on the surroundings. When "
 "off, gunshots sound more direct and consistent."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:161
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:165
 msgctxt "Preferences"
 msgid "Skip dead players (death cam)"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:163
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:167
 msgctxt "Preferences"
 msgid ""
 "When dead, other dead players will be skipped when cycling through players. "
 "When off, you can also follow dead players."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:165
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:169
 msgctxt "Preferences"
 msgid "Save Final Score Screenshot"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:167
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:171
 msgctxt "Preferences"
 msgid "Automatically takes a screenshot of the scoreboard when a team wins."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:168
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:172
 msgctxt "Preferences"
 msgid "Debug Hit Detection"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:170
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:174
 msgctxt "Preferences"
 msgid ""
 "Shows a debug overlay of player hitboxes and bullet impact points after each "
 "shot. Useful for diagnosing hit registration issues."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:172
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:176
 msgctxt "Preferences"
 msgid "Hit Debugger Size"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:174
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:178
 msgctxt "Preferences"
 msgid "Toggle Hit Debugger Zoom"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:175
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:179
 msgctxt "Preferences"
 msgid "Hit Debugger Fade Time"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:177
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:181
 msgctxt "Preferences"
 msgid "Debug Weapon Spread"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:179
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:183
 msgctxt "Preferences"
 msgid ""
 "Draws a visual indicator of the current weapon's spread cone. Useful for "
 "understanding accuracy while moving, jumping, or aiming."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:181
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:185
 msgctxt "Preferences"
 msgid "Debug Block Cursor"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:182
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:186
 msgctxt "Preferences"
 msgid "Debug Players Hitbox"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:183
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:187
 msgctxt "Preferences"
 msgid "Debug Weapon Anchor Points"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:203
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:207
 msgctxt "Preferences"
 msgid "World Markers"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:204
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:208
 msgctxt "Preferences"
 msgid "Damage Indicators"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:206
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:210
 msgctxt "Preferences"
 msgid "Grenades"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:208
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:212
 msgctxt "Preferences"
 msgid "Show Hover Player Names"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:209
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:213
 msgctxt "Preferences"
 msgid "Show Dead Player Names"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:211
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:215
 msgctxt "Preferences"
 msgid "Heads-Up Display"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:212
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:216
 msgctxt "Preferences"
 msgid "Hide HUD"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:213
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:217
 msgctxt "Preferences"
 msgid "HUD Color"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:215
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:281
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:219
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:284
 msgctxt "Preferences"
 msgid "Custom Color"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:217
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:221
 msgctxt "Preferences"
 msgid "HUD Edge Positions"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:217
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:221
 msgctxt "Preferences"
 msgid "Edit"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:219
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:223
 msgctxt "Preferences"
 msgid "HUD Ammo Style"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:220
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:224
 msgctxt "Preferences"
 msgid "SIMPLE"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:221
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:225
 msgctxt "Preferences"
 msgid "Show Tool Hotbar"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:224
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:228
 msgctxt "Preferences"
 msgid "Show Compass Bar"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:226
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:230
 msgctxt "Preferences"
 msgid "Show Alive Player Count"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:227
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:231
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:235
 msgctxt "Preferences"
 msgid "Top"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:228
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:232
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:264
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:236
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:267
 msgctxt "Preferences"
 msgid "Bottom"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:230
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:234
 msgctxt "Preferences"
 msgid "Show Client Statistics"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:234
-msgctxt "Preferences"
-msgid "Small Stats Font"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:235
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:238
 msgctxt "Preferences"
 msgid "Show Player Statistics"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:236
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:239
 msgctxt "Preferences"
 msgid "Show Placed Blocks"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:238
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:241
 msgctxt "Preferences"
 msgid "Player Statistics Height"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:240
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:243
 msgctxt "Preferences"
 msgid "Chat Height"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:242
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:245
 msgctxt "Preferences"
 msgid "Chat Fade Time"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:244
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:247
 msgctxt "Preferences"
 msgid "Killfeed Height"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:246
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:249
 msgctxt "Preferences"
 msgid "Killfeed Fade Time"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:248
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:251
 msgctxt "Preferences"
 msgid "Killfeed Icons"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:249
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:252
 msgctxt "Preferences"
 msgid "Show Dominations"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:251
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:254
 msgctxt "Preferences"
 msgid ""
 "Shows domination and multi-kill streak messages in the killfeed (e.g. when "
 "you repeatedly kill the same player)."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:254
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:257
 msgctxt "Preferences"
 msgid "Minimap"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:255
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:258
 msgctxt "Preferences"
 msgid "Minimap Size"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:257
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:260
 msgctxt "Preferences"
 msgid "Minimap Scale Mode"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:259
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:262
 msgctxt "Preferences"
 msgid "Minimap Opacity"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:261
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:264
 msgctxt "Preferences"
 msgid "Use Weapon Icons"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:262
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:265
 msgctxt "Preferences"
 msgid "Use Random Colors"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:263
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:266
 msgctxt "Preferences"
 msgid "Show Map Location"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:265
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:268
 msgctxt "Preferences"
 msgid "Side"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:267
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:270
 msgctxt "Preferences"
 msgid "Show Player Names"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:268
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:271
 msgctxt "Preferences"
 msgid "Circular Minimap"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:269
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:272
 msgctxt "Preferences"
 msgid "Rotating Minimap"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:271
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:274
 msgctxt "Preferences"
 msgid "Target"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:274
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:277
 msgctxt "Preferences"
 msgid "Target Type"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:278
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:323
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:281
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:326
 msgctxt "Preferences"
 msgid "Lines"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:279
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:324
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:282
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:327
 msgctxt "Preferences"
 msgid "Color"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:283
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:326
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:286
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:329
 msgctxt "Preferences"
 msgid "Opacity"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:285
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:328
-msgctxt "Preferences"
-msgid "Length"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:288
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:331
 msgctxt "Preferences"
+msgid "Length"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:291
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:334
+msgctxt "Preferences"
 msgid "Thickness"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:290
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:333
-msgctxt "Preferences"
-msgid "Gap"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:292
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:335
-msgctxt "Preferences"
-msgid "Dynamic"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:293
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:336
 msgctxt "Preferences"
-msgid "Dynamic Split Dist"
+msgid "Gap"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:295
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:338
 msgctxt "Preferences"
-msgid "Outline"
+msgid "Dynamic"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:296
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:339
 msgctxt "Preferences"
-msgid "Outline Color"
+msgid "Dynamic Split Dist"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:298
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:341
+msgctxt "Preferences"
+msgid "Outline"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:299
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:342
 msgctxt "Preferences"
+msgid "Outline Color"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:302
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:345
+msgctxt "Preferences"
 msgid "Outline Opacity"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:301
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:344
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:304
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:347
 msgctxt "Preferences"
 msgid "Outline Thickness"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:303
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:346
-msgctxt "Preferences"
-msgid "Rounded Corners Style"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:305
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:348
-msgctxt "Preferences"
-msgid "Center Dot"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:306
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:349
 msgctxt "Preferences"
-msgid "Center Dot Color"
+msgid "Rounded Corners Style"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:308
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:351
 msgctxt "Preferences"
+msgid "Center Dot"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:309
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:352
+msgctxt "Preferences"
+msgid "Center Dot Color"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:311
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:354
+msgctxt "Preferences"
 msgid "Center Dot Opacity"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:310
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:353
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:313
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:356
 msgctxt "Preferences"
 msgid "Center Dot Thickness"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:312
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:355
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:315
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:358
 msgctxt "Preferences"
 msgid "T Style"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:314
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:317
 msgctxt "Preferences"
 msgid "Scope"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:317
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:320
 msgctxt "Preferences"
 msgid "Reflex Sight"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:318
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:321
 msgctxt "Preferences"
 msgid "Dot"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:319
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:322
 msgctxt "Preferences"
 msgid "Cross"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:321
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:324
 msgctxt "Preferences"
 msgid "Scope Type"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:372
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:528
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:375
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:535
 msgctxt "Preferences"
 msgid "General"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:373
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:376
 msgctxt "Preferences"
 msgid "Render Scale"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:375
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:378
 msgctxt "Preferences"
 msgid "Render Scaling Filter"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:377
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:380
 msgctxt "Preferences"
 msgid "Rendering Statistics"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:378
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:381
 msgctxt "Preferences"
 msgid "Allow CPU Rendering"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:380
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:383
 msgctxt "Preferences"
 msgid ""
 "Allows OpenGL to fall back to a software implementation if no GPU is "
@@ -2941,180 +3196,180 @@ msgid ""
 "renderer instead."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:384
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:387
 msgctxt "Preferences"
 msgid "World"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:385
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:388
 msgctxt "Preferences"
 msgid "Dynamic Lights"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:386
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:389
 msgctxt "Preferences"
 msgid "Tracers Lights"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:387
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:390
 msgctxt "Preferences"
 msgid "Depth Prepass"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:389
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:392
 msgctxt "Preferences"
 msgid ""
 "Fills the depth buffer before shading so hidden pixels can be skipped. "
 "Usually improves performance. Forced on when SSAO is enabled."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:391
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:394
 msgctxt "Preferences"
 msgid "Occlusion Querying"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:393
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:396
 msgctxt "Preferences"
 msgid ""
 "Uses GPU occlusion queries when rendering water to skip it when fully "
 "hidden. Can improve FPS, but may crash some drivers."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:395
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:398
 msgctxt "Preferences"
 msgid "Object Outlines"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:397
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:400
 msgctxt "Preferences"
 msgid ""
 "Draws cartoon-style outlines around players and map. OpenGL renderer only."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:400
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:403
 msgctxt "Preferences"
 msgid "Post-processing"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:401
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:404
 msgctxt "Preferences"
 msgid "Depth Of Field"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:402
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:405
 msgctxt "Preferences"
 msgid "Camera Blur"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:403
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:406
 msgctxt "Preferences"
 msgid "FXAA Anti-Aliasing"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:404
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:407
 msgctxt "Preferences"
 msgid "Lens Flares"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:405
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:408
 msgctxt "Preferences"
 msgid "Flares Lights"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:406
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:409
 msgctxt "Preferences"
 msgid "Color Correction"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:407
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:410
 msgctxt "Preferences"
 msgid "Sharpening"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:409
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:412
 msgctxt "Preferences"
 msgid "Saturation"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:411
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:414
 msgctxt "Preferences"
 msgid "Exposure"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:414
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:417
 msgctxt "Preferences"
 msgid "Software Renderer"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:415
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:418
 msgctxt "Preferences"
 msgid "Thread Count"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:416
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:419
 msgctxt "Preferences"
 msgid " Threads"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:417
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:420
 msgctxt "Preferences"
 msgid "Undersampling"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:435
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:438
 msgctxt "Preferences"
 msgid "Weapons/Tools"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:436
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:439
 msgctxt "Preferences"
 msgid "Attack"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:437
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:440
 msgctxt "Preferences"
 msgid "Alt. Attack"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:438
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:441
 msgctxt "Preferences"
 msgid "Hold Aim Down Sight"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:439
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:442
 msgctxt "Preferences"
 msgid "Mouse Sensitivity Type"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:441
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:444
 msgctxt "Preferences"
 msgid "Mouse Sensitivity"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:443
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:446
 msgctxt "Preferences"
 msgid "ADS Mouse Sens. Scale"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:445
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:454
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:448
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:457
 msgctxt "Preferences"
 msgid "Mouse Acceleration"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:447
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:450
 msgctxt "Preferences"
 msgid ""
 "Scales mouse sensitivity by movement speed. Fast flicks turn more, slow "
 "movements less. When off, response is linear."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:449
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:452
 msgctxt "Preferences"
 msgid "Exponential Power"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:452
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:455
 #, c++-format
 msgctxt "Preferences"
 msgid ""
@@ -3122,369 +3377,455 @@ msgid ""
 "Requires `{0}`."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:455
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:458
 msgctxt "Preferences"
 msgid "Invert Y-axis Mouse Input"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:456
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:459
 msgctxt "Preferences"
 msgid "Reload"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:457
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:460
 msgctxt "Preferences"
 msgid "Equip Spade"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:458
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:461
 msgctxt "Preferences"
 msgid "Equip Block"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:459
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:462
 msgctxt "Preferences"
 msgid "Equip Weapon"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:460
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:463
 msgctxt "Preferences"
 msgid "Equip Grenade"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:461
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:464
 msgctxt "Preferences"
 msgid "Last Used Tool"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:462
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:465
 msgctxt "Preferences"
 msgid "Switch Tools by Wheel"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:464
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:467
 msgctxt "Preferences"
 msgid "Movement"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:465
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:468
 msgctxt "Preferences"
 msgid "Move Forward"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:466
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:469
 msgctxt "Preferences"
 msgid "Move Backward"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:467
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:470
 msgctxt "Preferences"
 msgid "Move Left"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:468
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:471
 msgctxt "Preferences"
 msgid "Move Right"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:469
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:472
 msgctxt "Preferences"
 msgid "Crouch"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:470
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:473
 msgctxt "Preferences"
 msgid "Sneak"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:471
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:474
 msgctxt "Preferences"
 msgid "Jump"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:472
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:475
 msgctxt "Preferences"
 msgid "Sprint"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:474
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:477
 msgctxt "Preferences"
 msgid "Color Palette"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:475
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:478
 msgctxt "Preferences"
 msgid "Capture Color"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:476
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:479
 msgctxt "Preferences"
 msgid "Navigate up"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:477
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:480
 msgctxt "Preferences"
 msgid "Navigate down"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:478
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:481
 msgctxt "Preferences"
 msgid "Navigate left"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:479
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:482
 msgctxt "Preferences"
 msgid "Navigate right"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:480
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:483
 msgctxt "Preferences"
 msgid "Toggle extended palette"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:483
-msgctxt "Preferences"
-msgid "Scoreboard"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:484
-msgctxt "Preferences"
-msgid "Hold Large Map"
-msgstr ""
-
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:485
 msgctxt "Preferences"
-msgid "Minimap Scale"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:486
-msgctxt "Preferences"
-msgid "Toggle Map"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:487
-msgctxt "Preferences"
-msgid "Flashlight"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:488
-msgctxt "Preferences"
-msgid "Global Chat"
+msgid "Model Editor"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:489
 msgctxt "Preferences"
-msgid "Team Chat"
+msgid "Scoreboard"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:490
 msgctxt "Preferences"
-msgid "Chat Log"
+msgid "Hold Large Map"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:491
 msgctxt "Preferences"
-msgid "Chat Zoom"
+msgid "Minimap Scale"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:492
 msgctxt "Preferences"
-msgid "Pie Menu"
+msgid "Toggle Map"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:493
+msgctxt "Preferences"
+msgid "Flashlight"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:494
 msgctxt "Preferences"
-msgid "Show Teammates"
+msgid "Global Chat"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:495
+msgctxt "Preferences"
+msgid "Team Chat"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferencePanels.cpp:496
+msgctxt "Preferences"
+msgid "Chat Log"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:497
+msgctxt "Preferences"
+msgid "Chat Zoom"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:498
+msgctxt "Preferences"
+msgid "Pie Menu"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:500
+msgctxt "Preferences"
+msgid "Show Teammates"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:502
 msgctxt "Preferences"
 msgid ""
 "Hold to show teammates through walls (team ESP). Only works on servers that "
 "allow it."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:499
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:505
 msgctxt "Preferences"
 msgid "Team Ping"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:501
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:507
 msgctxt "Preferences"
 msgid ""
 "Marks a point at the crosshair for your team. Requires server support for "
 "the teamplay extension."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:504
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:510
 msgctxt "Preferences"
 msgid "Limbo Menu"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:505
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:511
 msgctxt "Preferences"
 msgid "Save Map"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:506
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:512
 msgctxt "Preferences"
 msgid "Save Sceneshot"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:507
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:513
 msgctxt "Preferences"
 msgid "Save Screenshot"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:508
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:514
 msgctxt "Preferences"
 msgid "Master Volume Up"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:509
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:515
 msgctxt "Preferences"
 msgid "Master Volume Down"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:510
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:516
 msgctxt "Preferences"
 msgid "Network Graph"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:511
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:517
 msgctxt "Preferences"
 msgid "Force Spectator Mode"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:513
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:519
 msgctxt "Preferences"
 msgid ""
 "Toggles staff spectator mode. Lets you free-cam and follow players without "
 "leaving your team (intended for admins/staff)."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:529
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:536
 msgctxt "Preferences"
 msgid "FPS Limit"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:532
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:539
 msgctxt "Preferences"
 msgid "Console Scrollback Lines"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:534
-msgctxt "Preferences"
-msgid "Server List URL"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:535
-msgctxt "Preferences"
-msgid "Server List Alt. URL"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:537
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:541
 msgctxt "Preferences"
 msgid "Allow Unicode"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:539
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:543
 msgctxt "Preferences"
 msgid ""
 "Lets you use other alphabets and symbols (such as Cyrillic or Japanese) in "
 "chat and in your name. When off, they are replaced by a placeholder."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:541
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:545
 msgctxt "Preferences"
 msgid "Screenshot Format"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:543
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:547
 msgctxt "Preferences"
 msgid "JPEG Quality"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:545
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:549
+msgctxt "Preferences"
+msgid "PNG Compression"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:552
+msgctxt "Preferences"
+msgid ""
+"Compression level for PNG screenshots. Lower is faster but makes bigger "
+"files; higher is slower but smaller. The image quality is the same."
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:555
 msgctxt "Preferences"
 msgid "Enable Startup Window"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:547
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:557
 msgctxt "Preferences"
 msgid ""
 "Shows the setup window every time you start the game. When off, goes "
 "straight to the main menu."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:549
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:559
 msgctxt "Preferences"
 msgid "Show Update Prompt"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:551
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:561
 msgctxt "Preferences"
 msgid "Shows a notice on the main menu when a newer version is available."
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:552
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:562
 msgctxt "Preferences"
 msgid "Demo Recording"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:553
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:563
 msgctxt "Preferences"
 msgid "Start/Stop Recording"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:554
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:564
 msgctxt "Preferences"
 msgid "Auto Record"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:555
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:565
 msgctxt "Preferences"
 msgid "Auto Delete Old Demos"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:556
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:566
 msgctxt "Preferences"
 msgid "Max Stored Demos"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:559
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:569
 msgctxt "Preferences"
 msgid "Demo Playback"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:560
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:570
 msgctxt "Preferences"
 msgid "Pause/Resume"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:561
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:571
 msgctxt "Preferences"
 msgid "Speed Up"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:562
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:572
 msgctxt "Preferences"
 msgid "Slow Down"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:563
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:573
 msgctxt "Preferences"
 msgid "Seek Forward"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:564
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:574
 msgctxt "Preferences"
 msgid "Seek Backward"
 msgstr ""
 
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:565
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:575
 msgctxt "Preferences"
 msgid "Toggle Demo HUD"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:578
+msgctxt "Preferences"
+msgid "Server Lists"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:579
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:629
+msgctxt "Preferences"
+msgid "Add a Server List"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:579
+msgctxt "Preferences"
+msgid "Add..."
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:582
+msgctxt "Preferences"
+msgid ""
+"Every server list here is downloaded, and all are merged into one. When "
+"lists disagree on a server's player count or capacity, the highest wins. "
+"Point at a list to see here what its last download gave. The lists that come "
+"with the game are always used; those you add can be removed."
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:595
+msgctxt "Preferences"
+msgid "Built-in"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:600
+msgctxt "Preferences"
+msgid "Remove"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:605
+msgctxt "Preferences"
+msgid "Removed"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:613
+msgctxt "Preferences"
+msgid "Checking..."
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:616
+#, c++-format
+msgctxt "Preferences"
+msgid "{0} server"
+msgid_plural "{0} servers"
+msgstr[0] ""
+msgstr[1] ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:618
+msgctxt "Preferences"
+msgid "No answer"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:620
+msgctxt "Preferences"
+msgid "Not a server list"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:631
+msgctxt "Preferences"
+msgid "Add"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:635
+msgctxt "Preferences"
+msgid "Enter an address starting with http:// or https://"
+msgstr ""
+
+#: Sources/Gui/UI/Settings/PreferencePanels.cpp:639
+#, c++-format
+msgctxt "Preferences"
+msgid "This list is already here: {0}"
 msgstr ""
 
 #: Sources/Gui/UI/Settings/PreferenceView.cpp:112
@@ -4122,18 +4463,20 @@ msgctxt "StartupScreen"
 msgid "System Info"
 msgstr ""
 
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:153
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:172
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:116
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:135
+#: Sources/Gui/UI/Widgets/TextPromptScreen.cpp:88
 msgctxt "MessageBox"
 msgid "OK"
 msgstr ""
 
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:172
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:135
+#: Sources/Gui/UI/Widgets/TextPromptScreen.cpp:96
 msgctxt "MessageBox"
 msgid "Cancel"
 msgstr ""
 
-#: Sources/Gui/UI/Widgets/MessageBox.cpp:198
+#: Sources/Gui/UI/Widgets/MessageBox.cpp:161
 msgctxt "MessageBox"
 msgid "Open this link in your browser?"
 msgstr ""
@@ -4142,85 +4485,4 @@ msgstr ""
 #, c++-format
 msgctxt "StartupScreen"
 msgid "Display {0}"
-msgstr ""
-
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:912
-#, c++-format
-msgctxt "MainScreen"
-msgid ""
-"A newer nightly ({0}) is out: update the game first to get the newest mods."
-msgstr ""
-
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:108
-#, c++-format
-msgctxt "MainScreen"
-msgid ""
-"A newer nightly is out ({1}, {0} new commit; you have {2}). Click to open "
-"the release page."
-msgid_plural ""
-"A newer nightly is out ({1}, {0} new commits; you have {2}). Click to open "
-"the release page."
-msgstr[0] ""
-msgstr[1] ""
-
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:116
-#, c++-format
-msgctxt "MainScreen"
-msgid ""
-"A newer nightly is out ({0}; you have {1}). Click to open the release page."
-msgstr ""
-
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:146
-#, c++-format
-msgctxt "MainScreen"
-msgid "Up to date (nightly {0})"
-msgstr ""
-
-#: Sources/Gui/UI/Components/UpdateNotice.cpp:228
-#, c++-format
-msgctxt "MainScreen"
-msgid ""
-"A newer ZeroSpades nightly is available!\n"
-"\n"
-"Installed nightly: {0}\n"
-"Latest nightly: {1}\n"
-"\n"
-"Open the release page to download it? ZeroSpades will close so the update "
-"can be installed."
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:537
-msgctxt "Preferences"
-msgid "Your Server Lists"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:540
-msgctxt "Preferences"
-msgid ""
-"Server lists to add to the known ones, separated by spaces. Every list is "
-"downloaded and merged into one. When lists disagree on a server's player "
-"count or capacity, the highest wins."
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:543
-msgctxt "Preferences"
-msgid "Excluded Server Lists"
-msgstr ""
-
-#: Sources/Gui/UI/Settings/PreferencePanels.cpp:546
-msgctxt "Preferences"
-msgid "Server lists not to download, known ones included, separated by spaces."
-msgstr ""
-
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1067
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1090
-msgctxt "MainScreen"
-msgid "All"
-msgstr ""
-
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1074
-#: Sources/Gui/UI/MainScreen/MainMenu.cpp:1083
-#, c++-format
-msgctxt "MainScreen"
-msgid "Server List: {0}"
 msgstr ""
