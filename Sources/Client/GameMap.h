@@ -64,6 +64,10 @@ namespace spades {
 			int Height() const { return DefaultHeight; }
 			int Depth() const { return DefaultDepth; }
 			int GroundDepth() const { return DefaultDepth - 2; }
+
+			/** Returns the z of the first solid voxel at or below `z` in the column (wraps around). */
+			int GetFloor(int x, int y, int z) const;
+			/** Returns the z of the topmost solid voxel as seen from above, or 0 if out of bounds. */
 			int GetTop(int x, int y) const;
 
 			inline bool IsValidMapCoord(const int x, const int y, const int z) const {
@@ -92,11 +96,11 @@ namespace spades {
 			}
 
 			inline bool HasNeighbors(int x, int y, int z) const {
-				return IsSolidWrapped(x + 1, y, z) 
-					|| IsSolidWrapped(x - 1, y, z) 
-					|| IsSolidWrapped(x, y + 1, z) 
-					|| IsSolidWrapped(x, y - 1, z) 
-					|| IsSolidWrapped(x, y, z + 1) 
+				return IsSolidWrapped(x + 1, y, z)
+					|| IsSolidWrapped(x - 1, y, z)
+					|| IsSolidWrapped(x, y + 1, z)
+					|| IsSolidWrapped(x, y - 1, z)
+					|| IsSolidWrapped(x, y, z + 1)
 					|| IsSolidWrapped(x, y, z - 1);
 			}
 			inline bool HasNeighbors(const IntVector3& v) const {

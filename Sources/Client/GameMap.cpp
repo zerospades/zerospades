@@ -148,14 +148,18 @@ namespace spades {
 			stream->Write(buffer.data(), buffer.size());
 		}
 
+		int GameMap::GetFloor(int x, int y, int z) const {
+			const int lastZ = Depth() - 1;
+			if (z < 0)
+				z = 0;
+			while (z < lastZ && !IsSolidWrapped(x, y, z))
+				++z;
+			return z;
+		}
 		int GameMap::GetTop(int x, int y) const {
 			if (x < 0 || x >= DefaultWidth || y < 0 || y >= DefaultHeight)
 				return 0;
-			for (int z = 0; z < DefaultDepth; z++) {
-				if (IsSolid(x, y, z))
-					return z;
-			}
-			return 0;
+			return GetFloor(x, y, 0);
 		}
 
 		bool GameMap::ClipBox(int x, int y, int z) const {
