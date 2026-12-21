@@ -18,6 +18,8 @@
 
  */
 
+#include "Shadow/LightingConstants.glsl"
+
 varying vec4 textureCoord;
 varying float flatShading;
 varying vec3 overlayNormal;
@@ -35,9 +37,6 @@ float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
 float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
 float EvaluateFresnel(float cosTheta);
-
-const float kAmbientIntensity = 0.55;
-const float kSunIntensity = 0.6; // same value as in Common.fs
 
 // Stand-in for the world's ambient light: what a reflection sees looking up
 // (-Z in overlay space) and looking down.

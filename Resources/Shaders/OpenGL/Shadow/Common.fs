@@ -20,13 +20,12 @@
 
 // Common code for sunlight shadow rendering
 
+#include "LightingConstants.glsl"
+
 #if USE_SSAO
 uniform sampler2D ssaoTexture;
 uniform vec2 ssaoTextureUVScale;
 #endif
-
-// Scale applied to the sun's direct light, on top of the `sunlight` factor
-const float kSunIntensity = 0.6;
 
 // The factor the sun's light is drawn with; at night there is none, and the sun casts
 // no light and no shadow. The sky's light is drawn at the daylight by the radiosity evaluators.

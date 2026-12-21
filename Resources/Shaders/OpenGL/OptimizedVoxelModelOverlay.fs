@@ -18,6 +18,8 @@
 
  */
 
+#include "Shadow/LightingConstants.glsl"
+
 varying vec4 textureCoord;
 varying float flatShading;
 
@@ -28,9 +30,6 @@ uniform bool outputIsLinear; // 1 when the framebuffer encodes sRGB by itself
 uniform float modelOpacity;
 
 float EvaluateVoxelModelAO(float normalizedAOID, vec2 faceCoord);
-
-const float kAmbientIntensity = 0.55;
-const float kSunIntensity = 0.6; // same value as in Common.fs
 
 void main() {
 	vec4 texData = texture2D(modelTexture, textureCoord.xy);
