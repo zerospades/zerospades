@@ -38,11 +38,6 @@ float OrenNayar(float sigma, float dotLight, float dotEye);
 float CookTorrance(vec3 eyeVec, vec3 lightVec, vec3 normal);
 float EvaluateFresnel(float cosTheta);
 
-// Stand-in for the world's ambient light: what a reflection sees looking up
-// (-Z in overlay space) and looking down.
-const vec3 skyLight = vec3(1.0);
-const vec3 groundLight = vec3(0.0);
-
 void main() {
 	vec4 texData = texture2D(modelTexture, textureCoord.xy);
 
@@ -70,10 +65,11 @@ void main() {
 	// fresnel term
 	float fresnel = EvaluateFresnel(dotNV);
 
-	// specular shading (blurred reflections, assuming roughness is high)
+	// specular shading (blurred reflections, assuming roughness is high); the
+	// stand-in environment is white looking up (-Z in overlay space) and black looking down
 	vec3 reflectDir = reflect(-eyeDirection, normal);
 	float skyFactor = clamp(0.5 - 0.5 * reflectDir.z, 0.0, 1.0);
-	vec3 specularShading = mix(groundLight, skyLight, skyFactor) * ao;
+	vec3 specularShading = vec3(skyFactor * ao);
 
 	// diffuse/specular shading for the sunlight
 	if (!isEmissive && dotNL > 0.0) {
