@@ -61,6 +61,14 @@ ZeroSpades is a client only. To host a game, use a server such as
 or [piqueserver](https://github.com/piqueserver/piqueserver).
 See the [aosprotocol](https://github.com/zerospades/aosprotocol#servers) list for all known servers.
 
+## Joining from a Browser
+
+An `aos://` link on a web page, as server lists have them, opens ZeroSpades and joins that server:
+
+- **macOS**: nothing to do once the app has been opened once.
+- **Linux**: nothing to do once the package is installed (its desktop entry handles `aos://`).
+- **Windows**: run `ZeroSpades.exe --register-file-types` once, and again if you move the game. `--unregister-file-types` undoes it.
+
 ## Demo Recording & Playback
 
 ZeroSpades supports recording and playing back gameplay demos using a format compatible with [aos_replay](https://github.com/BR-/aos_replay).

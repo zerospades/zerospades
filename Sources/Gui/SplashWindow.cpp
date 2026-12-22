@@ -22,6 +22,7 @@
 
 #include <Core/Bitmap.h>
 #include <Core/MemoryStream.h>
+#include <Gui/CommandLine.h>
 #include <Gui/Main.h>
 #include <Gui/DocumentTypes.h>
 #include <Gui/Utils/Icon.h>
@@ -97,14 +98,18 @@ namespace spades
 					}
 					break;
 				case SDL_DROPFILE: {
-					// How macOS hands over a file opened with this program: Finder
-					// starts it and sends the file to the process rather than putting
+					// How macOS hands over a file opened with this program, or an
+					// `aos://` link opened in a browser: it starts the program and
+					// sends the file or the link to the process rather than putting
 					// it on the command line, so it lands here while the splash window
-					// is up. Anything no editor opens is not ours to act on. The
-					// name is SDL's to allocate and ours to free.
+					// is up. Anything else is not ours to act on. The name is SDL's to
+					// allocate and ours to free.
 					std::string path = e.drop.file ? e.drop.file : "";
 					SDL_free(e.drop.file);
-					if (gui::IsEditableDocument(path))
+					const std::string address = ServerAddressFromArgument(path);
+					if (!address.empty())
+						g_openServerAddress = address;
+					else if (gui::IsEditableDocument(path))
 						g_openDocumentPath = path;
 					break;
 				}

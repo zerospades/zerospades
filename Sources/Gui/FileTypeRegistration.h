@@ -25,17 +25,20 @@
 namespace spades {
 	/**
 	 * Tells the desktop that this program opens the document types an editor
-	 * can open (see DocumentTypes), so a file manager offers it for them.
+	 * can open (see DocumentTypes), so a file manager offers it for them, and
+	 * `aos://` links, so a browser can join a server with it.
 	 *
 	 * Only Windows needs this at runtime: there, an association is a registry
 	 * entry a program makes for itself. A package installs the equivalent on
-	 * Linux (a MIME definition) and a bundle carries it on macOS (the document
-	 * types in its Info.plist), so both report that there is nothing to do.
+	 * Linux (a MIME definition and a desktop entry) and a bundle carries it on
+	 * macOS (the document types and the link scheme in its Info.plist), so both
+	 * report that there is nothing to do.
 	 *
 	 * The registration is per-user and additive: it adds this program to the
-	 * list of programs offered for a file without taking the file type from
+	 * list of programs offered for a file or a link without taking either from
 	 * whatever already holds it, so it needs no administrator and displaces
-	 * nothing. `Unregister` removes exactly what `Register` wrote.
+	 * nothing. Links open with this program outright only where no other
+	 * program opens them. `Unregister` removes exactly what `Register` wrote.
 	 *
 	 * Both return an empty string on success, or a message saying what failed.
 	 */

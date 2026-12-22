@@ -154,6 +154,11 @@ namespace spades {
 			ui->RunFrame(dt);
 		}
 
+		void ConsoleScreen::OpenServerAddress(const std::string& address) {
+			SPADES_MARK_FUNCTION();
+			subview->OpenServerAddress(address);
+		}
+
 		void ConsoleScreen::RunFrameLate(float dt) {
 			SPADES_MARK_FUNCTION();
 			subview->RunFrameLate(dt);

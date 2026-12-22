@@ -143,6 +143,124 @@ namespace spades {
 		}
 	} // namespace
 
+	// --- `aos://` links, which a browser hands to whatever the desktop says
+	// opens them.
+	namespace {
+		const wchar_t* const kLinkScheme = L"aos";
+		const wchar_t* const kLinkDescription = L"URL:Ace of Spades server";
+		const wchar_t* const kLinkProgIdKey = L"Software\\Classes\\ZeroSpades.aos";
+		const wchar_t* const kLinkSchemeKey = L"Software\\Classes\\aos";
+		const wchar_t* const kCapabilitiesKey = L"Software\\ZeroSpades\\Capabilities";
+		const wchar_t* const kRegisteredApplicationsKey = L"Software\\RegisteredApplications";
+		const wchar_t* const kApplicationName = L"ZeroSpades";
+		/** Says, in the scheme's own key, that this program wrote it. */
+		const wchar_t* const kOwnerValue = L"RegisteredBy";
+
+		/** Whether the user's `aos` key is one this program wrote. */
+		bool OwnsLinkScheme() {
+			wchar_t buf[64];
+			DWORD size = sizeof(buf);
+			LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, kLinkSchemeKey, kOwnerValue,
+			                              RRF_RT_REG_SZ, nullptr, buf, &size);
+			return status == ERROR_SUCCESS && std::wstring(buf) == kApplicationName;
+		}
+
+		/** Whether anything, for this user or for the machine, opens the scheme. */
+		bool LinkSchemeIsTaken() {
+			HKEY key = nullptr;
+			if (RegOpenKeyExW(HKEY_CLASSES_ROOT, kLinkScheme, 0, KEY_READ, &key) != ERROR_SUCCESS)
+				return false;
+			RegCloseKey(key);
+			return true;
+		}
+
+		/** What opens a link, under `key`: the description that makes the key a
+		 *  link scheme, the icon, and the command. */
+		LSTATUS WriteLinkHandler(const std::wstring& key, const std::wstring& exe) {
+			LSTATUS status = WriteString(HKEY_CURRENT_USER, key, nullptr, kLinkDescription);
+			if (status != ERROR_SUCCESS)
+				return status;
+			// Its presence is what tells a browser the key stands for a scheme.
+			status = WriteString(HKEY_CURRENT_USER, key, L"URL Protocol", std::wstring());
+			if (status != ERROR_SUCCESS)
+				return status;
+			status = WriteString(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, exe + L",0");
+			if (status != ERROR_SUCCESS)
+				return status;
+			// The link comes from a web page: after `--` it is an address or
+			// nothing, whatever it was made to look like.
+			return WriteString(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr,
+			                   L"\"" + exe + L"\" -- \"%1\"");
+		}
+
+		std::string RegisterLinkScheme(const std::wstring& exe) {
+			// Offered for the scheme, as for a file type: the program is listed
+			// among those that can open it, where the user picks one (Settings,
+			// Default apps), and takes it from nobody.
+			LSTATUS status = WriteLinkHandler(kLinkProgIdKey, exe);
+			if (status != ERROR_SUCCESS)
+				return ErrorMessage("Writing the link type", status);
+
+			status =
+			  WriteString(HKEY_CURRENT_USER, kCapabilitiesKey, L"ApplicationName", kApplicationName);
+			if (status == ERROR_SUCCESS)
+				status = WriteString(HKEY_CURRENT_USER, kCapabilitiesKey, L"ApplicationDescription",
+				                     L"A client for Ace of Spades servers");
+			if (status == ERROR_SUCCESS)
+				status =
+				  WriteString(HKEY_CURRENT_USER, std::wstring(kCapabilitiesKey) + L"\\URLAssociations",
+				              kLinkScheme, L"ZeroSpades.aos");
+			if (status == ERROR_SUCCESS)
+				status = WriteString(HKEY_CURRENT_USER, kRegisteredApplicationsKey,
+				                     kApplicationName, kCapabilitiesKey);
+			if (status != ERROR_SUCCESS)
+				return ErrorMessage("Adding the program to the link type", status);
+
+			// The scheme itself, which is what opens a link when the user has
+			// picked nothing: only where no program has it, or where this one
+			// already wrote it (and may have moved since).
+			if (!LinkSchemeIsTaken() || OwnsLinkScheme()) {
+				status = WriteLinkHandler(kLinkSchemeKey, exe);
+				if (status == ERROR_SUCCESS)
+					status = WriteString(HKEY_CURRENT_USER, kLinkSchemeKey, kOwnerValue,
+					                     kApplicationName);
+				if (status != ERROR_SUCCESS)
+					return ErrorMessage("Writing the link scheme", status);
+			}
+			return std::string();
+		}
+
+		std::string UnregisterLinkScheme() {
+			// Before anything else: what says the scheme's key is ours is in it.
+			if (OwnsLinkScheme()) {
+				LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, kLinkSchemeKey);
+				if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+					return ErrorMessage("Removing the link scheme", status);
+			}
+
+			LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, kLinkProgIdKey);
+			if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+				return ErrorMessage("Removing the link type", status);
+
+			status = RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilitiesKey);
+			if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+				return ErrorMessage("Removing the program from the link type", status);
+			// The key the capabilities were in, if they were all it held.
+			RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ZeroSpades");
+
+			HKEY key = nullptr;
+			status =
+			  RegOpenKeyExW(HKEY_CURRENT_USER, kRegisteredApplicationsKey, 0, KEY_SET_VALUE, &key);
+			if (status == ERROR_SUCCESS) {
+				RegDeleteValueW(key, kApplicationName);
+				RegCloseKey(key);
+			} else if (status != ERROR_FILE_NOT_FOUND) {
+				return ErrorMessage("Removing the program from the registered ones", status);
+			}
+			return std::string();
+		}
+	} // namespace
+
 	std::string RegisterFileTypes() {
 		const std::wstring exe = ExecutablePath();
 		if (exe.empty())
@@ -162,6 +280,10 @@ namespace spades {
 		if (!any)
 			return "No file type to register";
 
+		std::string error = RegisterLinkScheme(exe);
+		if (!error.empty())
+			return error;
+
 		// Shell caches associations; without this the change shows up only after
 		// a sign-out.
 		SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
@@ -178,16 +300,19 @@ namespace spades {
 			if (firstError.empty())
 				firstError = error;
 		}
+		std::string error = UnregisterLinkScheme();
+		if (firstError.empty())
+			firstError = error;
 		SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 		return firstError;
 	}
 #else
 	namespace {
 		// Linux packages install a MIME definition and a desktop entry; a macOS
-		// bundle carries its document types in its Info.plist. Neither is a thing
-		// the running program writes for itself.
-		const char* const kNotOurJob = "This system registers file types when the program is "
-		                               "installed, not from the program itself";
+		// bundle carries its document types and its link scheme in its
+		// Info.plist. Neither is a thing the running program writes for itself.
+		const char* const kNotOurJob = "This system registers file types and links when the "
+		                               "program is installed, not from the program itself";
 	} // namespace
 
 	std::string RegisterFileTypes() { return kNotOurJob; }

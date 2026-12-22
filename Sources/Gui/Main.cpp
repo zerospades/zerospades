@@ -235,6 +235,7 @@ namespace spades {
 	std::string g_executablePath;
 	bool g_openModsTab = false;
 	std::string g_openDocumentPath;
+	std::string g_openServerAddress;
 	bool g_tryMod = false;
 
 	void StartClient(const spades::ServerAddress& addr) {
@@ -468,9 +469,10 @@ int main(int argc, char** argv) {
 			fprintf(stderr, "%s\n", error.c_str());
 			return 1;
 		}
-		printf("%s\n", commandLine.registerFileTypes
-		                  ? "ZeroSpades is now offered for voxel model files."
-		                  : "ZeroSpades is no longer offered for voxel model files.");
+		printf("%s\n",
+		       commandLine.registerFileTypes
+		         ? "ZeroSpades is now offered for voxel model files and aos:// links."
+		         : "ZeroSpades is no longer offered for voxel model files and aos:// links.");
 		return 0;
 	}
 
@@ -478,6 +480,7 @@ int main(int argc, char** argv) {
 	spades::g_openModsTab = commandLine.openModsTab;
 	spades::g_tryMod = !commandLine.tryMod.empty();
 	spades::g_openDocumentPath = commandLine.openDocument;
+	spades::g_openServerAddress = commandLine.serverAddress;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 
@@ -865,7 +868,7 @@ int main(int argc, char** argv) {
 
 			SPLog("Starting demo replay: %s", g_commandLine.replayPath.c_str());
 			spades::StartDemoReplay(g_commandLine.replayPath);
-		} else if (g_commandLine.serverAddress.empty()) {
+		} else if (spades::g_openServerAddress.empty()) {
 			// A file to open is a destination of its own: the setup window would
 			// only stand between the player and the file they asked for.
 			if (spades::g_openModsTab || spades::g_tryMod || !spades::g_openDocumentPath.empty() ||
@@ -883,7 +886,7 @@ int main(int argc, char** argv) {
 		} else {
 			splashWindow.reset();
 
-			spades::ServerAddress host(g_commandLine.serverAddress, g_commandLine.protocolVersion);
+			spades::ServerAddress host(spades::g_openServerAddress, g_commandLine.protocolVersion);
 			spades::StartClient(host);
 		}
 

@@ -45,6 +45,14 @@ namespace spades {
 			virtual bool NeedsAbsoluteMouseCoordinate() { return false; }
 			virtual void WheelEvent(float x, float y) {}
 
+			/**
+			 * The desktop asks the running program to join a server
+			 * (`aos://...`), as macOS does for a link opened in a browser while
+			 * the program is running. A view that cannot leave what it is doing
+			 * ignores it.
+			 */
+			virtual void OpenServerAddress(const std::string& address) {}
+
 			/** Called for every frame. */
 			virtual void RunFrame(float dt) {}
 			/** Called for every frame after `RunFrame`. */

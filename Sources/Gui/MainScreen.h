@@ -52,6 +52,9 @@ namespace spades {
 			void OpenDocumentFile(const std::string& path);
 			/** A file to open once the UI exists; empty once it has been. */
 			std::string pendingDocumentPath;
+			/** A server to join once the menus are what is shown; empty once
+			 *  it has been. */
+			std::string pendingServerAddress;
 
 			void RestoreRenderer();
 
@@ -82,6 +85,7 @@ namespace spades {
 			bool AcceptsTextInput() override;
 			AABB2 GetTextInputRect() override;
 			void WheelEvent(float x, float y) override;
+			void OpenServerAddress(const std::string& address) override;
 			bool NeedsAbsoluteMouseCoordinate() override;
 
 			void RunFrame(float dt) override;

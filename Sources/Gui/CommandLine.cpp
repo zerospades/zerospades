@@ -91,10 +91,11 @@ namespace spades {
 				   return std::string();
 			   }},
 			  {"--register-file-types", nullptr, nullptr, 0,
-			   "offer this program for the files its editors open, so\n"
-			   "a file manager can open one with it. Windows only, for\n"
-			   "the current user; elsewhere this is done when the\n"
-			   "program is installed.",
+			   "offer this program for the files its editors open and\n"
+			   "for aos:// links, so a file manager can open one with\n"
+			   "it and a browser can join a server with it. Windows\n"
+			   "only, for the current user; elsewhere this is done\n"
+			   "when the program is installed.",
 			   [](CommandLine& c, const std::vector<std::string>&) {
 				   c.registerFileTypes = true;
 				   return std::string();
@@ -126,12 +127,6 @@ namespace spades {
 			return nullptr;
 		}
 
-		// `aos://...`, as a server address is written; the scheme in any case.
-		bool IsServerAddress(const std::string& arg) {
-			static const std::string scheme = "aos://";
-			return arg.size() > scheme.size() && EqualsIgnoringCase(arg.substr(0, scheme.size()), scheme);
-		}
-
 		// The protocol version a server address is spoken to with, in every
 		// spelling that has been accepted around it: `0.75`, `.75`, `75`,
 		// each with or without `v=`, and 76 the same ways.
@@ -158,6 +153,20 @@ namespace spades {
 			std::fprintf(stderr, "%s\n(--help lists the options)\n", message.c_str());
 		}
 	} // namespace
+
+	std::string ServerAddressFromArgument(const std::string& arg) {
+		static const std::string scheme = "aos://";
+		if (arg.size() <= scheme.size() ||
+		    !EqualsIgnoringCase(arg.substr(0, scheme.size()), scheme))
+			return std::string();
+
+		// The rest of the program looks for the scheme as it is written here.
+		// A link may end with a slash, which is no part of the address.
+		std::string address = scheme + arg.substr(scheme.size());
+		while (address.size() > scheme.size() && address.back() == '/')
+			address.pop_back();
+		return address.size() > scheme.size() ? address : std::string();
+	}
 
 	std::string LocalPathFromArgument(const std::string& arg) {
 		static const std::string scheme = "file://";
@@ -209,8 +218,9 @@ namespace spades {
 			if (arg[0] != '-' || optionsEnded) {
 				// What is not an option: a server address, its protocol
 				// version, or a file to open.
-				if (IsServerAddress(arg)) {
-					out.serverAddress = arg;
+				const std::string address = ServerAddressFromArgument(arg);
+				if (!address.empty()) {
+					out.serverAddress = address;
 				} else if (ParseProtocolVersion(arg, out.protocolVersion)) {
 					versionGiven = true;
 				} else {

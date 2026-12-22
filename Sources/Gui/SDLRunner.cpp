@@ -24,6 +24,7 @@
 
 #include "SDLRunner.h"
 
+#include <Gui/CommandLine.h>
 #include <Gui/Utils/DisplayUtils.h>
 
 #include <Gui/Utils/Icon.h>
@@ -168,9 +169,18 @@ namespace spades {
 				case SDL_KEYUP: view.KeyEvent(TranslateKey(event.key.keysym), false); break;
 				case SDL_TEXTINPUT: view.TextInputEvent(event.text.text); break;
 				// A file is opened with this program at startup, not by dropping it on
-				// a running one. The name still has to be released: SDL allocated it
-				// for a receiver, and here there is none.
-				case SDL_DROPFILE: SDL_free(event.drop.file); break;
+				// a running one. An `aos://` link is another matter: macOS sends one
+				// opened in a browser to the program that is already running, where
+				// Windows and Linux start another. The name is SDL's to allocate and
+				// ours to free.
+				case SDL_DROPFILE: {
+					const std::string address =
+					  ServerAddressFromArgument(event.drop.file ? event.drop.file : "");
+					SDL_free(event.drop.file);
+					if (!address.empty())
+						view.OpenServerAddress(address);
+					break;
+				}
 				case SDL_TEXTEDITING:
 					view.TextEditingEvent(event.edit.text, event.edit.start, event.edit.length);
 					break;

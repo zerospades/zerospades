@@ -75,6 +75,14 @@ namespace spades {
 	void PrintCommandLineHelp(const char* program);
 
 	/**
+	 * The server address in what a desktop hands over for an `aos://` link, as
+	 * a browser passes the link it was asked to open: the scheme in lower case
+	 * whatever case it came in, and without the slash a link may end with.
+	 * Empty when `arg` is not such a link.
+	 */
+	std::string ServerAddressFromArgument(const std::string& arg);
+
+	/**
 	 * A local path from what a desktop hands over: a `file://` URL as a file
 	 * manager passes one (percent-encoded), or a path, returned unchanged.
 	 */

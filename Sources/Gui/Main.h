@@ -43,6 +43,12 @@ namespace spades {
 	 * Empty when the program was started without one. Cleared once opened. */
 	extern std::string g_openDocumentPath;
 
+	/** A server to connect to at startup (`aos://...`), from the command line,
+	 * which is also how Windows and Linux hand over a link opened in a browser,
+	 * or from the link macOS sends to the process it has just started. Empty
+	 * when the program was started without one. */
+	extern std::string g_openServerAddress;
+
 	void StartClient(const ServerAddress&);
 	/** Runs the main screen. A model path opens it straight in the editor, which
 	 * is how a file given on the command line or by the desktop gets there. */

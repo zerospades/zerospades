@@ -276,6 +276,19 @@ namespace spades {
 				OpenDocumentFile(path);
 				return;
 			}
+			// Asked by the desktop to join a server: from here, as the menus do it,
+			// and where a game client may be created.
+			if (ui && !subview && !pendingServerAddress.empty()) {
+				std::string address;
+				address.swap(pendingServerAddress);
+				SPLog("Joining '%s', as the desktop asked", address.c_str());
+				// Through the helper, which is what a click in the server list
+				// goes through: it names the server on the loading screen.
+				std::string msg = helper->ConnectServer(address, 3);
+				if (!msg.empty())
+					helper->errorMessage = msg;
+				return;
+			}
 			if (!subview)
 				return;
 
@@ -314,6 +327,17 @@ namespace spades {
 				throw;
 			}
 
+		}
+
+		void MainScreen::OpenServerAddress(const std::string& address) {
+			SPADES_MARK_FUNCTION();
+			// A game or an editor is not left for a link: whoever is in one
+			// would lose it to a click made somewhere else.
+			if (subview) {
+				SPLog("Not joining '%s': a game or an editor is open", address.c_str());
+				return;
+			}
+			pendingServerAddress = address;
 		}
 
 		void MainScreen::OpenDocumentFile(const std::string& path) {
