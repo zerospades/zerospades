@@ -11,13 +11,6 @@ Open work only; what is done is in the git history. The GL renderer in
       whose packed 24-bit integers then read as garbage floats. Convert in a fragment
       or compute pass there, or refuse Vulkan in setup without D32S8.
 
-## Known deltas from GL
-
-- [ ] **Fog2 in-scatter dimmer than GL** — the flat `Sky.frag` fog-colour fill is
-      still drawn under Fog2 to compensate. Re-check against GL now that depth is
-      sampled through `sceneDepthSampleImage` (a D32 image read through `sampler2D`
-      returned 0 on MoltenVK), then drop the workaround once Fog2 matches.
-
 ## Renderer contract of the UI scale / high-DPI work
 
 The 2D layer is in window units and the swapchain in pixels, as in GL: the
