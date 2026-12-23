@@ -43,5 +43,12 @@ namespace spades {
 	 * Both return an empty string on success, or a message saying what failed.
 	 */
 	std::string RegisterFileTypes();
+
+	/**
+	 * Whether there is a registration to offer the user: the system leaves it
+	 * to the program (Windows), and it is not in place for the program where
+	 * it is now.
+	 */
+	bool CanOfferFileTypeRegistration();
 	std::string UnregisterFileTypes();
 } // namespace spades

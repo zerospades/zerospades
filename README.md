@@ -67,7 +67,7 @@ An `aos://` link on a web page, as server lists have them, opens ZeroSpades and 
 
 - **macOS**: nothing to do once the app has been opened once.
 - **Linux**: nothing to do once the package is installed (its desktop entry handles `aos://`).
-- **Windows**: run `ZeroSpades.exe --register-file-types` once, and again if you move the game. `--unregister-file-types` undoes it.
+- **Windows**: the game asks on its first start. To change the answer later, or after moving the game, run `ZeroSpades.exe --register-file-types`; `--unregister-file-types` undoes it.
 
 ## Demo Recording & Playback
 

@@ -174,6 +174,12 @@ namespace spades {
 			return true;
 		}
 
+		// The link comes from a web page: after `--` it is an address or
+		// nothing, whatever it was made to look like.
+		std::wstring LinkCommand(const std::wstring& exe) {
+			return L"\"" + exe + L"\" -- \"%1\"";
+		}
+
 		/** What opens a link, under `key`: the description that makes the key a
 		 *  link scheme, the icon, and the command. */
 		LSTATUS WriteLinkHandler(const std::wstring& key, const std::wstring& exe) {
@@ -187,10 +193,8 @@ namespace spades {
 			status = WriteString(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, exe + L",0");
 			if (status != ERROR_SUCCESS)
 				return status;
-			// The link comes from a web page: after `--` it is an address or
-			// nothing, whatever it was made to look like.
 			return WriteString(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr,
-			                   L"\"" + exe + L"\" -- \"%1\"");
+			                   LinkCommand(exe));
 		}
 
 		std::string RegisterLinkScheme(const std::wstring& exe) {
@@ -261,6 +265,22 @@ namespace spades {
 		}
 	} // namespace
 
+	bool CanOfferFileTypeRegistration() {
+		const std::wstring exe = ExecutablePath();
+		if (exe.empty())
+			return false;
+
+		// Registered already, and for the program where it is now: the link
+		// type is the last thing a registration writes, and its command names
+		// the executable.
+		std::vector<wchar_t> buf(32768);
+		DWORD size = DWORD(buf.size() * sizeof(wchar_t));
+		LSTATUS status = RegGetValueW(
+		  HKEY_CURRENT_USER, (std::wstring(kLinkProgIdKey) + L"\\shell\\open\\command").c_str(),
+		  nullptr, RRF_RT_REG_SZ, nullptr, buf.data(), &size);
+		return !(status == ERROR_SUCCESS && std::wstring(buf.data()) == LinkCommand(exe));
+	}
+
 	std::string RegisterFileTypes() {
 		const std::wstring exe = ExecutablePath();
 		if (exe.empty())
@@ -314,6 +334,8 @@ namespace spades {
 		const char* const kNotOurJob = "This system registers file types and links when the "
 		                               "program is installed, not from the program itself";
 	} // namespace
+
+	bool CanOfferFileTypeRegistration() { return false; }
 
 	std::string RegisterFileTypes() { return kNotOurJob; }
 
