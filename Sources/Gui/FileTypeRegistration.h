@@ -40,7 +40,8 @@ namespace spades {
 	 * nothing. A link, or a double click on a file, opens with this program
 	 * outright only where no other program opens it; elsewhere the user picks
 	 * it in the system's settings.
-	 * `Unregister` removes what `Register` wrote.
+	 * `Unregister` removes what `Register` wrote, and the keys it made for
+	 * it where nothing else is in them.
 	 *
 	 * Both return an empty string on success, or a message saying what failed.
 	 * `opensLinks`, when given, is told whether a link now opens with this

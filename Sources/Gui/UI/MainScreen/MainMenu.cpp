@@ -30,7 +30,6 @@
 #include <Core/ShellApi.h>
 #include <Core/Strings.h>
 #include <Gui/FileTypeRegistration.h>
-#include <Gui/Main.h>
 #include <Gui/MainScreenHelper.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/OfficialMods.h>
@@ -1272,25 +1271,30 @@ namespace spades {
 				}
 			}
 
-			// Once the menus are what the player is looking at, with nothing
-			// else asked of them.
+			// Says, frame by frame, that the menus are what the player is looking
+			// at with no dialog before them: what the main screen waits for to
+			// join a server the desktop asked for.
+			if (IsEnabled())
+				helper->menuIdle = true;
+
+			// Then, with nothing else asked of the player.
 			if (IsEnabled())
 				OfferFileTypeRegistration();
 		}
 
 		void MainScreenMainMenu::OfferFileTypeRegistration() {
-			// Looked into once per run: the menus are rebuilt and come back
-			// here, and the answer to "is it registered" is in the registry.
-			static bool considered = false;
-			if (considered)
+			// Dealt with once per run, and only then: menus rebuilt while the
+			// question is up (the window was resized) ask it again.
+			if (helper->fileTypesQuestionSettled)
 				return;
-			considered = true;
 
 			// Not on a start made for something else: a file, a link or a mod
 			// to try is what the player is after, not a question.
-			if ((int)cl_fileTypesAsked != 0 || g_tryMod || g_openModsTab ||
-			    helper->HasPendingStart() || !CanOfferFileTypeRegistration())
+			if ((int)cl_fileTypesAsked != 0 || helper->StartedForSomethingElse() ||
+			    !CanOfferFileTypeRegistration()) {
+				helper->fileTypesQuestionSettled = true;
 				return;
+			}
 
 			Handle<ConfirmScreen> cs = Handle<ConfirmScreen>::New(
 			  this,
@@ -1311,7 +1315,10 @@ namespace spades {
 				return;
 			// Answered, one way or the other: not asked again. Setup changes it
 			// later (under Misc), as does the command line.
+			// Written down now: a run that ends badly would ask again.
+			helper->fileTypesQuestionSettled = true;
 			cl_fileTypesAsked = 1;
+			Settings::GetInstance()->Flush();
 			if (!cs->GetResult())
 				return;
 

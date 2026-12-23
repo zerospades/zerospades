@@ -87,8 +87,9 @@ namespace spades {
 	 * whatever case it came in, and without the slash a link may end with.
 	 *
 	 * A link comes from a web page, so only what an address is made of gets
-	 * through: a host name or a number, then a port, a protocol version
-	 * (`:0.75`, `:0.76`) or both. Empty for anything else.
+	 * through: a host name, a dotted address or a number, then a port (1 to
+	 * 65535), a protocol version (`:0.75`, `:0.76`), or a port and a version in
+	 * that order. Empty for anything else.
 	 */
 	std::string ServerAddressFromArgument(const std::string& arg);
 

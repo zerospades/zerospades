@@ -52,9 +52,12 @@ namespace spades {
 			void OpenDocumentFile(const std::string& path);
 			/** A file to open once the UI exists; empty once it has been. */
 			std::string pendingDocumentPath;
-			/** A server to join once the menus are what is shown; empty once
-			 *  it has been. */
+			/** A server to join once the menus are what is shown, with no dialog
+			 *  before them; empty once it has been. */
 			std::string pendingServerAddress;
+			/** Whether the screen was started for a file or a server, which the
+			 *  two above only say until they are acted on. */
+			const bool startedForTarget;
 
 			void RestoreRenderer();
 

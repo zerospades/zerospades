@@ -118,9 +118,16 @@ namespace spades {
 			int GetServerPing(std::string address);
 			std::string ConnectServer(std::string hostname, int protocolVersion, std::string mapName = "");
 			std::string GetPendingErrorMessage();
-			/** Whether the main screen was started for a file or a server it
-			 *  has yet to open, so the menus are only passed through. */
-			bool HasPendingStart() const;
+			/** Whether this start was made for something else than the menus: a
+			 *  file, a server, a mod to try, or the Mods tab after a restart. */
+			bool StartedForSomethingElse() const;
+			/** Set by the main menu on every frame it is shown with no dialog
+			 *  before it, and cleared by the main screen once read. */
+			bool menuIdle = false;
+			/** Whether the question about opening links and files has been
+			 *  dealt with for this run: answered, or not to be asked. It
+			 *  outlives the menus, which are rebuilt when the window changes. */
+			bool fileTypesQuestionSettled = false;
 
 			std::string GetCredits();
 

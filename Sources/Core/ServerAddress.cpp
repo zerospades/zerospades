@@ -43,8 +43,10 @@ namespace spades {
 	}
 
 	namespace {
-		std::regex const v075regex{"(.*):0?\\.?75"};
-		std::regex const v076regex{"(.*):0?\\.?76"};
+		// The version an address may end with: `:0.75` or `:.75`, with its dot,
+		// as a bare `:75` is a port.
+		std::regex const v075regex{"(.*):0?\\.75"};
+		std::regex const v076regex{"(.*):0?\\.76"};
 	} // namespace
 
 	ServerAddress::ServerAddress(std::string address, ProtocolVersion version)
@@ -68,24 +70,38 @@ namespace spades {
 		return address;
 	}
 
-	ENetAddress ServerAddress::GetENetAddress() const {
+	bool ServerAddress::Resolve(ENetAddress& addr) const {
 		std::string address = StripProtocol(mAddress);
 
-		ENetAddress addr;
+		// Nothing is left as it was found: an address that does not resolve
+		// is no address (ENET_HOST_ANY), not whatever was there.
+		addr = ENetAddress();
 		size_t pos = address.find(':');
 		if (pos == std::string::npos) {
-			// addr = address;
 			addr.port = 32887;
 		} else {
 			addr.port = atoi(address.substr(pos + 1).c_str());
 			address = address.substr(0, pos);
 		}
 
-		if (address.find('.') != std::string::npos)
-			enet_address_set_host(&addr, address.c_str());
-		else
+		// A number is the address itself, as Ace of Spades writes one; anything
+		// else is a name or a dotted address to look up.
+		const bool isNumber =
+		  !address.empty() && address.find_first_not_of("0123456789") == std::string::npos;
+		if (isNumber) {
 			addr.host = ParseIntegerAddress(address);
+			return true;
+		}
+		if (address.empty() || enet_address_set_host(&addr, address.c_str()) != 0) {
+			addr.host = ENET_HOST_ANY;
+			return false;
+		}
+		return true;
+	}
 
+	ENetAddress ServerAddress::GetENetAddress() const {
+		ENetAddress addr;
+		Resolve(addr);
 		return addr;
 	}
 

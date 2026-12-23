@@ -88,10 +88,45 @@ namespace spades {
 		std::wstring ReadString(HKEY root, const std::wstring& subKey, const wchar_t* valueName) {
 			wchar_t buf[512];
 			DWORD size = sizeof(buf);
-			if (RegGetValueW(root, subKey.c_str(), valueName, RRF_RT_REG_SZ, nullptr, buf,
+			if (RegGetValueW(root, subKey.c_str(), valueName,
+			                 RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, buf,
 			                 &size) != ERROR_SUCCESS)
 				return std::wstring();
 			return std::wstring(buf);
+		}
+
+		/** Removes `subKey` if nothing is left in it, neither a key nor a value. */
+		void DeleteKeyIfEmpty(const std::wstring& subKey) {
+			HKEY key = nullptr;
+			if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey.c_str(), 0, KEY_READ, &key) !=
+			    ERROR_SUCCESS)
+				return;
+			DWORD subKeys = 0, values = 0;
+			LSTATUS status = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subKeys, nullptr,
+			                                  nullptr, &values, nullptr, nullptr, nullptr, nullptr);
+			RegCloseKey(key);
+			if (status == ERROR_SUCCESS && subKeys == 0 && values == 0)
+				RegDeleteKeyW(HKEY_CURRENT_USER, subKey.c_str());
+		}
+
+		/** Whether a program other than `progId` is offered for `extension`,
+		 *  for this user or for the machine. */
+		bool OtherProgramOffered(const std::wstring& extension, const std::wstring& progId) {
+			HKEY key = nullptr;
+			if (RegOpenKeyExW(HKEY_CLASSES_ROOT, (extension + L"\\OpenWithProgids").c_str(), 0,
+			                  KEY_READ, &key) != ERROR_SUCCESS)
+				return false;
+			bool other = false;
+			for (DWORD index = 0; !other; index++) {
+				wchar_t name[256];
+				DWORD length = DWORD(sizeof(name) / sizeof(name[0]));
+				if (RegEnumValueW(key, index, name, &length, nullptr, nullptr, nullptr,
+				                  nullptr) != ERROR_SUCCESS)
+					break;
+				other = progId != name;
+			}
+			RegCloseKey(key);
+			return other;
 		}
 	} // namespace
 
@@ -127,11 +162,12 @@ namespace spades {
 			if (status != ERROR_SUCCESS)
 				return ErrorMessage("Adding the program to the file type", status);
 
-			// And what a double click opens, only where no program is: a type
-			// nothing opens has nothing to lose, and the file opens without a
-			// question. Where this program already was, it stays.
+			// And what a double click opens, only where no program is, neither
+			// as what opens the type nor offered for it: a type nothing opens
+			// has nothing to lose, and the file opens without a question. Where
+			// this program already was, it stays.
 			const std::wstring holder = ReadString(HKEY_CLASSES_ROOT, extension, nullptr);
-			if (holder.empty() || holder == progId) {
+			if (holder == progId || (holder.empty() && !OtherProgramOffered(extension, progId))) {
 				status = WriteString(HKEY_CURRENT_USER, L"Software\\Classes\\" + extension, nullptr,
 				                     progId);
 				if (status != ERROR_SUCCESS)
@@ -174,6 +210,10 @@ namespace spades {
 			} else if (status != ERROR_FILE_NOT_FOUND) {
 				return ErrorMessage("Removing the program from the file type", status);
 			}
+
+			// The keys made for the two, where they were all that was in them.
+			DeleteKeyIfEmpty(extensionKey + L"\\OpenWithProgids");
+			DeleteKeyIfEmpty(extensionKey);
 			return std::string();
 		}
 	} // namespace
@@ -200,6 +240,21 @@ namespace spades {
 			LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, kLinkSchemeKey, kOwnerValue,
 			                              RRF_RT_REG_SZ, nullptr, buf, &size);
 			return status == ERROR_SUCCESS && std::wstring(buf) == kApplicationName;
+		}
+
+		/** Whether the user picked, in the system's settings, another program
+		 *  for the scheme than this one: that choice is what opens a link. */
+		bool UserChoseAnotherForLinks() {
+			const std::wstring choice =
+			  ReadString(HKEY_CURRENT_USER,
+			             L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\"
+			             L"aos\\UserChoice",
+			             L"ProgId");
+			if (choice.empty() || choice == kLinkProgId)
+				return false;
+			// The scheme's own key, picked by its name, is this program where
+			// the key is.
+			return !(choice == kLinkScheme && OwnsLinkScheme());
 		}
 
 		/** Whether anything, for this user or for the machine, opens the scheme. */
@@ -278,7 +333,7 @@ namespace spades {
 					status = WriteLinkHandler(kLinkSchemeKey, exe);
 				if (status != ERROR_SUCCESS)
 					return ErrorMessage("Writing the link scheme", status);
-				opensLinks = true;
+				opensLinks = !UserChoseAnotherForLinks();
 			}
 
 			// Last, as what says the registration went through to its end (see
@@ -289,19 +344,6 @@ namespace spades {
 			if (status != ERROR_SUCCESS)
 				return ErrorMessage("Listing the program for the link type", status);
 			return std::string();
-		}
-
-		/** Removes `subKey` if nothing is left in it, neither a key nor a value. */
-		void DeleteKeyIfEmpty(const wchar_t* subKey) {
-			HKEY key = nullptr;
-			if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
-				return;
-			DWORD subKeys = 0, values = 0;
-			LSTATUS status = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subKeys, nullptr,
-			                                  nullptr, &values, nullptr, nullptr, nullptr, nullptr);
-			RegCloseKey(key);
-			if (status == ERROR_SUCCESS && subKeys == 0 && values == 0)
-				RegDeleteKeyW(HKEY_CURRENT_USER, subKey);
 		}
 
 		std::string UnregisterLinkScheme() {
@@ -357,7 +399,11 @@ namespace spades {
 		LSTATUS status = RegGetValueW(
 		  HKEY_CURRENT_USER, (std::wstring(kLinkProgIdKey) + L"\\shell\\open\\command").c_str(),
 		  nullptr, RRF_RT_REG_SZ, nullptr, buf.data(), &size);
-		return !(status == ERROR_SUCCESS && std::wstring(buf.data()) == LinkCommand(exe));
+		// Without case, as paths are: the same program started another way may
+		// be spelled another way.
+		return !(status == ERROR_SUCCESS &&
+		         CompareStringOrdinal(buf.data(), -1, LinkCommand(exe).c_str(), -1, TRUE) ==
+		           CSTR_EQUAL);
 	}
 
 	std::string RegisterFileTypes(bool* opensLinks) {
@@ -370,28 +416,26 @@ namespace spades {
 		// Only what an editor can open: offering the program for a file it
 		// would refuse helps nobody.
 		bool any = false;
+		std::string error;
 		for (const gui::DocumentType& type : gui::DocumentTypes()) {
-			if (!type.editable)
+			if (!type.editable || !error.empty())
 				continue;
 			any = true;
-			std::string error = RegisterFileType(type, exe);
-			if (!error.empty())
-				return error;
+			error = RegisterFileType(type, exe);
 		}
 		if (!any)
 			return "No file type to register";
 
 		bool links = false;
-		std::string error = RegisterLinkScheme(exe, links);
-		if (!error.empty())
-			return error;
+		if (error.empty())
+			error = RegisterLinkScheme(exe, links);
 		if (opensLinks)
-			*opensLinks = links;
+			*opensLinks = error.empty() && links;
 
 		// Shell caches associations; without this the change shows up only after
-		// a sign-out.
+		// a sign-out. Also for what was written before a failure.
 		SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-		return std::string();
+		return error;
 	}
 
 	std::string UnregisterFileTypes() {

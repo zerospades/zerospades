@@ -452,8 +452,22 @@ int main(int argc, char** argv) {
 	AttachToParentConsole();
 
 	spades::CommandLine& commandLine = g_commandLine;
-	if (spades::ParseCommandLine(argc, argv, commandLine) != spades::CommandLineResult::Run)
+	if (spades::ParseCommandLine(argc, argv, commandLine) != spades::CommandLineResult::Run) {
+		// A link that is no server address came from a click in a browser, and
+		// whoever clicked has no terminal to read why nothing happened.
+		for (int i = 1; i < argc; i++) {
+			const std::string arg = argv[i] ? argv[i] : "";
+			if (!spades::IsServerLink(arg) || !spades::ServerAddressFromArgument(arg).empty())
+				continue;
+			const std::string shown = arg.size() > 120 ? arg.substr(0, 120) + "..." : arg;
+			SDL_ShowSimpleMessageBox(
+			  SDL_MESSAGEBOX_ERROR, "ZeroSpades",
+			  ("This link is not a server address, and was not opened:\n\n" + shown).c_str(),
+			  nullptr);
+			break;
+		}
 		return 2;
+	}
 
 	if (commandLine.printHelp) {
 		spades::PrintCommandLineHelp(argv[0]);
@@ -466,7 +480,7 @@ int main(int argc, char** argv) {
 	}
 
 	if (commandLine.registerFileTypes || commandLine.unregisterFileTypes) {
-		bool opensLinks = true;
+		bool opensLinks = false;
 		std::string error = commandLine.registerFileTypes
 		                      ? spades::RegisterFileTypes(&opensLinks)
 		                      : spades::UnregisterFileTypes();
@@ -478,7 +492,7 @@ int main(int argc, char** argv) {
 		       commandLine.registerFileTypes
 		         ? "ZeroSpades is now offered for voxel model files and aos:// links."
 		         : "ZeroSpades is no longer offered for voxel model files and aos:// links.");
-		if (!opensLinks)
+		if (commandLine.registerFileTypes && !opensLinks)
 			printf("Another program opens aos:// links and still does: pick ZeroSpades for\n"
 			       "them in the system settings, under default apps.\n");
 		return 0;

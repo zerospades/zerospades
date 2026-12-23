@@ -182,15 +182,35 @@ namespace spades {
 		if (i == 0)
 			return std::string();
 
-		// Then a port, a version, or both: digits and dots after a colon.
-		for (int parts = 0; i < rest.size(); parts++) {
-			if (parts == 2 || rest[i] != ':')
+		// Then a port, a version, or both, in that order, each after a colon.
+		auto group = [&rest](std::size_t& at) {
+			const std::size_t start = ++at; // past the colon
+			while (at < rest.size() && rest[at] != ':')
+				at++;
+			return rest.substr(start, at - start);
+		};
+		auto isPort = [](const std::string& text) {
+			if (text.empty() || text.size() > 5 ||
+			    text.find_first_not_of("0123456789") != std::string::npos)
+				return false;
+			const int port = std::atoi(text.c_str());
+			return port >= 1 && port <= 65535;
+		};
+		// As an address is ended with one: with its dot (see ServerAddress).
+		auto isVersion = [](const std::string& text) {
+			return text == "0.75" || text == ".75" || text == "0.76" || text == ".76";
+		};
+		if (i < rest.size()) {
+			if (rest[i] != ':')
 				return std::string();
-			const std::size_t start = ++i;
-			while (i < rest.size() && (std::isdigit((unsigned char)rest[i]) || rest[i] == '.'))
-				i++;
-			if (i == start || i - start > 5)
+			const std::string first = group(i);
+			if (i < rest.size()) {
+				const std::string second = group(i);
+				if (i < rest.size() || !isPort(first) || !isVersion(second))
+					return std::string();
+			} else if (!isPort(first) && !isVersion(first)) {
 				return std::string();
+			}
 		}
 
 		// The rest of the program looks for the scheme as it is written here.

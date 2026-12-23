@@ -296,7 +296,9 @@ namespace spades {
 				default: SPRaise("Invalid ProtocolVersion"); break;
 			}
 
-			ENetAddress addr = hostname.GetENetAddress();
+			ENetAddress addr;
+			if (!hostname.Resolve(addr))
+				SPRaise("Could not find the server '%s'", hostname.ToString(false).c_str());
 			SPLog("Connecting to %u:%u", (unsigned int)addr.host, (unsigned int)addr.port);
 
 			savedPackets.clear();
