@@ -50,6 +50,19 @@ namespace spades {
 	std::string UnregisterFileTypes();
 
 	/**
+	 * Whether registering is this program's to do (Windows), which is where a
+	 * screen has something to offer for it.
+	 */
+	bool RegistersFileTypesItself();
+
+	/**
+	 * `RegisterFileTypes` and `UnregisterFileTypes` for a screen: each does it
+	 * and returns what to tell the user, translated, whichever way it went.
+	 */
+	std::string RegisterFileTypesAndReport();
+	std::string UnregisterFileTypesAndReport();
+
+	/**
 	 * Whether there is a registration to offer the user: the system leaves it
 	 * to the program (Windows), and a complete one is not in place for the
 	 * program where it is now.

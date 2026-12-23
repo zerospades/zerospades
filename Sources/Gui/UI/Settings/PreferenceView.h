@@ -164,6 +164,8 @@ namespace spades {
 
 			void AddServerListRow(const std::string& url);
 			void OnAddServerListPressed();
+			/** Says `text` in a dialog in front of the panel. */
+			void ShowMessage(const std::string& text);
 			void OnServerListPromptClosed(ui::UIElement& sender);
 
 		public:

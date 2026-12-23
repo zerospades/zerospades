@@ -20,6 +20,9 @@
 
 #include "FileTypeRegistration.h"
 
+#include <Core/Debug.h>
+#include <Core/Strings.h>
+
 #ifdef _WIN32
 #include <Gui/DocumentTypes.h>
 #include <windows.h>
@@ -337,6 +340,8 @@ namespace spades {
 		}
 	} // namespace
 
+	bool RegistersFileTypesItself() { return true; }
+
 	bool CanOfferFileTypeRegistration() {
 		const std::wstring exe = ExecutablePath();
 		if (exe.empty())
@@ -414,6 +419,8 @@ namespace spades {
 		                               "program is installed, not from the program itself";
 	} // namespace
 
+	bool RegistersFileTypesItself() { return false; }
+
 	bool CanOfferFileTypeRegistration() { return false; }
 
 	std::string RegisterFileTypes(bool* opensLinks) {
@@ -424,4 +431,31 @@ namespace spades {
 
 	std::string UnregisterFileTypes() { return kNotOurJob; }
 #endif
+
+	std::string RegisterFileTypesAndReport() {
+		bool opensLinks = false;
+		const std::string error = RegisterFileTypes(&opensLinks);
+		if (!error.empty()) {
+			SPLog("[!] Registering file types and links failed: %s", error.c_str());
+			return _Tr("FileTypes", "Setting this up failed:\n\n{0}", error);
+		}
+		SPLog("File types and links registered");
+		if (opensLinks)
+			return _Tr("FileTypes", "Done: aos:// links now open with ZeroSpades.");
+		return _Tr("FileTypes",
+		           "Another program opens aos:// links on this computer, and still does.\n\n"
+		           "To use ZeroSpades for them, pick it for the AOS link type in the system "
+		           "settings, under default apps.");
+	}
+
+	std::string UnregisterFileTypesAndReport() {
+		const std::string error = UnregisterFileTypes();
+		if (!error.empty()) {
+			SPLog("[!] Unregistering file types and links failed: %s", error.c_str());
+			return _Tr("FileTypes", "Removing this failed:\n\n{0}", error);
+		}
+		SPLog("File types and links unregistered");
+		return _Tr("FileTypes",
+		           "Done: ZeroSpades no longer opens aos:// links or voxel model files.");
+	}
 } // namespace spades

@@ -21,9 +21,11 @@
 #include "PreferenceView.h"
 #include <Core/Math.h>
 #include <Core/Strings.h>
+#include <Gui/FileTypeRegistration.h>
 #include <Gui/ServerListFetch.h>
 #include <Gui/ServerLists.h>
 #include <Gui/UI/Framework/UIManager.h>
+#include <Gui/UI/Widgets/MessageBox.h>
 #include <Gui/UI/Widgets/TextPromptScreen.h>
 
 namespace spades {
@@ -559,6 +561,24 @@ namespace spades {
 			l.AddToggleField(_Tr("Preferences", "Show Update Prompt"), "cl_zsUpdatePrompt");
 			l.AddHelp(_Tr("Preferences",
 				"Shows a notice on the main menu when a newer version is available."));
+			// Where registering is the program's own to do: what the main menu
+			// asks once, here for whoever said "not now" or changed their mind.
+			if (RegistersFileTypesItself()) {
+				l.AddButtonField(_Tr("Preferences", "Open aos:// Links and Models"),
+				                 _Tr("Preferences", "Set up"), [this](UIElement&) {
+					                 ShowMessage(RegisterFileTypesAndReport());
+				                 });
+				l.AddHelp(_Tr("Preferences",
+					"Lets ZeroSpades join a server from an aos:// link in your web browser, "
+					"and open voxel model files from the file manager. Nothing another "
+					"program opens today is taken from it. Do it again after moving the "
+					"game."));
+				l.AddButtonField(_Tr("Preferences", "Stop Opening Links and Models"),
+				                 _Tr("Preferences", "Remove"), [this](UIElement&) {
+					                 ShowMessage(UnregisterFileTypesAndReport());
+				                 });
+				l.AddHelp(_Tr("Preferences", "Undoes the setup above, and nothing else."));
+			}
 			l.AddHeading(_Tr("Preferences", "Demo Recording"));
 			l.AddControl(_Tr("Preferences", "Start/Stop Recording"), "cg_keyDemoRecord");
 			l.AddToggleField(_Tr("Preferences", "Auto Record"), "cg_demoAutoRecord");
@@ -622,6 +642,11 @@ namespace spades {
 				}
 				return url;
 			});
+		}
+
+		void MiscOptionsPanel::ShowMessage(const std::string& text) {
+			Handle<AlertScreen> al = Handle<AlertScreen>::New(modalOwner, text, 160.0F, true);
+			al->Run();
 		}
 
 		void MiscOptionsPanel::OnAddServerListPressed() {

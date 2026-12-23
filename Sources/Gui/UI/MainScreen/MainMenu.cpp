@@ -1298,7 +1298,8 @@ namespace spades {
 			      "Open server links with ZeroSpades?\n\n"
 			      "ZeroSpades can join a server straight from an aos:// link in your web "
 			      "browser, and open voxel model files from the file manager.\n\n"
-			      "Nothing another program opens today is taken from it."),
+			      "Nothing another program opens today is taken from it. You can do this "
+			      "later in Setup, under Misc."),
 			  _Tr("MainScreen", "Set up"), _Tr("MainScreen", "Not now"), 220.0F, true);
 			cs->closed = [this](UIElement& s) { OnFileTypeRegistrationAnswered(s); };
 			cs->Run();
@@ -1308,26 +1309,13 @@ namespace spades {
 			ConfirmScreen* cs = dynamic_cast<ConfirmScreen*>(&sender);
 			if (cs == nullptr)
 				return;
-			// Answered, one way or the other: not asked again. The command line
-			// changes it later (--register-file-types and its opposite).
+			// Answered, one way or the other: not asked again. Setup changes it
+			// later (under Misc), as does the command line.
 			cl_fileTypesAsked = 1;
 			if (!cs->GetResult())
 				return;
 
-			bool opensLinks = false;
-			const std::string error = RegisterFileTypes(&opensLinks);
-			std::string msg;
-			if (!error.empty()) {
-				SPLog("[!] Registering file types and links failed: %s", error.c_str());
-				msg = _Tr("MainScreen", "Setting this up failed:\n\n{0}", error);
-			} else if (opensLinks) {
-				msg = _Tr("MainScreen", "Done: aos:// links now open with ZeroSpades.");
-			} else {
-				msg = _Tr("MainScreen",
-				          "Another program opens aos:// links on this computer, and still "
-				          "does.\n\nTo use ZeroSpades for them, pick it for the AOS link type "
-				          "in the system settings, under default apps.");
-			}
+			const std::string msg = RegisterFileTypesAndReport();
 			Handle<AlertScreen> al = Handle<AlertScreen>::New(this, msg, 160.0F, true);
 			al->Run();
 		}
