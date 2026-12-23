@@ -52,10 +52,10 @@ namespace spades {
 		std::smatch matchResult;
 
 		if (std::regex_match(address, matchResult, v075regex)) {
-			version = ProtocolVersion::v075;
+			mVersion = ProtocolVersion::v075;
 			mAddress = matchResult[1];
 		} else if (std::regex_match(address, matchResult, v076regex)) {
-			version = ProtocolVersion::v076;
+			mVersion = ProtocolVersion::v076;
 			mAddress = matchResult[1];
 		}
 	}

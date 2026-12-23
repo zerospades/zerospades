@@ -147,6 +147,10 @@ namespace spades {
 			// Switches to the Mods tab and offers to download the official mods.
 			void OfferOfficialModsDownload();
 			void OnDownloadConfirmed(ui::UIElement& sender);
+			// Asks once whether the program should open aos:// links and model
+			// files, where registering for them is the program's own to do.
+			void OfferFileTypeRegistration();
+			void OnFileTypeRegistrationAnswered(ui::UIElement& sender);
 			void OnApplyModsPressed(ui::UIElement& sender);
 			void OnResetModsPressed(ui::UIElement& sender);
 			void OnResetConfirmed(ui::UIElement& sender);

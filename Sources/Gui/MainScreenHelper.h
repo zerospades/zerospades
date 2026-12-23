@@ -118,6 +118,9 @@ namespace spades {
 			int GetServerPing(std::string address);
 			std::string ConnectServer(std::string hostname, int protocolVersion, std::string mapName = "");
 			std::string GetPendingErrorMessage();
+			/** Whether the main screen was started for a file or a server it
+			 *  has yet to open, so the menus are only passed through. */
+			bool HasPendingStart() const;
 
 			std::string GetCredits();
 

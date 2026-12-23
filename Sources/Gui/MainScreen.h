@@ -70,10 +70,12 @@ namespace spades {
 
 		public:
 			/** `openDocumentPath`, when given, is a file to open in its editor as
-			 *  soon as the screen is ready, instead of showing the menus. */
+			 *  soon as the screen is ready, instead of showing the menus;
+			 *  `serverAddress` a server to join then. */
 			MainScreen(Handle<client::IRenderer>, Handle<client::IAudioDevice>,
 			           Handle<client::FontManager>,
-			           const std::string& openDocumentPath = std::string());
+			           const std::string& openDocumentPath = std::string(),
+			           const std::string& serverAddress = std::string());
 
 			client::IRenderer *GetRenderer() { return &*renderer; }
 			client::IAudioDevice *GetAudioDevice() { return &*audioDevice; }

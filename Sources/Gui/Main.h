@@ -45,14 +45,16 @@ namespace spades {
 
 	/** A server to connect to at startup (`aos://...`), from the command line,
 	 * which is also how Windows and Linux hand over a link opened in a browser,
-	 * or from the link macOS sends to the process it has just started. Empty
-	 * when the program was started without one. */
+	 * or from the link macOS sends to the process it has just started or to its
+	 * setup window. Empty when there is none. */
 	extern std::string g_openServerAddress;
 
 	void StartClient(const ServerAddress&);
 	/** Runs the main screen. A model path opens it straight in the editor, which
-	 * is how a file given on the command line or by the desktop gets there. */
-	void StartMainScreen(const std::string& openDocumentPath = std::string());
+	 * is how a file given on the command line or by the desktop gets there. A
+	 * server address is joined from the menus, which leaving it comes back to. */
+	void StartMainScreen(const std::string& openDocumentPath = std::string(),
+	                     const std::string& serverAddress = std::string());
 	void StartDemoReplay(const std::string& demoPath);
 
 	/** Relaunch the program with --open-mods, then exit the current process. */

@@ -39,11 +39,13 @@ namespace spades {
 		MainScreen::MainScreen(Handle<client::IRenderer> _renderer,
 		                       Handle<client::IAudioDevice> _audioDevice,
 		                       Handle<client::FontManager> _fontManager,
-		                       const std::string& openDocumentPath)
+		                       const std::string& openDocumentPath,
+		                       const std::string& serverAddress)
 		    : renderer(std::move(_renderer)),
 		      audioDevice(std::move(_audioDevice)),
 		      fontManager(std::move(_fontManager)),
-		      pendingDocumentPath(openDocumentPath) {
+		      pendingDocumentPath(openDocumentPath),
+		      pendingServerAddress(serverAddress) {
 			SPADES_MARK_FUNCTION();
 			if (!renderer)
 				SPInvalidArgument("renderer");
@@ -283,7 +285,8 @@ namespace spades {
 				address.swap(pendingServerAddress);
 				SPLog("Joining '%s', as the desktop asked", address.c_str());
 				// Through the helper, which is what a click in the server list
-				// goes through: it names the server on the loading screen.
+				// goes through: it names the server on the loading screen. With
+				// protocol 0.75 (3), unless the link says otherwise (`:0.76`).
 				std::string msg = helper->ConnectServer(address, 3);
 				if (!msg.empty())
 					helper->errorMessage = msg;

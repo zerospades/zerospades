@@ -29,6 +29,8 @@
 #include <Core/Settings.h>
 #include <Core/ShellApi.h>
 #include <Core/Strings.h>
+#include <Gui/FileTypeRegistration.h>
+#include <Gui/Main.h>
 #include <Gui/MainScreenHelper.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/OfficialMods.h>
@@ -46,6 +48,9 @@
 DEFINE_SPADES_SETTING(cg_protocolVersion, "3");
 DEFINE_SPADES_SETTING(cg_lastQuickConnectHost, "127.0.0.1");
 DEFINE_SPADES_SETTING(cg_serverlistSort, "16385");
+// Whether the user has answered the registration question, which is asked once
+// (see OfferFileTypeRegistration).
+DEFINE_SPADES_SETTING(cl_fileTypesAsked, "0");
 
 namespace spades {
 	namespace gui {
@@ -1266,6 +1271,65 @@ namespace spades {
 					al->Run();
 				}
 			}
+
+			// Once the menus are what the player is looking at, with nothing
+			// else asked of them.
+			if (IsEnabled())
+				OfferFileTypeRegistration();
+		}
+
+		void MainScreenMainMenu::OfferFileTypeRegistration() {
+			// Looked into once per run: the menus are rebuilt and come back
+			// here, and the answer to "is it registered" is in the registry.
+			static bool considered = false;
+			if (considered)
+				return;
+			considered = true;
+
+			// Not on a start made for something else: a file, a link or a mod
+			// to try is what the player is after, not a question.
+			if ((int)cl_fileTypesAsked != 0 || g_tryMod || g_openModsTab ||
+			    helper->HasPendingStart() || !CanOfferFileTypeRegistration())
+				return;
+
+			Handle<ConfirmScreen> cs = Handle<ConfirmScreen>::New(
+			  this,
+			  _Tr("MainScreen",
+			      "Open server links with ZeroSpades?\n\n"
+			      "ZeroSpades can join a server straight from an aos:// link in your web "
+			      "browser, and open voxel model files from the file manager.\n\n"
+			      "Nothing another program opens today is taken from it."),
+			  _Tr("MainScreen", "Set up"), _Tr("MainScreen", "Not now"), 220.0F, true);
+			cs->closed = [this](UIElement& s) { OnFileTypeRegistrationAnswered(s); };
+			cs->Run();
+		}
+
+		void MainScreenMainMenu::OnFileTypeRegistrationAnswered(UIElement& sender) {
+			ConfirmScreen* cs = dynamic_cast<ConfirmScreen*>(&sender);
+			if (cs == nullptr)
+				return;
+			// Answered, one way or the other: not asked again. The command line
+			// changes it later (--register-file-types and its opposite).
+			cl_fileTypesAsked = 1;
+			if (!cs->GetResult())
+				return;
+
+			bool opensLinks = false;
+			const std::string error = RegisterFileTypes(&opensLinks);
+			std::string msg;
+			if (!error.empty()) {
+				SPLog("[!] Registering file types and links failed: %s", error.c_str());
+				msg = _Tr("MainScreen", "Setting this up failed:\n\n{0}", error);
+			} else if (opensLinks) {
+				msg = _Tr("MainScreen", "Done: aos:// links now open with ZeroSpades.");
+			} else {
+				msg = _Tr("MainScreen",
+				          "Another program opens aos:// links on this computer, and still "
+				          "does.\n\nTo use ZeroSpades for them, pick it for the AOS link type "
+				          "in the system settings, under default apps.");
+			}
+			Handle<AlertScreen> al = Handle<AlertScreen>::New(this, msg, 160.0F, true);
+			al->Run();
 		}
 	} // namespace gui
 } // namespace spades

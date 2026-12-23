@@ -106,11 +106,13 @@ namespace spades
 					// allocate and ours to free.
 					std::string path = e.drop.file ? e.drop.file : "";
 					SDL_free(e.drop.file);
-					const std::string address = ServerAddressFromArgument(path);
-					if (!address.empty())
-						g_openServerAddress = address;
-					else if (gui::IsEditableDocument(path))
+					if (IsServerLink(path)) {
+						const std::string address = ServerAddressFromArgument(path);
+						if (!address.empty())
+							g_openServerAddress = address;
+					} else if (gui::IsEditableDocument(path)) {
 						g_openDocumentPath = path;
+					}
 					break;
 				}
 				case SDL_QUIT: throw ExitRequestException();

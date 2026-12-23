@@ -82,6 +82,11 @@ namespace spades {
 		public:
 			ConfirmScreen(ui::UIElement* owner, const std::string& text, float height = 200.0F,
 			              bool showOverlay = false);
+			/** The same, with buttons that say what they do where OK and Cancel
+			 *  would not. */
+			ConfirmScreen(ui::UIElement* owner, const std::string& text,
+			              const std::string& okCaption, const std::string& cancelCaption,
+			              float height = 200.0F, bool showOverlay = false);
 
 			bool GetResult() const { return resultIndex == 0; }
 

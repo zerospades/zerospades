@@ -37,18 +37,22 @@ namespace spades {
 	 * The registration is per-user and additive: it adds this program to the
 	 * list of programs offered for a file or a link without taking either from
 	 * whatever already holds it, so it needs no administrator and displaces
-	 * nothing. Links open with this program outright only where no other
-	 * program opens them. `Unregister` removes exactly what `Register` wrote.
+	 * nothing. A link, or a double click on a file, opens with this program
+	 * outright only where no other program opens it; elsewhere the user picks
+	 * it in the system's settings.
+	 * `Unregister` removes what `Register` wrote.
 	 *
 	 * Both return an empty string on success, or a message saying what failed.
+	 * `opensLinks`, when given, is told whether a link now opens with this
+	 * program.
 	 */
-	std::string RegisterFileTypes();
+	std::string RegisterFileTypes(bool* opensLinks = nullptr);
+	std::string UnregisterFileTypes();
 
 	/**
 	 * Whether there is a registration to offer the user: the system leaves it
-	 * to the program (Windows), and it is not in place for the program where
-	 * it is now.
+	 * to the program (Windows), and a complete one is not in place for the
+	 * program where it is now.
 	 */
 	bool CanOfferFileTypeRegistration();
-	std::string UnregisterFileTypes();
 } // namespace spades

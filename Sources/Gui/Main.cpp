@@ -75,9 +75,6 @@ FILE __iob_func[3] = {*stdin, *stdout, *stderr};
 #endif
 
 DEFINE_SPADES_SETTING(cl_showStartupWindow, "1");
-// Whether the user has answered the registration question, which is asked once
-// (see OfferFileTypeRegistration).
-DEFINE_SPADES_SETTING(cl_fileTypesAsked, "0");
 
 // Absolute path of the running executable, refreshed every launch. Persisted
 // so external tooling (e.g. the mod workbench) can locate the binary without
@@ -233,47 +230,6 @@ namespace {
 	}
 } // namespace
 
-namespace {
-	/**
-	 * Asks, the first time the program is started, whether it should open
-	 * `aos://` links and the files its editors open, where that is the
-	 * program's to set up. The answer is not asked for again, whichever it was:
-	 * --register-file-types and --unregister-file-types change it later.
-	 */
-	void OfferFileTypeRegistration(SDL_Window* parent) {
-		if (!spades::CanOfferFileTypeRegistration())
-			return;
-		if ((int)cl_fileTypesAsked != 0)
-			return;
-		cl_fileTypesAsked = 1;
-
-		const std::string title = _Tr("Main", "Open server links with ZeroSpades?");
-		const std::string message =
-		  _Tr("Main", "ZeroSpades can join a server straight from an aos:// link in your web "
-		              "browser, and open voxel model files from the file manager.\n\n"
-		              "Set this up now? Nothing another program opens today is taken from it.");
-		const std::string yes = _Tr("Main", "Set up");
-		const std::string no = _Tr("Main", "Not now");
-		const SDL_MessageBoxButtonData buttons[] = {
-		  {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, no.c_str()},
-		  {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, yes.c_str()},
-		};
-		const SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, parent, title.c_str(),
-		                                message.c_str(), 2, buttons, nullptr};
-		int button = 0;
-		if (SDL_ShowMessageBox(&box, &button) != 0 || button != 1) {
-			SPLog("File types and links: not registered, as the user chose");
-			return;
-		}
-
-		const std::string error = spades::RegisterFileTypes();
-		if (error.empty())
-			SPLog("File types and links registered");
-		else
-			SPLog("[!] Registering file types and links failed: %s", error.c_str());
-	}
-} // namespace
-
 namespace spades {
 	std::string g_userResourceDirectory;
 	std::string g_executablePath;
@@ -323,23 +279,26 @@ namespace spades {
 		runner.RunProtected();
 	}
 
-	void StartMainScreen(const std::string& openDocumentPath) {
+	void StartMainScreen(const std::string& openDocumentPath, const std::string& serverAddress) {
 		class ConcreteRunner : public spades::gui::Runner {
 		public:
 			std::string openDocumentPath;
+			std::string serverAddress;
 
 		protected:
 			spades::gui::View* CreateView(spades::client::IRenderer* renderer,
 										  spades::client::IAudioDevice* audio) override {
 				auto fontManager = Handle<client::FontManager>::New(renderer);
 				auto innerView =
-				  Handle<gui::MainScreen>::New(renderer, audio, fontManager, openDocumentPath);
+				  Handle<gui::MainScreen>::New(renderer, audio, fontManager, openDocumentPath,
+				                               serverAddress);
 				return new spades::gui::ConsoleScreen(renderer, audio, fontManager,
 													  std::move(innerView).Cast<gui::View>());
 			}
 		};
 		ConcreteRunner runner;
 		runner.openDocumentPath = openDocumentPath;
+		runner.serverAddress = serverAddress;
 		runner.RunProtected();
 	}
 } // namespace spades
@@ -507,8 +466,10 @@ int main(int argc, char** argv) {
 	}
 
 	if (commandLine.registerFileTypes || commandLine.unregisterFileTypes) {
-		std::string error = commandLine.registerFileTypes ? spades::RegisterFileTypes()
-		                                                  : spades::UnregisterFileTypes();
+		bool opensLinks = true;
+		std::string error = commandLine.registerFileTypes
+		                      ? spades::RegisterFileTypes(&opensLinks)
+		                      : spades::UnregisterFileTypes();
 		if (!error.empty()) {
 			fprintf(stderr, "%s\n", error.c_str());
 			return 1;
@@ -517,6 +478,9 @@ int main(int argc, char** argv) {
 		       commandLine.registerFileTypes
 		         ? "ZeroSpades is now offered for voxel model files and aos:// links."
 		         : "ZeroSpades is no longer offered for voxel model files and aos:// links.");
+		if (!opensLinks)
+			printf("Another program opens aos:// links and still does: pick ZeroSpades for\n"
+			       "them in the system settings, under default apps.\n");
 		return 0;
 	}
 
@@ -886,14 +850,6 @@ int main(int argc, char** argv) {
 		spades::LoadCurrentLocale();
 		_Tr("Main", "Localization System Loaded");
 		pumpEvents();
-
-		// On a start that was asked for nothing in particular: a file or a link
-		// is not kept waiting behind a question.
-		if (g_commandLine.replayPath.empty() && spades::g_openServerAddress.empty() &&
-		    spades::g_openDocumentPath.empty() && !spades::g_tryMod && !spades::g_openModsTab) {
-			OfferFileTypeRegistration(splashWindow->GetWindow());
-			pumpEvents();
-		}
 
 		// parse args
 

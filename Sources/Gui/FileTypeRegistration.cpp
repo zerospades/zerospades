@@ -79,6 +79,17 @@ namespace spades {
 			RegCloseKey(key);
 			return status;
 		}
+
+		/** The string `valueName` holds under `subKey` (its default value when
+		 *  null), or an empty one where there is none. */
+		std::wstring ReadString(HKEY root, const std::wstring& subKey, const wchar_t* valueName) {
+			wchar_t buf[512];
+			DWORD size = sizeof(buf);
+			if (RegGetValueW(root, subKey.c_str(), valueName, RRF_RT_REG_SZ, nullptr, buf,
+			                 &size) != ERROR_SUCCESS)
+				return std::wstring();
+			return std::wstring(buf);
+		}
 	} // namespace
 
 	namespace {
@@ -105,14 +116,24 @@ namespace spades {
 			if (status != ERROR_SUCCESS)
 				return ErrorMessage("Writing the open command", status);
 
-			// Offered for the extension rather than claiming it: whatever opens
-			// these files today keeps doing so, and this program joins the "Open
-			// with" list.
+			// Offered for the extension: this program joins the "Open with"
+			// list, and whatever opens these files today keeps doing so.
 			status = WriteString(HKEY_CURRENT_USER,
 			                     L"Software\\Classes\\" + extension + L"\\OpenWithProgids",
 			                     progId.c_str(), std::wstring());
 			if (status != ERROR_SUCCESS)
 				return ErrorMessage("Adding the program to the file type", status);
+
+			// And what a double click opens, only where no program is: a type
+			// nothing opens has nothing to lose, and the file opens without a
+			// question. Where this program already was, it stays.
+			const std::wstring holder = ReadString(HKEY_CLASSES_ROOT, extension, nullptr);
+			if (holder.empty() || holder == progId) {
+				status = WriteString(HKEY_CURRENT_USER, L"Software\\Classes\\" + extension, nullptr,
+				                     progId);
+				if (status != ERROR_SUCCESS)
+					return ErrorMessage("Writing what opens the file type", status);
+			}
 			return std::string();
 		}
 
@@ -128,7 +149,18 @@ namespace spades {
 			if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
 				return ErrorMessage("Removing the file type", status);
 
+			// What a double click opens, where that is this program: the
+			// extension's default value, which a null name stands for.
+			const std::wstring extensionKey = L"Software\\Classes\\" + extension;
 			HKEY key = nullptr;
+			if (ReadString(HKEY_CURRENT_USER, extensionKey, nullptr) == progId &&
+			    RegOpenKeyExW(HKEY_CURRENT_USER, extensionKey.c_str(), 0, KEY_SET_VALUE, &key) ==
+			      ERROR_SUCCESS) {
+				RegDeleteValueW(key, nullptr);
+				RegCloseKey(key);
+			}
+
+			key = nullptr;
 			status = RegOpenKeyExW(
 			  HKEY_CURRENT_USER,
 			  (L"Software\\Classes\\" + extension + L"\\OpenWithProgids").c_str(), 0,
@@ -148,8 +180,10 @@ namespace spades {
 	namespace {
 		const wchar_t* const kLinkScheme = L"aos";
 		const wchar_t* const kLinkDescription = L"URL:Ace of Spades server";
+		const wchar_t* const kLinkProgId = L"ZeroSpades.aos";
 		const wchar_t* const kLinkProgIdKey = L"Software\\Classes\\ZeroSpades.aos";
 		const wchar_t* const kLinkSchemeKey = L"Software\\Classes\\aos";
+		const wchar_t* const kApplicationKey = L"Software\\ZeroSpades";
 		const wchar_t* const kCapabilitiesKey = L"Software\\ZeroSpades\\Capabilities";
 		const wchar_t* const kRegisteredApplicationsKey = L"Software\\RegisteredApplications";
 		const wchar_t* const kApplicationName = L"ZeroSpades";
@@ -197,7 +231,18 @@ namespace spades {
 			                   LinkCommand(exe));
 		}
 
-		std::string RegisterLinkScheme(const std::wstring& exe) {
+		/** Whether `value` is under `subKey`, whatever it holds. */
+		bool HasValue(const wchar_t* subKey, const wchar_t* value) {
+			return RegGetValueW(HKEY_CURRENT_USER, subKey, value, RRF_RT_ANY, nullptr, nullptr,
+			                    nullptr) == ERROR_SUCCESS;
+		}
+
+		/** Registers the program for links. `opensLinks` says whether a link now
+		 *  opens with it, which it does not where another program has the
+		 *  scheme. */
+		std::string RegisterLinkScheme(const std::wstring& exe, bool& opensLinks) {
+			opensLinks = false;
+
 			// Offered for the scheme, as for a file type: the program is listed
 			// among those that can open it, where the user picks one (Settings,
 			// Default apps), and takes it from nobody.
@@ -213,55 +258,82 @@ namespace spades {
 			if (status == ERROR_SUCCESS)
 				status =
 				  WriteString(HKEY_CURRENT_USER, std::wstring(kCapabilitiesKey) + L"\\URLAssociations",
-				              kLinkScheme, L"ZeroSpades.aos");
-			if (status == ERROR_SUCCESS)
-				status = WriteString(HKEY_CURRENT_USER, kRegisteredApplicationsKey,
-				                     kApplicationName, kCapabilitiesKey);
+				              kLinkScheme, kLinkProgId);
 			if (status != ERROR_SUCCESS)
 				return ErrorMessage("Adding the program to the link type", status);
 
 			// The scheme itself, which is what opens a link when the user has
 			// picked nothing: only where no program has it, or where this one
-			// already wrote it (and may have moved since).
+			// already wrote it (and may have moved since). The mark that says it
+			// is ours goes in first, so a key left half written by a failure is
+			// still one the next registration repairs and an unregistration
+			// removes.
 			if (!LinkSchemeIsTaken() || OwnsLinkScheme()) {
-				status = WriteLinkHandler(kLinkSchemeKey, exe);
+				status =
+				  WriteString(HKEY_CURRENT_USER, kLinkSchemeKey, kOwnerValue, kApplicationName);
 				if (status == ERROR_SUCCESS)
-					status = WriteString(HKEY_CURRENT_USER, kLinkSchemeKey, kOwnerValue,
-					                     kApplicationName);
+					status = WriteLinkHandler(kLinkSchemeKey, exe);
 				if (status != ERROR_SUCCESS)
 					return ErrorMessage("Writing the link scheme", status);
+				opensLinks = true;
 			}
+
+			// Last, as what says the registration went through to its end (see
+			// CanOfferFileTypeRegistration): the entry that lists the program
+			// among those the user can pick.
+			status = WriteString(HKEY_CURRENT_USER, kRegisteredApplicationsKey, kApplicationName,
+			                     kCapabilitiesKey);
+			if (status != ERROR_SUCCESS)
+				return ErrorMessage("Listing the program for the link type", status);
 			return std::string();
 		}
 
-		std::string UnregisterLinkScheme() {
-			// Before anything else: what says the scheme's key is ours is in it.
-			if (OwnsLinkScheme()) {
-				LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, kLinkSchemeKey);
-				if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
-					return ErrorMessage("Removing the link scheme", status);
-			}
-
-			LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, kLinkProgIdKey);
-			if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
-				return ErrorMessage("Removing the link type", status);
-
-			status = RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilitiesKey);
-			if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
-				return ErrorMessage("Removing the program from the link type", status);
-			// The key the capabilities were in, if they were all it held.
-			RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ZeroSpades");
-
+		/** Removes `subKey` if nothing is left in it, neither a key nor a value. */
+		void DeleteKeyIfEmpty(const wchar_t* subKey) {
 			HKEY key = nullptr;
-			status =
+			if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+				return;
+			DWORD subKeys = 0, values = 0;
+			LSTATUS status = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subKeys, nullptr,
+			                                  nullptr, &values, nullptr, nullptr, nullptr, nullptr);
+			RegCloseKey(key);
+			if (status == ERROR_SUCCESS && subKeys == 0 && values == 0)
+				RegDeleteKeyW(HKEY_CURRENT_USER, subKey);
+		}
+
+		std::string UnregisterLinkScheme() {
+			// Every step is tried, whatever the one before it did: what can be
+			// removed is, and the first failure is the one reported.
+			std::string firstError;
+			auto failed = [&firstError](const char* what, LSTATUS status) {
+				if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && firstError.empty())
+					firstError = ErrorMessage(what, status);
+			};
+
+			// The entry that says the registration is complete goes first, so
+			// one that is half removed does not pass for one in place.
+			HKEY key = nullptr;
+			LSTATUS status =
 			  RegOpenKeyExW(HKEY_CURRENT_USER, kRegisteredApplicationsKey, 0, KEY_SET_VALUE, &key);
 			if (status == ERROR_SUCCESS) {
-				RegDeleteValueW(key, kApplicationName);
+				failed("Removing the program from the registered ones",
+				       RegDeleteValueW(key, kApplicationName));
 				RegCloseKey(key);
-			} else if (status != ERROR_FILE_NOT_FOUND) {
-				return ErrorMessage("Removing the program from the registered ones", status);
+			} else {
+				failed("Removing the program from the registered ones", status);
 			}
-			return std::string();
+
+			// The scheme's key only where the mark in it says it is ours.
+			if (OwnsLinkScheme())
+				failed("Removing the link scheme",
+				       RegDeleteTreeW(HKEY_CURRENT_USER, kLinkSchemeKey));
+
+			failed("Removing the link type", RegDeleteTreeW(HKEY_CURRENT_USER, kLinkProgIdKey));
+			failed("Removing the program from the link type",
+			       RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilitiesKey));
+			// The key the capabilities were in, if they were all it held.
+			DeleteKeyIfEmpty(kApplicationKey);
+			return firstError;
 		}
 	} // namespace
 
@@ -270,9 +342,11 @@ namespace spades {
 		if (exe.empty())
 			return false;
 
-		// Registered already, and for the program where it is now: the link
-		// type is the last thing a registration writes, and its command names
-		// the executable.
+		// Nothing to offer where a registration went through to its end (the
+		// entry it writes last is there) for the program where it is now (the
+		// command of its link type names the executable).
+		if (!HasValue(kRegisteredApplicationsKey, kApplicationName))
+			return true;
 		std::vector<wchar_t> buf(32768);
 		DWORD size = DWORD(buf.size() * sizeof(wchar_t));
 		LSTATUS status = RegGetValueW(
@@ -281,7 +355,9 @@ namespace spades {
 		return !(status == ERROR_SUCCESS && std::wstring(buf.data()) == LinkCommand(exe));
 	}
 
-	std::string RegisterFileTypes() {
+	std::string RegisterFileTypes(bool* opensLinks) {
+		if (opensLinks)
+			*opensLinks = false;
 		const std::wstring exe = ExecutablePath();
 		if (exe.empty())
 			return "Could not determine where this program is installed";
@@ -300,9 +376,12 @@ namespace spades {
 		if (!any)
 			return "No file type to register";
 
-		std::string error = RegisterLinkScheme(exe);
+		bool links = false;
+		std::string error = RegisterLinkScheme(exe, links);
 		if (!error.empty())
 			return error;
+		if (opensLinks)
+			*opensLinks = links;
 
 		// Shell caches associations; without this the change shows up only after
 		// a sign-out.
@@ -337,7 +416,11 @@ namespace spades {
 
 	bool CanOfferFileTypeRegistration() { return false; }
 
-	std::string RegisterFileTypes() { return kNotOurJob; }
+	std::string RegisterFileTypes(bool* opensLinks) {
+		if (opensLinks)
+			*opensLinks = false;
+		return kNotOurJob;
+	}
 
 	std::string UnregisterFileTypes() { return kNotOurJob; }
 #endif

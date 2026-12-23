@@ -65,9 +65,9 @@ See the [aosprotocol](https://github.com/zerospades/aosprotocol#servers) list fo
 
 An `aos://` link on a web page, as server lists have them, opens ZeroSpades and joins that server:
 
-- **macOS**: nothing to do once the app has been opened once.
+- **macOS**: nothing to do once the app has been opened once. Keep a single copy of the app: with several, macOS picks which one opens the link.
 - **Linux**: nothing to do once the package is installed (its desktop entry handles `aos://`).
-- **Windows**: the game asks on its first start. To change the answer later, or after moving the game, run `ZeroSpades.exe --register-file-types`; `--unregister-file-types` undoes it.
+- **Windows**: the game asks once, in its main menu. To change the answer later, or after moving the game, run `ZeroSpades.exe --register-file-types`; `--unregister-file-types` undoes it. If another program already opens `aos://` links, it keeps them until you pick ZeroSpades for them in Settings → Apps → Default apps. The same registration lets `.kv6` models open in the editor from the file manager.
 
 ## Demo Recording & Playback
 

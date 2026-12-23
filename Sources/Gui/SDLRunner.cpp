@@ -177,8 +177,10 @@ namespace spades {
 					const std::string address =
 					  ServerAddressFromArgument(event.drop.file ? event.drop.file : "");
 					SDL_free(event.drop.file);
-					if (!address.empty())
+					if (!address.empty()) {
+						SPLog("Asked by the desktop to join '%s'", address.c_str());
 						view.OpenServerAddress(address);
+					}
 					break;
 				}
 				case SDL_TEXTEDITING:

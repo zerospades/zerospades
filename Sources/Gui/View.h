@@ -49,7 +49,7 @@ namespace spades {
 			 * The desktop asks the running program to join a server
 			 * (`aos://...`), as macOS does for a link opened in a browser while
 			 * the program is running. A view that cannot leave what it is doing
-			 * ignores it.
+			 * ignores it, as a game in progress does.
 			 */
 			virtual void OpenServerAddress(const std::string& address) {}
 

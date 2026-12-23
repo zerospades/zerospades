@@ -154,18 +154,47 @@ namespace spades {
 		}
 	} // namespace
 
+	bool IsServerLink(const std::string& arg) {
+		static const std::string scheme = "aos:";
+		return arg.size() >= scheme.size() &&
+		       EqualsIgnoringCase(arg.substr(0, scheme.size()), scheme);
+	}
+
 	std::string ServerAddressFromArgument(const std::string& arg) {
 		static const std::string scheme = "aos://";
-		if (arg.size() <= scheme.size() ||
+		// A host name is 253 characters at most; a port and a version add few.
+		static const std::size_t kMaxLength = 280;
+		if (arg.size() <= scheme.size() || arg.size() > kMaxLength ||
 		    !EqualsIgnoringCase(arg.substr(0, scheme.size()), scheme))
 			return std::string();
 
-		// The rest of the program looks for the scheme as it is written here.
 		// A link may end with a slash, which is no part of the address.
-		std::string address = scheme + arg.substr(scheme.size());
-		while (address.size() > scheme.size() && address.back() == '/')
-			address.pop_back();
-		return address.size() > scheme.size() ? address : std::string();
+		std::string rest = arg.substr(scheme.size());
+		while (!rest.empty() && rest.back() == '/')
+			rest.pop_back();
+
+		// The host: a name, a dotted address, or the number an Ace of Spades
+		// address is.
+		std::size_t i = 0;
+		while (i < rest.size() &&
+		       (std::isalnum((unsigned char)rest[i]) || rest[i] == '.' || rest[i] == '-'))
+			i++;
+		if (i == 0)
+			return std::string();
+
+		// Then a port, a version, or both: digits and dots after a colon.
+		for (int parts = 0; i < rest.size(); parts++) {
+			if (parts == 2 || rest[i] != ':')
+				return std::string();
+			const std::size_t start = ++i;
+			while (i < rest.size() && (std::isdigit((unsigned char)rest[i]) || rest[i] == '.'))
+				i++;
+			if (i == start || i - start > 5)
+				return std::string();
+		}
+
+		// The rest of the program looks for the scheme as it is written here.
+		return scheme + rest;
 	}
 
 	std::string LocalPathFromArgument(const std::string& arg) {
@@ -218,9 +247,12 @@ namespace spades {
 			if (arg[0] != '-' || optionsEnded) {
 				// What is not an option: a server address, its protocol
 				// version, or a file to open.
-				const std::string address = ServerAddressFromArgument(arg);
-				if (!address.empty()) {
-					out.serverAddress = address;
+				if (IsServerLink(arg)) {
+					out.serverAddress = ServerAddressFromArgument(arg);
+					if (out.serverAddress.empty()) {
+						Error("Not a server address: " + arg);
+						return CommandLineResult::Error;
+					}
 				} else if (ParseProtocolVersion(arg, out.protocolVersion)) {
 					versionGiven = true;
 				} else {
