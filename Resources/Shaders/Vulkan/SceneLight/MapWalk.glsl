@@ -35,15 +35,27 @@ layout(set = SCENE_LIGHT_SET, binding = 4) uniform usampler3D dynamicLightMapOcc
 // may hide.
 #define DYNAMIC_LIGHT_MAP_MAX_STEPS 256
 
+// How close to its end, in blocks, a walk counts as over. A light may lie right on
+// the face of a block, a tree's against a ceiling for one: every ray to it then
+// reaches that face where it ends, and whether it enters the block there or stops
+// short of it would be left to rounding.
+#define DYNAMIC_LIGHT_MAP_END_MARGIN 1.0e-3
+
 /**
  * How far along the segment from `from` to `to` it enters the first solid block,
  * from 0 at `from` to 1 at `to`, or 2 if it enters none. A walk out of steps stops
  * where it got to. The block `from` lies in is not looked at; with `stopAtTarget`,
- * neither is the one `to` lies in. The walk crosses open air a clear cube at a time.
+ * neither is the one `to` lies in; nor is one the segment only enters within
+ * `DYNAMIC_LIGHT_MAP_END_MARGIN` of `to`. The walk crosses open air a clear cube at
+ * a time.
  */
 float DynamicLightMapWalk(vec3 from, vec3 to, bool stopAtTarget) {
 	ivec3 mapSize = textureSize(dynamicLightMapOccupancy, 0);
 	vec3 delta = to - from;
+
+	// The progress at which the walk is over, the margin short of `to`
+	float tEnd = 1.0 - DYNAMIC_LIGHT_MAP_END_MARGIN /
+	                     max(length(delta), DYNAMIC_LIGHT_MAP_END_MARGIN);
 
 	vec3 cell = floor(from);
 	vec3 target = floor(to);
@@ -77,7 +89,7 @@ float DynamicLightMapWalk(vec3 from, vec3 to, bool stopAtTarget) {
 				cell.z += stepDirection.z;
 				tMax.z += tDelta.z;
 			}
-			if (tEnter > 1.0)
+			if (tEnter >= tEnd)
 				return 2.0;
 		}
 		advance = true;
@@ -109,7 +121,7 @@ float DynamicLightMapWalk(vec3 from, vec3 to, bool stopAtTarget) {
 		float tExit = min(tExits.x, min(tExits.y, tExits.z));
 
 		// The segment ends inside the cube, so nothing is in the way.
-		if (tExit >= 1.0)
+		if (tExit >= tEnd)
 			return 2.0;
 
 		// Into the block past that face, which is looked at next.
