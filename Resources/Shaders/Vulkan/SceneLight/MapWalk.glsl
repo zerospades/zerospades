@@ -41,11 +41,19 @@ layout(set = SCENE_LIGHT_SET, binding = 4) uniform usampler3D dynamicLightMapOcc
 // short of it would be left to rounding.
 #define DYNAMIC_LIGHT_MAP_END_MARGIN 1.0e-3
 
+// How deep into a solid block, in blocks along the walk, its end may be sunk and
+// the block still not hide it: a muzzle flash against a wall still lights the
+// room, while a light buried deeper, a tree's inside a thick ceiling for one,
+// lights nothing, rather than what happens to lie on the side of the one block it
+// is in.
+#define DYNAMIC_LIGHT_MAP_END_SINK 0.5
+
 /**
  * How far along the segment from `from` to `to` it enters the first solid block,
  * from 0 at `from` to 1 at `to`, or 2 if it enters none. A walk out of steps stops
  * where it got to. The block `from` lies in is not looked at; with `stopAtTarget`,
- * neither is the one `to` lies in; nor is one the segment only enters within
+ * neither is the one `to` lies in, if the segment enters it within
+ * `DYNAMIC_LIGHT_MAP_END_SINK` of `to`; nor is one the segment only enters within
  * `DYNAMIC_LIGHT_MAP_END_MARGIN` of `to`. The walk crosses open air a clear cube at
  * a time.
  */
@@ -54,8 +62,10 @@ float DynamicLightMapWalk(vec3 from, vec3 to, bool stopAtTarget) {
 	vec3 delta = to - from;
 
 	// The progress at which the walk is over, the margin short of `to`
-	float tEnd = 1.0 - DYNAMIC_LIGHT_MAP_END_MARGIN /
-	                     max(length(delta), DYNAMIC_LIGHT_MAP_END_MARGIN);
+	float span = length(delta);
+	float tEnd = 1.0 - DYNAMIC_LIGHT_MAP_END_MARGIN / max(span, DYNAMIC_LIGHT_MAP_END_MARGIN);
+	// The progress from which the block `to` lies in is not looked at
+	float tSunk = 1.0 - DYNAMIC_LIGHT_MAP_END_SINK / max(span, DYNAMIC_LIGHT_MAP_END_SINK);
 
 	vec3 cell = floor(from);
 	vec3 target = floor(to);
@@ -94,7 +104,7 @@ float DynamicLightMapWalk(vec3 from, vec3 to, bool stopAtTarget) {
 		}
 		advance = true;
 
-		if (stopAtTarget && all(equal(cell, target)))
+		if (stopAtTarget && tEnter >= tSunk && all(equal(cell, target)))
 			return 2.0;
 
 		// Above the map is open sky, and below it solid ground, as `GameMap` has it.
