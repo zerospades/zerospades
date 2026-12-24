@@ -61,6 +61,48 @@
   </screenshots>
 
   <releases>
+    <release version="0.0.10" date="2026-12-23">
+      <url type="details">https://github.com/zerospades/zerospades/releases/tag/v0.0.10</url>
+      <description>
+        <p>What's changed</p>
+        <ul>
+          <li>Refactor UI framework</li>
+          <li>Added KV6 editor</li>
+          <li>Added official mods releases</li>
+          <li>Added update check</li>
+          <li>Added Damage Markers extension</li>
+          <li>Added Daytime and Weather extension</li>
+          <li>Added Flashlight extension</li>
+          <li>Added Pie Menu extension</li>
+          <li>Added Teamplay extension</li>
+          <li>Automatic display detection</li>
+          <li>Serverlist improvements</li>
+          <li>Added ability to discover LAN servers</li>
+          <li>Added debug screen (toggleable with <code>F3</code> key)</li>
+          <li>Added compass bar (only available on servers with <em>Teamplay</em> extension)</li>
+          <li>Added option to render hotbar with kv6 models via <code>cg_hudHotbar 2</code></li>
+          <li>Added session time, server gamemode and extensions in the <code>Esc</code> menu</li>
+          <li>Added auto-unscope for rifle and shotgun via <code>cg_autoUnscope</code></li>
+          <li>Added spring-driven animations for the firstperson tool skins</li>
+          <li>Added custom zombie models based on team name</li>
+          <li>Added weapon debris when a player dies</li>
+          <li>Refactor ragdoll physics using Verlet integration</li>
+          <li>Rework in-game chat, chat log and cvar editing</li>
+          <li>Avoid accidental exit with <code>Esc</code> key on the main menu</li>
+          <li>Fixed tool secondary input state persisting when entering UI</li>
+          <li>Fixed weapon ADS state persisting when sprinting or switching tools</li>
+          <li>Fixed weapon ADS sound not playing properly on all cases</li>
+          <li>Fixed falling blocks playing an additional destroy sound</li>
+          <li>Fixed a bug with mirrored models that will break water reflection</li>
+          <li>Fixed minimap not refreshing in real time</li>
+          <li>Fixed inactive block cursor</li>
+        </ul>
+        <p>Additionally, users playing in non-Latin languages (such as Russian, Chinese, Greek, Arabic, etc.)
+        are encouraged to download NotoFonts.pak. It contains beautifully designed Roboto and Noto Fonts,
+        which cover all languages supported by ZeroSpades. It can be installed via the Mods tab in the main
+        screen, or manually by copying it to the Resource directory.</p>
+      </description>
+    </release>
     <release version="0.0.9" date="2026-08-03" url="https://github.com/zerospades/zerospades/releases/tag/v0.0.9">
       <description>
         <p>What's changed</p>
