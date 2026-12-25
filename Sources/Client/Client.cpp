@@ -87,8 +87,11 @@ namespace spades {
 			  playerName(StripNewlines(cg_playerName.operator std::string()).substr(0, 15)),
 			  logStream(nullptr),
 			  hostname(host),
-			  renderer(r),
-			  audioDevice(audioDev),
+			  shellRenderer(r),
+			  shellAudioDevice(audioDev),
+			  gameResources(Handle<GameResources>::New(r, audioDev)),
+			  renderer(gameResources->CreateRenderer()),
+			  audioDevice(gameResources->CreateAudioDevice()),
 
 			  time(0.0F),
 			  readyToClose(false),
@@ -164,7 +167,7 @@ namespace spades {
 			pieMenuView = stmp::make_unique<PieMenuView>(this, chatFont,
 				&fontManager->GetHeadingFont());
 			tcView = stmp::make_unique<TCProgressView>(*this);
-			cursor = stmp::make_unique<gui::SoftwareCursor>(*renderer);
+			cursor = stmp::make_unique<gui::SoftwareCursor>(*shellRenderer);
 
 			// Create LimboMenu host adapter
 			class ClientLimboHost : public gui::ILimboMenuHost {
@@ -219,11 +222,11 @@ namespace spades {
 
 			auto hostAdapter = Handle<ClientLimboHost>::New(this);
 			limboMenu = stmp::make_unique<gui::LimboMenu>(
-				Handle<gui::ILimboMenuHost>(hostAdapter.GetPointerOrNull()), *renderer,
+				Handle<gui::ILimboMenuHost>(hostAdapter.GetPointerOrNull()), *shellRenderer,
 				*fontManager, *cursor);
 			teamplay = stmp::make_unique<Teamplay>();
-			scriptedUI = Handle<ClientUI>::New(renderer.GetPointerOrNull(),
-				audioDev.GetPointerOrNull(), fontManager.GetPointerOrNull(), this);
+			scriptedUI = Handle<ClientUI>::New(shellRenderer.GetPointerOrNull(),
+				shellAudioDevice.GetPointerOrNull(), fontManager.GetPointerOrNull(), this);
 
 			renderer->SetGameMap(nullptr);
 		}
