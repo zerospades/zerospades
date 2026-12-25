@@ -52,6 +52,12 @@ namespace spades {
 			void OpenDocumentFile(const std::string& path);
 			/** A file to open once the UI exists; empty once it has been. */
 			std::string pendingDocumentPath;
+			/** A server to join once the menus are what is shown, with no dialog
+			 *  before them; empty once it has been. */
+			std::string pendingServerAddress;
+			/** Whether the screen was started for a file or a server, which the
+			 *  two above only say until they are acted on. */
+			const bool startedForTarget;
 
 			void RestoreRenderer();
 
@@ -67,10 +73,12 @@ namespace spades {
 
 		public:
 			/** `openDocumentPath`, when given, is a file to open in its editor as
-			 *  soon as the screen is ready, instead of showing the menus. */
+			 *  soon as the screen is ready, instead of showing the menus;
+			 *  `serverAddress` a server to join then. */
 			MainScreen(Handle<client::IRenderer>, Handle<client::IAudioDevice>,
 			           Handle<client::FontManager>,
-			           const std::string& openDocumentPath = std::string());
+			           const std::string& openDocumentPath = std::string(),
+			           const std::string& serverAddress = std::string());
 
 			client::IRenderer *GetRenderer() { return &*renderer; }
 			client::IAudioDevice *GetAudioDevice() { return &*audioDevice; }
@@ -82,6 +90,7 @@ namespace spades {
 			bool AcceptsTextInput() override;
 			AABB2 GetTextInputRect() override;
 			void WheelEvent(float x, float y) override;
+			void OpenServerAddress(const std::string& address) override;
 			bool NeedsAbsoluteMouseCoordinate() override;
 
 			void RunFrame(float dt) override;

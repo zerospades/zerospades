@@ -38,6 +38,10 @@ namespace spades {
 		explicit ServerAddress(std::string address = "",
 		                       ProtocolVersion version = ProtocolVersion::Unknown);
 
+		/** The address to reach the server at. False, and no host in `addr`,
+		 *  where its name could not be looked up. */
+		bool Resolve(ENetAddress& addr) const;
+		/** The same, for who makes do with no host where there is none. */
 		ENetAddress GetENetAddress() const;
 		ProtocolVersion GetProtocolVersion() const { return mVersion; }
 		std::string ToString(bool includeProtocol = true) const;

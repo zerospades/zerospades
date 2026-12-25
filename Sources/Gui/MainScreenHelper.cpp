@@ -564,6 +564,12 @@ namespace spades {
 		bool MainScreenHelper::IsTryingMod() { return spades::g_tryMod; }
 		void MainScreenHelper::RelaunchForMods() { spades::RelaunchForMods(); }
 
+		bool MainScreenHelper::StartedForSomethingElse() const {
+			return spades::g_tryMod || spades::g_openModsTab ||
+			       (mainScreen && mainScreen->startedForTarget);
+		}
+
+
 		std::string MainScreenHelper::GetPendingErrorMessage() {
 			std::string s = errorMessage;
 			errorMessage.clear();

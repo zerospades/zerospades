@@ -235,6 +235,7 @@ namespace spades {
 	std::string g_executablePath;
 	bool g_openModsTab = false;
 	std::string g_openDocumentPath;
+	std::string g_openServerAddress;
 	bool g_tryMod = false;
 
 	void StartClient(const spades::ServerAddress& addr) {
@@ -278,23 +279,26 @@ namespace spades {
 		runner.RunProtected();
 	}
 
-	void StartMainScreen(const std::string& openDocumentPath) {
+	void StartMainScreen(const std::string& openDocumentPath, const std::string& serverAddress) {
 		class ConcreteRunner : public spades::gui::Runner {
 		public:
 			std::string openDocumentPath;
+			std::string serverAddress;
 
 		protected:
 			spades::gui::View* CreateView(spades::client::IRenderer* renderer,
 										  spades::client::IAudioDevice* audio) override {
 				auto fontManager = Handle<client::FontManager>::New(renderer);
 				auto innerView =
-				  Handle<gui::MainScreen>::New(renderer, audio, fontManager, openDocumentPath);
+				  Handle<gui::MainScreen>::New(renderer, audio, fontManager, openDocumentPath,
+				                               serverAddress);
 				return new spades::gui::ConsoleScreen(renderer, audio, fontManager,
 													  std::move(innerView).Cast<gui::View>());
 			}
 		};
 		ConcreteRunner runner;
 		runner.openDocumentPath = openDocumentPath;
+		runner.serverAddress = serverAddress;
 		runner.RunProtected();
 	}
 } // namespace spades
@@ -448,8 +452,22 @@ int main(int argc, char** argv) {
 	AttachToParentConsole();
 
 	spades::CommandLine& commandLine = g_commandLine;
-	if (spades::ParseCommandLine(argc, argv, commandLine) != spades::CommandLineResult::Run)
+	if (spades::ParseCommandLine(argc, argv, commandLine) != spades::CommandLineResult::Run) {
+		// A link that is no server address came from a click in a browser, and
+		// whoever clicked has no terminal to read why nothing happened.
+		for (int i = 1; i < argc; i++) {
+			const std::string arg = argv[i] ? argv[i] : "";
+			if (!spades::IsServerLink(arg) || !spades::ServerAddressFromArgument(arg).empty())
+				continue;
+			const std::string shown = arg.size() > 120 ? arg.substr(0, 120) + "..." : arg;
+			SDL_ShowSimpleMessageBox(
+			  SDL_MESSAGEBOX_ERROR, "ZeroSpades",
+			  ("This link is not a server address, and was not opened:\n\n" + shown).c_str(),
+			  nullptr);
+			break;
+		}
 		return 2;
+	}
 
 	if (commandLine.printHelp) {
 		spades::PrintCommandLineHelp(argv[0]);
@@ -462,15 +480,21 @@ int main(int argc, char** argv) {
 	}
 
 	if (commandLine.registerFileTypes || commandLine.unregisterFileTypes) {
-		std::string error = commandLine.registerFileTypes ? spades::RegisterFileTypes()
-		                                                  : spades::UnregisterFileTypes();
+		bool opensLinks = false;
+		std::string error = commandLine.registerFileTypes
+		                      ? spades::RegisterFileTypes(&opensLinks)
+		                      : spades::UnregisterFileTypes();
 		if (!error.empty()) {
 			fprintf(stderr, "%s\n", error.c_str());
 			return 1;
 		}
-		printf("%s\n", commandLine.registerFileTypes
-		                  ? "ZeroSpades is now offered for voxel model files."
-		                  : "ZeroSpades is no longer offered for voxel model files.");
+		printf("%s\n",
+		       commandLine.registerFileTypes
+		         ? "ZeroSpades is now offered for voxel model files and aos:// links."
+		         : "ZeroSpades is no longer offered for voxel model files and aos:// links.");
+		if (commandLine.registerFileTypes && !opensLinks)
+			printf("Another program opens aos:// links and still does: pick ZeroSpades for\n"
+			       "them in the system settings, under default apps.\n");
 		return 0;
 	}
 
@@ -478,6 +502,7 @@ int main(int argc, char** argv) {
 	spades::g_openModsTab = commandLine.openModsTab;
 	spades::g_tryMod = !commandLine.tryMod.empty();
 	spades::g_openDocumentPath = commandLine.openDocument;
+	spades::g_openServerAddress = commandLine.serverAddress;
 
 	std::unique_ptr<spades::SplashWindow> splashWindow;
 
@@ -865,7 +890,7 @@ int main(int argc, char** argv) {
 
 			SPLog("Starting demo replay: %s", g_commandLine.replayPath.c_str());
 			spades::StartDemoReplay(g_commandLine.replayPath);
-		} else if (g_commandLine.serverAddress.empty()) {
+		} else if (spades::g_openServerAddress.empty()) {
 			// A file to open is a destination of its own: the setup window would
 			// only stand between the player and the file they asked for.
 			if (spades::g_openModsTab || spades::g_tryMod || !spades::g_openDocumentPath.empty() ||
@@ -883,7 +908,7 @@ int main(int argc, char** argv) {
 		} else {
 			splashWindow.reset();
 
-			spades::ServerAddress host(g_commandLine.serverAddress, g_commandLine.protocolVersion);
+			spades::ServerAddress host(spades::g_openServerAddress, g_commandLine.protocolVersion);
 			spades::StartClient(host);
 		}
 

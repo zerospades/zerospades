@@ -68,6 +68,9 @@ namespace spades {
 			void WheelEvent(float x, float y) override;
 			bool NeedsAbsoluteMouseCoordinate() override;
 
+			/** Kept for the main screen, which joins once the setup is done. */
+			void OpenServerAddress(const std::string& address) override;
+
 			void RunFrame(float dt) override;
 
 			void Closing() override;
