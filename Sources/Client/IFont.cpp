@@ -290,6 +290,12 @@ namespace spades {
 			fallback->Draw(unicodeCodePoint, offset, size, color);
 		}
 
+		std::string IFont::FitText(std::string str, float maxWidth) {
+			while (!str.empty() && Measure(str).x > maxWidth)
+				str = TruncateUTF8(str, str.size() - 1);
+			return str;
+		}
+
 		void IFont::DrawShadow(const std::string& message, const Vector2& offset, float scale,
 							   const Vector4& color, const Vector4& shadowColor) {
 			Draw(message, offset + MakeVector2(1, 1), scale, shadowColor);

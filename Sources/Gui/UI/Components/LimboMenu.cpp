@@ -31,14 +31,8 @@
 namespace spades {
 	namespace gui {
 		namespace {
-			/** Team id a team row stands for; matches `LimboView`'s 0/1/2 encoding. */
-			int TeamIdOf(MenuItemType type) {
-				switch (type) {
-					case MenuItemType::Team1: return 0;
-					case MenuItemType::Team2: return 1;
-					default: return 2;
-				}
-			}
+			const int kTeamRows = 3;
+
 			WeaponType WeaponOf(MenuItemType type) {
 				switch (type) {
 					case MenuItemType::WeaponRifle: return RIFLE_WEAPON;
@@ -66,14 +60,34 @@ namespace spades {
 			if (!host)
 				return;
 
+			RecalculateLayout();
+			BuildItems();
+
+			// Last, so the menu is never observably active while half-built.
+			isActive = true;
+		}
+
+		void LimboMenu::BuildItems() {
 			prevSelectedItem = -1;
 			items.clear();
 
-			RecalculateLayout();
+			// The spectators take the place after the last team. Past what two
+			// columns hold, their last two places are the next page and the spectators.
+			numTeams = std::max(host->GetNumTeams(), 1);
+			teamColumns = (numTeams < kTeamRows) ? 1 : 2;
+			teamsPerPage = numTeams;
+			if (numTeams + 1 > teamColumns * kTeamRows)
+				teamsPerPage = teamColumns * kTeamRows - 2;
+
+			const int selectedTeam = host->GetSelectedTeam();
+			teamPage = (selectedTeam < numTeams) ? selectedTeam / teamsPerPage : 0;
 
 			const AABB2 empty = AABB2(0.0F, 0.0F, 0.0F, 0.0F);
-			items.push_back(MenuItem(MenuItemType::Team1, empty, host->GetTeamName(0)));
-			items.push_back(MenuItem(MenuItemType::Team2, empty, host->GetTeamName(1)));
+			for (int team = 0; team < numTeams; team++) {
+				items.push_back(MenuItem(MenuItemType::Team, empty, host->GetTeamName(team)));
+				items.back().team = team;
+			}
+			items.push_back(MenuItem(MenuItemType::TeamPage, empty, ""));
 			items.push_back(MenuItem(MenuItemType::TeamSpectator, empty, _Tr("Client", "Spectator")));
 			items.push_back(MenuItem(MenuItemType::WeaponRifle, empty, _Tr("Client", "Rifle")));
 			items.push_back(MenuItem(MenuItemType::WeaponSMG, empty, _Tr("Client", "SMG")));
@@ -87,9 +101,15 @@ namespace spades {
 			RecalculateItemRects();
 			UpdateItemVisibility();
 			UpdateHover();
+		}
 
-			// Last, so the menu is never observably active while half-built.
-			isActive = true;
+		AABB2 LimboMenu::GetTeamCellRect(int cell) const {
+			const float gap = cachedLayout.rowHeight - cachedLayout.menuHeight;
+			const float width =
+			  (cachedLayout.menuWidth - gap * (teamColumns - 1)) / static_cast<float>(teamColumns);
+			return AABB2(cachedLayout.teamX + (width + gap) * static_cast<float>(cell / kTeamRows),
+						 cachedLayout.firstY + cachedLayout.rowHeight * static_cast<float>(cell % kTeamRows),
+						 width, cachedLayout.menuHeight);
 		}
 
 		void LimboMenu::Close() {
@@ -167,7 +187,13 @@ namespace spades {
 					case MenuItemType::WeaponSMG:
 					case MenuItemType::WeaponShotgun:
 						// No weapon to pick while spectating.
-						item.visible = selectedTeam < 2;
+						item.visible = selectedTeam != SPECTATOR_TEAM;
+						break;
+					case MenuItemType::Team:
+						item.visible = item.team / teamsPerPage == teamPage;
+						break;
+					case MenuItemType::TeamPage:
+						item.visible = GetNumTeamPages() > 1;
 						break;
 					case MenuItemType::Close:
 						// Nothing to go back to until the first spawn.
@@ -182,14 +208,14 @@ namespace spades {
 			for (size_t i = 0; i < items.size(); i++) {
 				MenuItem& item = items[i];
 				switch (item.type) {
-					case MenuItemType::Team1:
-						item.rect = AABB2(cachedLayout.teamX, cachedLayout.firstY, cachedLayout.menuWidth, cachedLayout.menuHeight);
+					case MenuItemType::Team:
+						item.rect = GetTeamCellRect(item.team % teamsPerPage);
 						break;
-					case MenuItemType::Team2:
-						item.rect = AABB2(cachedLayout.teamX, cachedLayout.firstY + cachedLayout.rowHeight, cachedLayout.menuWidth, cachedLayout.menuHeight);
+					case MenuItemType::TeamPage:
+						item.rect = GetTeamCellRect(teamsPerPage);
 						break;
 					case MenuItemType::TeamSpectator:
-						item.rect = AABB2(cachedLayout.teamX, cachedLayout.firstY + cachedLayout.rowHeight * 2.0F, cachedLayout.menuWidth, cachedLayout.menuHeight);
+						item.rect = GetTeamCellRect(GetNumTeamPages() > 1 ? teamsPerPage + 1 : numTeams);
 						break;
 					case MenuItemType::WeaponRifle:
 						item.rect = AABB2(cachedLayout.weapX, cachedLayout.firstY, cachedLayout.menuWidth, cachedLayout.menuHeight);
@@ -227,34 +253,41 @@ namespace spades {
 				int idx = MenuButtonAt(cursor.GetPosition());
 				if (idx >= 0 && idx < static_cast<int>(items.size())) {
 					host->PlaySelectSound();
-					HandleMenuItemSelection(items[idx].type);
+					HandleMenuItemSelection(items[idx]);
 				}
 				return true;
 			}
 
 			// Keyboard shortcuts
-			if (key == "1") {
-				if (host->GetSelectedTeam() >= 2) {
-					host->OnTeamSelected(0);
-				} else {
-					host->OnWeaponSelected(RIFLE_WEAPON);
+			if (host->GetSelectedTeam() == SPECTATOR_TEAM && key.size() == 1 && key[0] >= '1' &&
+				key[0] <= '9') {
+				// While spectating the digits pick a team of the page, in its order,
+				// and the one after them the spectators.
+				const int place = key[0] - '1';
+				const int team = teamPage * teamsPerPage + place;
+				const int shown = std::min(teamsPerPage, numTeams - teamPage * teamsPerPage);
+				if (place < shown)
+					host->OnTeamSelected(team);
+				else if (place == shown)
 					host->OnSpawnPressed();
-				}
+				else
+					return false;
+				host->PlaySelectSound();
+				return true;
+			}
+
+			if (key == "1") {
+				host->OnWeaponSelected(RIFLE_WEAPON);
+				host->OnSpawnPressed();
 				host->PlaySelectSound();
 				return true;
 			} else if (key == "2") {
-				if (host->GetSelectedTeam() >= 2) {
-					host->OnTeamSelected(1);
-				} else {
-					host->OnWeaponSelected(SMG_WEAPON);
-					host->OnSpawnPressed();
-				}
+				host->OnWeaponSelected(SMG_WEAPON);
+				host->OnSpawnPressed();
 				host->PlaySelectSound();
 				return true;
 			} else if (key == "3") {
-				if (host->GetSelectedTeam() < 2) {
-					host->OnWeaponSelected(SHOTGUN_WEAPON);
-				}
+				host->OnWeaponSelected(SHOTGUN_WEAPON);
 				host->PlaySelectSound();
 				host->OnSpawnPressed();
 				return true;
@@ -308,7 +341,7 @@ namespace spades {
 				font.DrawShadow(str, pos, 1.0F, color, shadowColor);
 			}
 
-			if (selectedTeam < 2) {
+			if (selectedTeam != SPECTATOR_TEAM) {
 				auto str = _Tr("Client", "Select Weapon:");
 				Vector2 pos = {cachedLayout.weapX, top + 10.0F};
 				font.DrawShadow(str, pos, 1.0F, color, shadowColor);
@@ -321,14 +354,16 @@ namespace spades {
 				bool selected = false;
 				int index = 0;
 				switch (item.type) {
-					case MenuItemType::Team1:
-					case MenuItemType::Team2:
+					case MenuItemType::Team:
 					case MenuItemType::TeamSpectator: {
-						int teamId = TeamIdOf(item.type);
+						const bool isTeam = item.type == MenuItemType::Team;
+						const int teamId = isTeam ? item.team : SPECTATOR_TEAM;
+						const int shown = std::min(teamsPerPage, numTeams - teamPage * teamsPerPage);
 						selected = (selectedTeam == teamId);
 						// Only while spectating do 1/2/3 pick a team; on a team they
 						// pick a weapon, so the hint moves to the weapon column.
-						index = (selectedTeam >= 2) ? (1 + teamId) : 0;
+						if (selectedTeam == SPECTATOR_TEAM)
+							index = 1 + (isTeam ? item.team % teamsPerPage : shown);
 						break;
 					}
 					case MenuItemType::WeaponRifle:
@@ -336,7 +371,7 @@ namespace spades {
 					case MenuItemType::WeaponShotgun: {
 						WeaponType weapon = WeaponOf(item.type);
 						selected = (selectedWeapon == weapon);
-						index = (selectedTeam < 2) ? (1 + (int)weapon) : 0;
+						index = (selectedTeam != SPECTATOR_TEAM) ? (1 + (int)weapon) : 0;
 						break;
 					}
 					default: selected = false;
@@ -386,10 +421,10 @@ namespace spades {
 					}
 				} else {
 					std::string str = item.text;
-					if (item.type == MenuItemType::Team1)
-						str = host->GetTeamName(0);
-					else if (item.type == MenuItemType::Team2)
-						str = host->GetTeamName(1);
+					if (item.type == MenuItemType::Team)
+						str = host->GetTeamName(item.team);
+					else if (item.type == MenuItemType::TeamPage)
+						str = Format("{0}/{1} >", teamPage + 1, GetNumTeamPages());
 
 					// Reserve room for the hotkey hint, then shorten the label if it
 					// still doesn't fit: the columns get narrower on small screens.
@@ -400,9 +435,24 @@ namespace spades {
 						hintWidth = font.Measure(hint).x + 5.0F;
 					}
 
+					// The two teams of State Data are drawn as they always were; any
+					// others get their colour, and a name that may need cutting.
+					const bool isBaseTeams = numTeams == 2 && str.size() <= 10;
+					float textLeft = 5.0F;
+					if (item.type == MenuItemType::Team && numTeams != 2) {
+						Vector3 teamColor = host->GetTeamColor(item.team);
+						renderer->SetColorAlphaPremultiplied(
+						  MakeVector4(teamColor.x, teamColor.y, teamColor.z, 1.0F));
+						renderer->DrawFilledRect(item.rect.GetMinX(), item.rect.GetMinY(),
+												 item.rect.GetMinX() + 4.0F, item.rect.GetMaxY());
+						textLeft += 4.0F;
+					}
+					if (!isBaseTeams)
+						str = font.FitText(str, item.rect.GetWidth() - textLeft - 5.0F - hintWidth);
+
 					Vector2 size = font.Measure(str);
 					Vector2 pos = item.rect.min;
-					pos.x += 5.0F;
+					pos.x += textLeft;
 					pos.y += (item.rect.GetHeight() - size.y) * 0.5F;
 					font.DrawShadow(str, pos, 1.0F, color, shadowColor);
 
@@ -421,7 +471,7 @@ namespace spades {
 		void LimboMenu::DrawPlayerPreview() {
 			const int team = host->GetSelectedTeam();
 			// Nothing to show while spectating, or when the screen is too narrow.
-			if (!cachedLayout.hasPreview || team >= 2)
+			if (!cachedLayout.hasPreview || team == SPECTATOR_TEAM)
 				return;
 
 			const AABB2& r = cachedLayout.previewRect;
@@ -504,6 +554,10 @@ namespace spades {
 			if (!isActive)
 				return;
 
+			// The teams on offer change when a Teams packet comes with the menu open.
+			if (std::max(host->GetNumTeams(), 1) != numTeams)
+				BuildItems();
+
 			// Hit-testing has to see the rects and visibility this frame will draw.
 			EnsureLayout();
 			UpdateItemVisibility();
@@ -543,16 +597,17 @@ namespace spades {
 			return -1;
 		}
 
-		void LimboMenu::HandleMenuItemSelection(MenuItemType type) {
-			switch (type) {
-				case MenuItemType::Team1:
-					host->OnTeamSelected(0);
+		void LimboMenu::HandleMenuItemSelection(const MenuItem& item) {
+			switch (item.type) {
+				case MenuItemType::Team:
+					host->OnTeamSelected(item.team);
 					break;
-				case MenuItemType::Team2:
-					host->OnTeamSelected(1);
+				case MenuItemType::TeamPage:
+					teamPage = (teamPage + 1) % GetNumTeamPages();
+					RecalculateItemRects();
 					break;
 				case MenuItemType::TeamSpectator:
-					host->OnTeamSelected(2);
+					host->OnTeamSelected(SPECTATOR_TEAM);
 					break;
 				case MenuItemType::WeaponRifle:
 					host->OnWeaponSelected(RIFLE_WEAPON);

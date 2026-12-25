@@ -42,6 +42,9 @@ namespace spades {
 			virtual void OnClosePressed() = 0;
 			virtual int GetSelectedTeam() = 0;
 			virtual WeaponType GetSelectedWeapon() = 0;
+			/** How many teams a player may join, ids `0` up: two, unless the server
+			 * said otherwise. */
+			virtual int GetNumTeams() = 0;
 			virtual std::string GetTeamName(int teamId) = 0;
 			virtual Vector3 GetTeamColor(int teamId) = 0;
 			virtual std::string GetPlayerHeadModelPath(int teamId, WeaponType weapon) = 0;

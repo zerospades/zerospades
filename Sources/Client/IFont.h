@@ -51,6 +51,9 @@ namespace spades {
 			 * @param color A non-premultiplied alpha color value.
 			 */
 			virtual void Draw(const std::string&, Vector2 offset, float scale, Vector4 color) = 0;
+			/** Shortens `str`, whole characters at a time, until it is no wider than
+			 * `maxWidth`. */
+			std::string FitText(std::string str, float maxWidth);
 			virtual void DrawShadow(const std::string& message, const Vector2& offset, float scale,
 									const Vector4& color, const Vector4& shadowColor);
 			virtual void DrawOutline(const std::string& message, const Vector2& offset, float scale,

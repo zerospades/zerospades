@@ -85,6 +85,7 @@ namespace spades {
 			PacketTypePieMenu = 113,  // S2C, extension id 0x31 (`64 + extension id`)
 			PacketTypeFlashlight = 114, // S2C2P, extension id 0x32 (`64 + extension id`)
 			PacketTypeDaytimeWeather = 115, // S2C, extension id 0x33 (`64 + extension id`)
+			PacketTypeTeamsAndScores = 119, // S2C, extension id 0x37 (`64 + extension id`)
 		};
 
 		/** Protocol extension ids, as negotiated through `PacketTypeExtensionInfo`. */
@@ -95,6 +96,7 @@ namespace spades {
 			ExtensionTypePieMenu = 0x31,
 			ExtensionTypeFlashlight = 0x32,
 			ExtensionTypeDaytimeWeather = 0x33,
+			ExtensionTypeTeamsAndScores = 0x37,
 			ExtensionTypePlayerLimit = 192,
 			ExtensionTypeMessageTypes = 193,
 			ExtensionTypeKickReason = 194,
@@ -106,6 +108,12 @@ namespace spades {
 			TeamplaySubConfig = 0,  // S2C
 			TeamplaySubPing = 1,    // C2S2P
 			TeamplaySubESPMark = 2, // S2C
+		};
+
+		/** Sub packet ids of `PacketTypeTeamsAndScores`. */
+		enum TeamsAndScoresSubPacketType : std::uint8_t {
+			TeamsAndScoresSubTeams = 0,  // S2C
+			TeamsAndScoresSubScores = 1, // S2C
 		};
 
 		/** Sub packet ids of `PacketTypePieMenu`. */

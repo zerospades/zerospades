@@ -50,7 +50,6 @@ namespace spades {
 		static const Vector4 gray = {0.5, 0.5, 0.5, 1};
 		static const Vector4 spectatorIdColor = {210.0F / 255, 210.0F / 255, 210.0F / 255, 1}; // Grey
 		static const Vector4 spectatorTextColor = {220.0F / 255, 220.0F / 255, 0, 1}; // Goldish yellow
-		static const int spectatorTeamId = 255; // Spectators have a team id of 255
 
 		static const float spectatorGap = 4.0F;
 		static const float spectatorRowHeight = 20.0F;
@@ -71,7 +70,7 @@ namespace spades {
 				if (!maybePlayer)
 					continue;
 				Player& player = maybePlayer.value();
-				if (player.GetTeamId() != spectatorTeamId)
+				if (player.GetTeamId() != SPECTATOR_TEAM)
 					continue;
 
 				SpectatorEntry ent;
@@ -128,6 +127,8 @@ namespace spades {
 		ScoreboardView::~ScoreboardView() {}
 
 		int ScoreboardView::GetTeamScore(int team) const {
+			if (world->HasTeamsAndScores())
+				return world->GetTeam(team).score; // the server's, whatever the mode
 			if (ctf) {
 				return ctf->GetTeam(team).score;
 			} else if (tc) {
@@ -150,6 +151,19 @@ namespace spades {
 			} else {
 				return -1;
 			}
+		}
+
+		std::string ScoreboardView::GetTeamScoreText(int team) const {
+			if (world->HasTeamsAndScores()) {
+				unsigned int target = world->GetScoreTarget();
+				std::string str = ToString(GetTeamScore(team));
+				return target ? str + "-" + std::to_string(target) : str;
+			}
+
+			int capLimit = GetCaptureLimit();
+			if (capLimit == -1)
+				return std::string();
+			return Format("{0}-{1}", GetTeamScore(team), capLimit);
 		}
 
 		Vector4 ScoreboardView::GetTeamColor(int team) {
@@ -214,7 +228,7 @@ namespace spades {
 
 				// count spectators
 				int teamId = player.GetTeamId();
-				if (teamId == spectatorTeamId) {
+				if (teamId == SPECTATOR_TEAM) {
 					numSpectators++;
 					continue;
 				}
@@ -253,6 +267,18 @@ namespace spades {
 			renderer.DrawFilledRectFade(0, teamBarTop - size.y, sw, teamBarTop, fadeClear, fadeColor, false);
 			renderer.DrawFilledRectFade(0, spectatorsBottom, sw, spectatorsBottom + size.y, fadeColor, fadeClear, false);
 
+			// Two teams are laid out as they always were; any other count as a grid.
+			if (world->GetNumListedTeams() != 2) {
+				img = renderer.RegisterImage("Gfx/Scoreboard/PlayersBg.png");
+				renderer.SetColorAlphaPremultiplied(MakeVector4(0, 0, 0, 1));
+				renderer.DrawImage(img, AABB2(0, playersTop, sw, playersHeight + spectatorsHeight));
+
+				DrawTeams(contentsLeft, teamBarTop, contentsWidth, teamBarHeight, playersHeight);
+				if (areSpectatorsPresent)
+					DrawSpectators(scrCenter.x, playersBottom, spectatorMaxWidth);
+				return;
+			}
+
 			// draw team bar
 			renderer.SetColorAlphaPremultiplied(AdjustColor(GetTeamColor(0), 0.8F, 0.3F));
 			renderer.DrawImage(nullptr, AABB2(0, teamBarTop, scrCenter.x, teamBarHeight));
@@ -266,13 +292,15 @@ namespace spades {
 			renderer.DrawImage(img, AABB2(contentsRight, playersTop - size.y, -size.x, size.y));
 
 			// draw team name
-			str = world->GetTeamName(0);
+			// A name of the Teams packet can be longer than State Data allows.
+			float nameWidth = world->HasTeamsAndScores() ? contentsHalf - 220.0F : sw;
+			str = font.FitText(world->GetTeamName(0), nameWidth);
 			pos.x = contentsLeft + 120.0F;
 			pos.y = teamBarTop + 5.0F;
 			font.Draw(str, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
 			font.Draw(str, pos, 1.0F, white);
 
-			str = world->GetTeamName(1);
+			str = font.FitText(world->GetTeamName(1), nameWidth);
 			pos.x = contentsRight - font.Measure(str).x - 120.0F;
 			pos.y = teamBarTop + 5.0F;
 			font.Draw(str, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
@@ -311,14 +339,13 @@ namespace spades {
 			}
 
 			// draw scores
-			int capLimit = GetCaptureLimit();
-			if (capLimit != -1) {
-				str = Format("{0}-{1}", GetTeamScore(0), capLimit);
+			str = GetTeamScoreText(0);
+			if (!str.empty()) {
 				pos.x = scrCenter.x - font.Measure(str).x - 15.0F;
 				pos.y = teamBarTop + 5.0F;
 				font.Draw(str, pos, 1.0F, MakeVector4(1, 1, 1, 0.5));
 
-				str = Format("{0}-{1}", GetTeamScore(1), capLimit);
+				str = GetTeamScoreText(1);
 				pos.x = scrCenter.x + 15.0F;
 				font.Draw(str, pos, 1.0F, MakeVector4(1, 1, 1, 0.5));
 			}
@@ -345,7 +372,79 @@ namespace spades {
 
 		extern int palette[32][3];
 
-		void ScoreboardView::DrawPlayers(int team, float left, float top, float width, float height) {
+		void ScoreboardView::DrawTeams(float left, float top, float width, float barHeight,
+									   float playersHeight) {
+			// The most teams there is room for, eight across and four down.
+			const size_t maxTeams = 32;
+
+			bool hasPlayers[SPECTATOR_TEAM] = {};
+			for (size_t i = 0; i < world->GetNumPlayerSlots(); i++) {
+				auto maybePlayer = world->GetPlayer(static_cast<unsigned int>(i));
+				if (maybePlayer && !maybePlayer->IsSpectator())
+					hasPlayers[maybePlayer->GetTeamId()] = true;
+			}
+
+			// Past that count the teams with nobody and nothing are left out, and
+			// then the last ones.
+			const int numListed = world->GetNumListedTeams();
+			std::vector<int> teams;
+			for (int t = 0; t < numListed && teams.size() < maxTeams; t++) {
+				if (static_cast<size_t>(numListed) > maxTeams && !hasPlayers[t] &&
+					world->GetTeam(t).score == 0)
+					continue;
+				teams.push_back(t);
+			}
+			if (teams.empty())
+				return;
+
+			const int numTeams = static_cast<int>(teams.size());
+			const int rows = numTeams <= 4 ? 1 : numTeams <= 8 ? 2 : numTeams <= 18 ? 3 : 4;
+			const int cols = (numTeams + rows - 1) / rows;
+
+			const float sw = renderer.ScreenWidth();
+			const float cellWidth = width / static_cast<float>(cols);
+			const float cellHeight = (barHeight + playersHeight) / static_cast<float>(rows);
+			const float headHeight = (rows == 1) ? barHeight : 24.0F;
+			const bool compact = rows > 1 || cellWidth < 250.0F;
+
+			IFont& font = (rows > 1) ? client->fontManager->GetGuiFont()
+				: (cols > 2) ? client->fontManager->GetMediumFont()
+				: client->fontManager->GetSquareDesignFont();
+
+			for (int i = 0; i < numTeams; i++) {
+				const int team = teams[i];
+				const int col = i % cols;
+				const float x = left + cellWidth * static_cast<float>(col);
+				const float y = top + cellHeight * static_cast<float>(i / cols);
+
+				// The bars at either end run to the edge of the screen.
+				const float barLeft = (col == 0) ? 0.0F : x;
+				const float barRight = (col == cols - 1) ? sw : x + cellWidth;
+				renderer.SetColorAlphaPremultiplied(AdjustColor(GetTeamColor(team), 0.8F, 0.3F));
+				renderer.DrawImage(nullptr, AABB2(barLeft, y, barRight - barLeft, headHeight));
+
+				// In SOLO the one team has no score of its own, only the target.
+				std::string score;
+				if (!world->IsSolo())
+					score = GetTeamScoreText(team);
+				else if (world->GetScoreTarget())
+					score = _Tr("Client", "Target: {0}", std::to_string(world->GetScoreTarget()));
+
+				Vector2 size = font.Measure(score);
+				Vector2 pos = MakeVector2(x + cellWidth - 10.0F - size.x, y + (headHeight - size.y) * 0.5F);
+				font.Draw(score, pos, 1.0F, MakeVector4(1, 1, 1, 0.5));
+
+				std::string name = font.FitText(world->GetTeamName(team), cellWidth - 30.0F - size.x);
+				pos.x = x + 10.0F;
+				font.Draw(name, pos + MakeVector2(1, 2), 1.0F, MakeVector4(0, 0, 0, 0.5));
+				font.Draw(name, pos, 1.0F, white);
+
+				DrawPlayers(team, x, y + headHeight, cellWidth, cellHeight - headHeight, compact);
+			}
+		}
+
+		void ScoreboardView::DrawPlayers(int team, float left, float top, float width, float height,
+										 bool compact) {
 			char buf[16];
 			Vector2 size;
 
@@ -373,13 +472,13 @@ namespace spades {
 
 			std::sort(entries.begin(), entries.end());
 
-			bool manyPlayers = numPlayers > 32;
+			bool manyPlayers = compact || numPlayers > 32;
 			IFont& font = manyPlayers
 				? client->fontManager->GetSmallFont()
 				: client->fontManager->GetGuiFont();
 			float rowHeight = manyPlayers ? 12.0F : 24.0F;
 
-			int maxRows = (int)floorf(height / rowHeight);
+			int maxRows = std::max(1, (int)floorf(height / rowHeight));
 			int cols = std::max(1, (numPlayers + maxRows - 1) / maxRows);
 			maxRows = (numPlayers + cols - 1) / cols;
 
@@ -428,7 +527,7 @@ namespace spades {
 				font.Draw(buf, MakeVector2(colX + colWidth - 5.0F - size.x, rowY), 1.0F, white);
 
 				// draw intel icon
-				if (ctf) {
+				if (ctf && CTFGameMode::HasTeam(team)) {
 					const auto& t = ctf->GetTeam(team);
 					if (t.hasIntel && ent.id == static_cast<int>(t.carrierId)) {
 						Vector2 pos = MakeVector2(colX + colWidth - 25.0F - size.x, rowY + 1.0F);

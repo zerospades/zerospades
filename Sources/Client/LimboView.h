@@ -39,8 +39,8 @@ namespace spades {
 
 			int GetSelectedTeam() { return selectedTeam; }
 			WeaponType GetSelectedWeapon() { return selectedWeapon; }
-			/** The protocol spells spectator 255, but everything here expects 2. */
-			void SetSelectedTeam(int team) { selectedTeam = (team > 2) ? 2 : team; }
+			/** A team id, or `SPECTATOR_TEAM`. */
+			void SetSelectedTeam(int team) { selectedTeam = team; }
 			void SetSelectedWeapon(WeaponType type) { selectedWeapon = type; }
 		};
 	} // namespace client
