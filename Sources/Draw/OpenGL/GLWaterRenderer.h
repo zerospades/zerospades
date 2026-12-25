@@ -43,12 +43,16 @@ namespace spades {
 			class StandardWaveTank;
 			template <int SizeBits> class FFTWaveTank;
 
-			GLRenderer &renderer;
-			IGLDevice &device;
-			GLSettings &settings;
-			client::GameMap *map;
+			GLRenderer& renderer;
+			IGLDevice& device;
+			GLSettings& settings;
+			
+			/** `r_water` as it was when the shader, textures and mesh were made. */
+			const int waterQuality;
+			
+			client::GameMap* map;
 
-			std::vector<IWaveTank *> waveTanks;
+			std::vector<IWaveTank*> waveTanks;
 
 			int w, h;
 
@@ -79,23 +83,23 @@ namespace spades {
 
 			IGLDevice::UInteger occlusionQuery;
 
-			GLProgram *program;
+			GLProgram* program;
 
 			void BuildVertices();
 			void MarkUpdate(int x, int y);
 
 		public:
-			GLWaterRenderer(GLRenderer &, client::GameMap *map);
+			GLWaterRenderer(GLRenderer&, client::GameMap* map);
 			~GLWaterRenderer();
 
-			static void PreloadShaders(GLRenderer &);
+			static void PreloadShaders(GLRenderer&);
 
 			/** Draws the water, lit by the sun, the sky and `lights` as well. */
 			void Render(const std::vector<GLDynamicLight>& lights);
 
 			void Update(float dt);
 
-			void GameMapChanged(int x, int y, int z, client::GameMap *);
+			void GameMapChanged(int x, int y, int z, client::GameMap*);
 
 			IGLDevice::UInteger GetOcclusionQuery() { return occlusionQuery; }
 		};

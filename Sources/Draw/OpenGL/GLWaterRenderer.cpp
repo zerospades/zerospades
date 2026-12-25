@@ -427,9 +427,10 @@ namespace spades {
 
 		void GLWaterRenderer::PreloadShaders(GLRenderer& renderer) {
 			auto& settings = renderer.GetSettings();
-			if ((int)settings.r_water >= 3)
+			int waterLevel = settings.r_water;
+			if (waterLevel >= 3)
 				renderer.RegisterProgram("Shaders/OpenGL/Water3.program");
-			else if ((int)settings.r_water >= 2)
+			else if (waterLevel >= 2)
 				renderer.RegisterProgram("Shaders/OpenGL/Water2.program");
 			else
 				renderer.RegisterProgram("Shaders/OpenGL/Water.program");
@@ -439,11 +440,13 @@ namespace spades {
 		    : renderer(renderer),
 		      device(renderer.GetGLDevice()),
 		      settings(renderer.GetSettings()),
+			  waterQuality(settings.r_water),
 		      map(map) {
 			SPADES_MARK_FUNCTION();
-			if ((int)settings.r_water >= 3)
+			const float maxAniso = settings.r_maxAnisotropy;
+			if (waterQuality >= 3)
 				program = renderer.RegisterProgram("Shaders/OpenGL/Water3.program");
-			else if ((int)settings.r_water >= 2)
+			else if (waterQuality >= 2)
 				program = renderer.RegisterProgram("Shaders/OpenGL/Water2.program");
 			else
 				program = renderer.RegisterProgram("Shaders/OpenGL/Water.program");
@@ -490,11 +493,11 @@ namespace spades {
 			device.TexSubImage2D(IGLDevice::Texture2D, 0, 0, 0, w, h,
 				IGLDevice::BGRA, IGLDevice::UnsignedByte, bitmap.data());
 
-			size_t numLayers = ((int)settings.r_water >= 2) ? 3 : 1;
+			size_t numLayers = (waterQuality >= 2) ? 3 : 1;
 
 			// create wave tank simlation
 			for (size_t i = 0; i < numLayers; i++) {
-				if ((int)settings.r_water >= 3)
+				if (waterQuality >= 3)
 					waveTanks.push_back(new FFTWaveTank<8>());
 				else
 					waveTanks.push_back(new FFTWaveTank<7>());
@@ -512,10 +515,8 @@ namespace spades {
 					device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMinFilter, IGLDevice::LinearMipmapLinear);
 					device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureWrapS, IGLDevice::Repeat);
 					device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureWrapT, IGLDevice::Repeat);
-					if (settings.r_maxAnisotropy > 1.0F) {
-						device.TexParamater(IGLDevice::Texture2D,	
-							IGLDevice::TextureMaxAnisotropy, (float)settings.r_maxAnisotropy);
-					}
+					if (maxAniso > 1.0F)
+						device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMaxAnisotropy, maxAniso);
 				} else {
 					device.BindTexture(IGLDevice::Texture2DArray, waveTexture);
 					device.TexImage3D(IGLDevice::Texture2DArray, 0, IGLDevice::RGBA8,
@@ -527,10 +528,8 @@ namespace spades {
 					device.TexParamater(IGLDevice::Texture2DArray, IGLDevice::TextureWrapS, IGLDevice::Repeat);
 					device.TexParamater(IGLDevice::Texture2DArray, IGLDevice::TextureWrapT, IGLDevice::Repeat);
 
-					if (settings.r_maxAnisotropy > 1.0F) {
-						device.TexParamater(IGLDevice::Texture2DArray,
-							IGLDevice::TextureMaxAnisotropy, (float)settings.r_maxAnisotropy);
-					}
+					if (maxAniso > 1.0F)
+						device.TexParamater(IGLDevice::Texture2DArray, IGLDevice::TextureMaxAnisotropy, maxAniso);
 				}
 			}
 
@@ -547,7 +546,7 @@ namespace spades {
 			std::vector<uint32_t> indices;
 
 			int meshSize = 16;
-			if ((int)settings.r_water >= 2)
+			if (waterQuality >= 2)
 				meshSize = 128;
 			float meshSizeInv = 1.0F / (float)meshSize;
 			for (int y = -meshSize; y <= meshSize; y++) {
@@ -697,7 +696,7 @@ namespace spades {
 				skyColor.SetValue(skyCol.x, skyCol.y, skyCol.z);
 				zNearFar.SetValue(def.zNear, def.zFar);
 				viewOriginVector.SetValue(def.viewOrigin.x, def.viewOrigin.y, def.viewOrigin.z);
-				
+
 				const float tanHalfFovX = tanf(def.fovX * 0.5F);
 				const float tanHalfFovY = tanf(def.fovY * 0.5F);
 				displaceScale.SetValue(1.0F / tanHalfFovX, 1.0F / tanHalfFovY);
@@ -761,13 +760,12 @@ namespace spades {
 					device.ActiveTexture(4);
 					device.BindTexture(IGLDevice::Texture2D,
 					                   renderer.GetFramebufferManager()->GetMirrorTexture());
-					if ((float)settings.r_maxAnisotropy > 1.1F) {
-						device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMaxAnisotropy,
-						                    (float)settings.r_maxAnisotropy);
-					}
+					const float maxAniso = settings.r_maxAnisotropy;
+					if (maxAniso > 1.1F)
+						device.TexParamater(IGLDevice::Texture2D, IGLDevice::TextureMaxAnisotropy, maxAniso);
 					mirrorTexture.SetValue(4);
 
-					if ((int)settings.r_water >= 3) {
+					if (waterQuality >= 3) {
 						device.ActiveTexture(5);
 						device.BindTexture(
 						  IGLDevice::Texture2D,
