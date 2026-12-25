@@ -99,9 +99,7 @@ namespace spades {
 			for (int z = 0; z < depth; z++) {
 				if (map->IsSolid(x, y, z)) {
 					uint32_t col = map->GetColor(x, y, z);
-					col = (col & 0xFF00) | ((col & 0xFF) << 16) | ((col & 0xFF0000) >> 16);
-					col |= 0xFF000000;
-					return col;
+					return SwapColor(col) | 0xFF000000;
 				}
 			}
 			return 0; // shouldn't reach here for valid maps

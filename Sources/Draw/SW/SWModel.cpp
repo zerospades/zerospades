@@ -17,6 +17,7 @@
  along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
 
  */
+
 #include <memory>
 
 #include "SWModel.h"
@@ -55,10 +56,7 @@ namespace spades {
 						    (map1 & (1ULL << z)) == 0) {
 							uint32_t col = m.GetColor(x, y, z);
 
-							uint32_t encodedColor;
-							encodedColor =
-							  (col & 0xff00) | ((col & 0xff) << 16) | ((col & 0xff0000) >> 16);
-							encodedColor |= z << 24;
+							const uint32_t encodedColor = SwapColor(col) | (z << 24);
 							renderData.push_back(encodedColor);
 
 							auto material = static_cast<MaterialType>(col >> 24);

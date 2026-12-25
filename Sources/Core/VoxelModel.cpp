@@ -251,7 +251,7 @@ namespace spades {
 					if (b.zPos <= lastZ)
 						SPRaise("Not Z-sorted");
 					lastZ = b.zPos;
-					model->SetSolid(x, y, b.zPos, swapColor(b.color));
+					model->SetSolid(x, y, b.zPos, SwapColor(b.color));
 					pos++;
 				}
 			}
@@ -298,9 +298,9 @@ namespace spades {
 						continue;
 
 					KV6Block b;
-					// `swapColor` is its own inverse for the RGB bytes; the high
+					// `SwapColor` is its own inverse for the RGB bytes; the high
 					// byte is conventionally 128 in KV6 files.
-					b.color = swapColor(GetColorUnchecked(x, y, z) & 0xFFFFFF) | (128u << 24);
+					b.color = SwapColor(GetColorUnchecked(x, y, z) & 0xFFFFFF) | (128u << 24);
 					b.zPos = static_cast<uint16_t>(z);
 					b.visFaces = vis;
 					b.lighting = 0;

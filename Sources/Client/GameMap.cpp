@@ -35,8 +35,8 @@
 namespace spades {
 	namespace client {
 
-		static uint32_t swapColorMap(uint32_t col) {
-			return swapColor(col) | (100UL << 24);
+		static uint32_t ToMapColor(uint32_t col) {
+			return SwapColor(col) | (100UL << 24);
 		}
 
 		GameMap::GameMap() {
@@ -47,7 +47,7 @@ namespace spades {
 				solidMap[x][y] = 1; // ground only
 				for (int z = 0; z < DefaultDepth; z++) {
 					uint32_t col = GetDirtColor(x, y, z);
-					colorMap[x][y][z] = swapColorMap(col);
+					colorMap[x][y][z] = ToMapColor(col);
 				}
 			}
 		}
@@ -430,7 +430,7 @@ namespace spades {
 
 						size_t colorOffset = pos + 4;
 						for (z = top_color_start; z <= top_color_end; z++) {
-							uint32_t col = swapColorMap(view.Read<uint32_t>(colorOffset));
+							uint32_t col = ToMapColor(view.Read<uint32_t>(colorOffset));
 							map->Set(x, y, z, true, col, true);
 							colorOffset += 4;
 						}
@@ -457,7 +457,7 @@ namespace spades {
 						int bottom_color_start = bottom_color_end - len_top;
 
 						for (z = bottom_color_start; z < bottom_color_end; z++) {
-							uint32_t col = swapColorMap(view.Read<uint32_t>(colorOffset));
+							uint32_t col = ToMapColor(view.Read<uint32_t>(colorOffset));
 							map->Set(x, y, z, true, col, true);
 							colorOffset += 4;
 						}

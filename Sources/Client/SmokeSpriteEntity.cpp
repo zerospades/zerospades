@@ -104,9 +104,9 @@ namespace spades {
 						float shade = (0.5F + 0.8F * n2) * (1.0F - 0.4F * dark * dark);
 						shade *= brightness;
 
-						uint32_t a = static_cast<uint32_t>(ToFixed8(alpha));
-						uint32_t c = static_cast<uint32_t>(ToFixed8(shade));
-						pixels[x + y * size] = c | (c << 8) | (c << 16) | (a << 24);
+						int a = ToFixed8(alpha);
+						int c = ToFixed8(shade);
+						pixels[x + y * size] = PackColor(c, c, c, a);
 					}
 				}
 			}
@@ -183,8 +183,8 @@ namespace spades {
 				if (frame >= kExplosionSourceFrames)
 					return false;
 
-				int idx = static_cast<int>(frame * static_cast<float>(kExplosionFrames) /
-										   kExplosionSourceFrames);
+				const float progress = frame / kExplosionSourceFrames;
+				int idx = static_cast<int>(progress * static_cast<float>(kExplosionFrames));
 				if (idx > kExplosionFrames - 1)
 					idx = kExplosionFrames - 1;
 				SetImage(GetSequence(idx, &GetRenderer(), type));

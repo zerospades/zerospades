@@ -54,18 +54,9 @@ namespace spades {
 			uint32_t* bitmap;
 
 			uint32_t MakeBitmapPixel(float dx, float dy, float h) {
-				float x = dx, y = dy, z = 0.04F;
-				float scale = 200.0F;
-				x *= scale;
-				y *= scale;
-				z *= scale;
-
-				uint32_t out;
-				out = static_cast<uint32_t>(ToFixedSigned8(z));
-				out |= static_cast<uint32_t>(ToFixedSigned8(y)) << 8;
-				out |= static_cast<uint32_t>(ToFixedSigned8(x)) << 16;
-				out |= static_cast<uint32_t>(ToFixedSigned8(h * -10.0F)) << 24;
-				return out;
+				const float scale = 200.0F;
+				return PackColor(255, ToFixedSigned8(dy * scale), ToFixedSigned8(dx * scale),
+				                ToFixedSigned8(h * -10.0F)); // uploaded as BGRA
 			}
 
 			void MakeBitmapRow(float* h1, float* h2, float* h3, uint32_t* out) {
@@ -836,14 +827,10 @@ namespace spades {
 			}
 		}
 
-		static uint32_t LinearlizeColor(uint32_t v) {
-			int r = (uint8_t)(v);
-			int g = (uint8_t)(v >> 8);
-			int b = (uint8_t)(v >> 16);
-			r = (r * r + 128) >> 8;
-			g = (g * g + 128) >> 8;
-			b = (b * b + 128) >> 8;
-			return b | (g << 8) | (r << 16);
+		static uint32_t LinearizeColor(uint32_t v) {
+			const IntVector3 col = IntVectorFromColor(v);
+			const auto square = [](int c) { return (c * c + 128) >> 8; };
+			return PackColor(square(col.z), square(col.y), square(col.x));
 		}
 
 		void GLWaterRenderer::Update(float dt) {
@@ -915,15 +902,13 @@ namespace spades {
 					bool modified = false;
 					int x = 0, y = 0;
 					for (int i = w * h; i > 0; i--) {
-						uint32_t col = map->GetColor(x, y, 63);
+						uint32_t col = LinearizeColor(map->GetColor(x, y, 63));
 
 						x++;
 						if (x == w) {
 							x = 0;
 							y++;
 						}
-
-						col = LinearlizeColor(col);
 
 						if (*pixels != col)
 							modified = true;
@@ -952,8 +937,7 @@ namespace spades {
 						uint32_t* pixels = bitmap.data() + x + y * w;
 						bool modified = false;
 						for (int j = 0; j < 32; j++) {
-							uint32_t col = map->GetColor(x + j, y, 63);
-							col = LinearlizeColor(col);
+							uint32_t col = LinearizeColor(map->GetColor(x + j, y, 63));
 
 							if (pixels[j] != col)
 								modified = true;

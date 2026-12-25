@@ -566,20 +566,9 @@ namespace spades {
 				Group& g = groups[gId];
 				if (nodeRef == NoNode) {
 					// empty node, try putting here
-					int w = g.tile2.x - g.tile1.x;
-					int h = g.tile2.y - g.tile1.y;
-					int lod = g.lod;
-					int minLod = renderer.minLod;
-					int maxLod = renderer.maxLod;
-					lod += lodBias;
-					if (lod < minLod)
-						lod = minLod;
-					if (lod > maxLod)
-						lod = maxLod;
-					w <<= lod;
-					h <<= lod;
-					w += 2;
-					h += 2; // safety margin
+					const int lod = Clamp(g.lod + lodBias, renderer.minLod, renderer.maxLod);
+					const int w = ((g.tile2.x - g.tile1.x) << lod) + 2; // safety margin
+					const int h = ((g.tile2.y - g.tile1.y) << lod) + 2;
 					if (w > nw || h > nh)
 						return false;
 
@@ -725,12 +714,7 @@ namespace spades {
 							out = 0xFFFFFFFF;
 						} else {
 							Internal::Group& g = itnl.groups[val];
-							int lod = g.lod;
-							lod += itnl.lodBias;
-							if (lod < minLod)
-								lod = minLod;
-							if (lod > maxLod)
-								lod = maxLod;
+							int lod = Clamp(g.lod + itnl.lodBias, minLod, maxLod);
 							int ix = x - g.tile1.x;
 							int iy = y - g.tile1.y;
 							ix <<= lod;
@@ -738,12 +722,9 @@ namespace spades {
 							ix += g.rawX;
 							iy += g.rawY;
 
-							unsigned int rr, gg, bb, aa;
-							rr = (ix & 255);
-							gg = (iy & 255);
-							bb = (ix >> 8) | ((iy >> 8) << 4);
-							aa = lod; // 1 << (lod - minLod);
-							out = bb | (gg << 8) | (rr << 16) | (aa << 24);
+							// Uploaded as BGRA: tile X in red, tile Y in green, the high bits
+							// of both in blue and the LOD in alpha
+							out = PackColor((ix >> 8) | ((iy >> 8) << 4), iy & 255, ix & 255, lod);
 						}
 
 						pagetable[y][x] = out;

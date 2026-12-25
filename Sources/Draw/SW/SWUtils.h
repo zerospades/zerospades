@@ -86,7 +86,7 @@ namespace spades {
 			const unsigned int r = std::min(s.r + ((d >> 16) & 0xFF), 255U);
 			const unsigned int g = std::min(s.g + ((d >> 8) & 0xFF), 255U);
 			const unsigned int b = std::min(s.b + (d & 0xFF), 255U);
-			dest = (r << 16) | (g << 8) | b;
+			dest = PackColor(b, g, r);
 		}
 	} // namespace draw
 } // namespace spades

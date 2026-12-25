@@ -28,7 +28,7 @@
 
 namespace spades {
 	namespace draw {
-		GLMapShadowRenderer::GLMapShadowRenderer(GLRenderer &renderer, client::GameMap *map)
+		GLMapShadowRenderer::GLMapShadowRenderer(GLRenderer& renderer, client::GameMap* map)
 		    : renderer(renderer), device(renderer.GetGLDevice()), map(map) {
 			SPADES_MARK_FUNCTION();
 			texture = device.GenTexture();
@@ -79,7 +79,7 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			GLProfiler::Context profiler(renderer.GetGLProfiler(), "Terrain Shadow Map");
-			GLRadiosityRenderer *radiosity = renderer.GetRadiosityRenderer();
+			GLRadiosityRenderer* radiosity = renderer.GetRadiosityRenderer();
 
 			std::vector<uint8_t> coarseUpdateBitmap;
 			coarseUpdateBitmap.resize(coarseBitmap.size());
@@ -150,10 +150,8 @@ namespace spades {
 							bmp += w;
 						}
 
-						uint32_t out = minValue << 16;
-						out |= maxValue << 8;
-						coarseBitmap[i] = out;
-
+						// uploaded as BGRA: min depth goes in red, max depth in green
+						coarseBitmap[i] = PackColor(0, maxValue, minValue);
 						coarseUpdated = true;
 					}
 					bx += CoarseSize;
@@ -175,25 +173,9 @@ namespace spades {
 		}
 
 		static uint32_t BuildPixel(int distance, uint32_t color, bool side) {
-			int r = (uint8_t)(color);
-			int g = (uint8_t)(color >> 8);
-			int b = (uint8_t)(color >> 16);
-
-			r >>= 2;
-			g >>= 2;
-			b >>= 2;
-
-			SPAssert(r < 64);
-			SPAssert(g < 64);
-			SPAssert(b < 64);
-			SPAssert(r >= 0);
-			SPAssert(g >= 0);
-			SPAssert(b >= 0);
-
-			int ex1 = side ? 1 : 0, ex2 = 0, ex3 = 0;
-
-			return r + (g << 8) + (b << 16) + (distance << 24) + (ex1 << 7) + (ex2 << 15) +
-			       (ex3 << 23);
+			const IntVector3 col = IntVectorFromColor(color);
+			// color is stored with 6 bits per channel; bit 7 of red flags a side face
+			return PackColor((col.x >> 2) | (side ? 0x80 : 0), col.y >> 2, col.z >> 2, distance);
 		}
 
 		uint32_t GLMapShadowRenderer::GeneratePixel(int x, int y) {

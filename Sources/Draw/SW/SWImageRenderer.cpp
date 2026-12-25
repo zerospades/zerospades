@@ -20,6 +20,7 @@
 
 #include "SWImageRenderer.h"
 #include "SWImage.h"
+#include "SWUtils.h"
 #include <Core/Bitmap.h>
 
 namespace spades {
@@ -281,14 +282,11 @@ namespace spades {
 				if (std::max(std::max(x1, x2), x3) <= 0)
 					return; // viewport cull
 
-				auto convertColor = [](float v) {
-					int i = static_cast<int>(v * 256.0F + 0.5F);
-					return static_cast<unsigned short>(Clamp(i, 0, 256));
-				};
-				unsigned short mulR = convertColor(v1.color.z);
-				unsigned short mulG = convertColor(v1.color.y);
-				unsigned short mulB = convertColor(v1.color.x);
-				unsigned short mulA = convertColor(v1.color.w);
+				// textures are BGR (see SWImage.cpp): mulR scales the low byte
+				unsigned short mulR = static_cast<unsigned short>(ToFixedFactor8(v1.color.z));
+				unsigned short mulG = static_cast<unsigned short>(ToFixedFactor8(v1.color.y));
+				unsigned short mulB = static_cast<unsigned short>(ToFixedFactor8(v1.color.x));
+				unsigned short mulA = static_cast<unsigned short>(ToFixedFactor8(v1.color.w));
 
 				if (mulA == 0 && mulR == 0 && mulG == 0 && mulB == 0)
 					return;
@@ -320,43 +318,23 @@ namespace spades {
 					unsigned int ta = static_cast<unsigned int>(texture >> 24);
 					ta += (ta >> 7); // [0, 255] -> [0, 256]
 
-					if (ta == 256 && mulA == 256) {
-						// opaque
-						unsigned int tr = static_cast<unsigned int>((texture >> 0) & 0xff);
-						unsigned int tg = static_cast<unsigned int>((texture >> 8) & 0xff);
-						unsigned int tb = static_cast<unsigned int>((texture >> 16) & 0xff);
-						tr = (tr * mulR) >> 8;
-						tg = (tg * mulG) >> 8;
-						tb = (tb * mulB) >> 8;
-						ta = (ta * mulA) >> 8;
-						dest = tr | (tg << 8) | (tb << 16);
-						return;
-					}
-
 					// already premultiplied. see SWImage.cpp
-					unsigned int tr = static_cast<unsigned int>((texture >> 0) & 0xff);
-					unsigned int tg = static_cast<unsigned int>((texture >> 8) & 0xff);
-					unsigned int tb = static_cast<unsigned int>((texture >> 16) & 0xff);
+					unsigned int tr = static_cast<unsigned int>((texture >> 0) & 0xFF);
+					unsigned int tg = static_cast<unsigned int>((texture >> 8) & 0xFF);
+					unsigned int tb = static_cast<unsigned int>((texture >> 16) & 0xFF);
 					tr = (tr * mulR) >> 8;
 					tg = (tg * mulG) >> 8;
 					tb = (tb * mulB) >> 8;
+
+					if (ta == 256 && mulA == 256) {
+						// opaque
+						dest = PackColor(tr, tg, tb);
+						return;
+					}
+
 					ta = (ta * mulA) >> 8;
-
-					uint32_t destCol = dest;
-					unsigned int dr = static_cast<unsigned int>((destCol >> 0) & 0xff);
-					unsigned int dg = static_cast<unsigned int>((destCol >> 8) & 0xff);
-					unsigned int db = static_cast<unsigned int>((destCol >> 16) & 0xff);
-					unsigned int invA = 256 - ta;
-					dr = (dr * invA) >> 8;
-					dg = (dg * invA) >> 8;
-					db = (db * invA) >> 8;
-
-					unsigned int outR = tr + dr, outG = tg + dg, outB = tb + db;
-					outR = std::min(outR, 255U);
-					outG = std::min(outG, 255U);
-					outB = std::min(outB, 255U);
-
-					dest = outR | (outG << 8) | (outB << 16);
+					
+					BlendPremultiplied(dest, {tb, tg, tr, 256 - ta});
 				};
 
 				auto drawScanline = [tw, th, tpixels, bmp, fbW, depthBuffer, &drawPixel, &r,
@@ -546,14 +524,10 @@ namespace spades {
 				if (std::max(std::max(x1, x2), x3) <= 0)
 					return; // viewport cull
 
-				auto convertColor = [](float v) {
-					int i = static_cast<int>(v * 256.0F + 0.5F);
-					return static_cast<unsigned short>(Clamp(i, 0, 256));
-				};
-				unsigned short mulR = convertColor(v1.color.x);
-				unsigned short mulG = convertColor(v1.color.y);
-				unsigned short mulB = convertColor(v1.color.z);
-				unsigned short mulA = convertColor(v1.color.w);
+				unsigned short mulR = static_cast<unsigned short>(ToFixedFactor8(v1.color.x));
+				unsigned short mulG = static_cast<unsigned short>(ToFixedFactor8(v1.color.y));
+				unsigned short mulB = static_cast<unsigned short>(ToFixedFactor8(v1.color.z));
+				unsigned short mulA = static_cast<unsigned short>(ToFixedFactor8(v1.color.w));
 
 				if (mulA == 0 && mulR == 0 && mulG == 0 && mulB == 0)
 					return;

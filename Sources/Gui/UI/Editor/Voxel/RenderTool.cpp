@@ -52,8 +52,7 @@ namespace spades {
 			// One channel of a colour held as 0x00BBGGRR; `shift` is its place.
 			int Channel(std::uint32_t color, int shift) { return int((color >> shift) & 0xFF); }
 			void SetChannel(std::uint32_t& color, int shift, float value) {
-				const std::uint32_t byte =
-				  std::uint32_t(std::max(0, std::min(255, int(std::lround(value)))));
+				const std::uint32_t byte = std::uint32_t(Clamp(int(std::lround(value)), 0, 255));
 				color = (color & ~(std::uint32_t(0xFF) << shift)) | (byte << shift);
 			}
 			const int kRedShift = 0, kGreenShift = 8, kBlueShift = 16;
@@ -91,9 +90,7 @@ namespace spades {
 			options.SetNumber(kGreenOption, float(Channel(background, kGreenShift)));
 			options.SetNumber(kBlueOption, float(Channel(background, kBlueShift)));
 			// Hex reads red first, the way it is written.
-			options.SetNumber(kHexOption, float((Channel(background, kRedShift) << 16) |
-			                                    (Channel(background, kGreenShift) << 8) |
-			                                    Channel(background, kBlueShift)));
+			options.SetNumber(kHexOption, float(SwapColor(background)));
 			options.SetBool(kTransparentOption, transparent);
 			options.SetColor(kBackgroundOption, background);
 		}
@@ -134,8 +131,7 @@ namespace spades {
 			} else if (id == kBlueOption) {
 				SetChannel(background, kBlueShift, value);
 			} else if (id == kHexOption) {
-				const std::uint32_t rgb = std::uint32_t(std::max(0.0F, value)) & 0xFFFFFF;
-				background = ((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16);
+				background = SwapColor(std::uint32_t(std::max(0.0F, value)));
 			}
 		}
 	} // namespace gui

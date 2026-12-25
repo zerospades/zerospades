@@ -28,17 +28,8 @@ namespace spades {
 			inline uint32_t ProcessPixel(uint32_t col) {
 				unsigned int alpha = static_cast<unsigned int>(col >> 24);
 				alpha += (alpha >> 7); // [0,255] to [0,256]
-
-				unsigned int r = static_cast<unsigned int>((col >> 0) & 0xFF);
-				unsigned int g = static_cast<unsigned int>((col >> 8) & 0xFF);
-				unsigned int b = static_cast<unsigned int>((col >> 16) & 0xFF);
-				r = (r * alpha) >> 8;
-				g = (g * alpha) >> 8;
-				b = (b * alpha) >> 8;
-
-				col &= 0xFF000000;
-				col |= b | (g << 8) | (r << 16); // swap RGB/BGR
-				return col;
+				// premultiply, then swap RGB/BGR. `SwapColor` drops the alpha byte.
+				return SwapColor(DarkenColor(col, alpha)) | (col & 0xFF000000);
 			}
 
 			inline int RoundUpToPowerOfTwo(int value) {

@@ -380,8 +380,7 @@ namespace spades {
 							destColorG = std::min<uint32_t>(destColorG + srcColorG, 255);
 							destColorB = std::min<uint32_t>(destColorB + srcColorB, 255);
 
-							uint32_t destColor =
-							  destColorB | (destColorG << 8) | (destColorR << 16);
+							uint32_t destColor = PackColor(destColorB, destColorG, destColorR);
 
 							*fb2 = destColor;
 						}
@@ -903,15 +902,6 @@ namespace spades {
 			plane.color = drawColorAlphaPremultiplied;
 		}
 
-		static uint32_t ConvertColor32(const Vector4& col) {
-			uint32_t c;
-			c = static_cast<uint32_t>(ToFixed8(col.x));
-			c |= static_cast<uint32_t>(ToFixed8(col.y)) << 8;
-			c |= static_cast<uint32_t>(ToFixed8(col.z)) << 16;
-			c |= static_cast<uint32_t>(ToFixed8(col.w)) << 24;
-			return c;
-		}
-
 		Handle<Bitmap> SWRenderer::EndSceneToBitmap() {
 			// The scene is rasterized straight into the frame, over whatever it
 			// held, so the frame is the picture.
@@ -925,8 +915,7 @@ namespace spades {
 
 			// clear scene; the sky is dimmed with the world below
 			auto* px = this->fb->GetPixels();
-			std::fill(px, px + fb->GetWidth() * fb->GetHeight(),
-				ConvertColor32(MakeVector4(fogColor.x, fogColor.y, fogColor.z, 1.0F)));
+			std::fill(px, px + fb->GetWidth() * fb->GetHeight(), SwapColor(PackColor(fogColor)));
 
 			// The map, which fills the depth buffer; where there is none to draw --
 			// a scene of models alone, as the model editor's -- nothing is nearer
@@ -962,8 +951,7 @@ namespace spades {
 
 				// Show the backdrop where nothing was drawn.
 				if (sceneDef.hasBackdrop) {
-					const Vector3& c = sceneDef.backdrop;
-					const uint32_t backdrop = ConvertColor32(MakeVector4(c.x, c.y, c.z, 1.0F));
+					const uint32_t backdrop = SwapColor(PackColor(sceneDef.backdrop));
 					for (std::size_t i = 0; i < depthBuffer.size(); i++) {
 						if (depthBuffer[i] >= kNothingDrawnDepth)
 							px[i] = backdrop;
@@ -1090,9 +1078,7 @@ namespace spades {
 					int fw = this->fb->GetWidth();
 					int fh = this->fb->GetHeight();
 
-					uint32_t col = ToFixed8(l.color.z)
-								| (ToFixed8(l.color.y) << 8)
-								| (ToFixed8(l.color.x) << 16);
+					uint32_t col = SwapColor(PackColor(l.color));
 
 					if (x1 == x2 && y1 == y2) {
 						if (x1 >= 0 && y1 >= 0 && x1 < fw && y1 < fh) {
@@ -1486,8 +1472,7 @@ namespace spades {
 				uint32_t* dest = outPix + (h - 1 - y) * w;
 				for (int x = w; x != 0; x--) {
 					auto c = *(src++);
-					c = 0xFF000000 | (c & 0xFF00) | ((c & 0xFF) << 16) | ((c & 0xFF0000) >> 16);
-					*(dest++) = c;
+					*(dest++) = SwapColor(c) | 0xFF000000;
 				}
 			}
 			return bm;

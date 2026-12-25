@@ -94,33 +94,8 @@ namespace spades {
 			recentGrid = {svX, y + labelH, recentSwatch, kRecentSlots};
 		}
 
-		uint32_t ColorPicker::PackRGB(float r, float g, float b) const {
-			int ri = std::max(0, std::min(255, int(r * 255.0F + 0.5F)));
-			int gi = std::max(0, std::min(255, int(g * 255.0F + 0.5F)));
-			int bi = std::max(0, std::min(255, int(b * 255.0F + 0.5F)));
-			return uint32_t((bi << 16) | (gi << 8) | ri); // 0x00BBGGRR
-		}
-
-		uint32_t ColorPicker::HSVToRGB(float h, float s, float v) const {
-			float i = std::floor(h * 6.0F);
-			float f = h * 6.0F - i;
-			float p = v * (1.0F - s);
-			float q = v * (1.0F - f * s);
-			float t = v * (1.0F - (1.0F - f) * s);
-			int ii = int(i) % 6;
-			if (ii < 0) ii += 6;
-			if (ii == 0) return PackRGB(v, t, p);
-			if (ii == 1) return PackRGB(q, v, p);
-			if (ii == 2) return PackRGB(p, v, t);
-			if (ii == 3) return PackRGB(p, q, v);
-			if (ii == 4) return PackRGB(t, p, v);
-			return PackRGB(v, p, q);
-		}
-
-		Vector4 ColorPicker::ColorToVec(uint32_t c) const {
-			return ConvertColorRGBA(IntVectorFromColor(c));
-		}
-
+		Vector4 ColorPicker::ColorToVec(uint32_t c) const { return ConvertColorRGBA(IntVectorFromColor(c)); }
+		uint32_t ColorPicker::HSVToRGB(float h, float s, float v) const { return PackColor(HSV2RGB(h, s, v)); }
 		void ColorPicker::RGBToHSV(uint32_t c) {
 			const Vector3 rgb = ConvertColorRGB(IntVectorFromColor(c));
 			const float r = rgb.x, g = rgb.y, b = rgb.z;

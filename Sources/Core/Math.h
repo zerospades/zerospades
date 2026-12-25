@@ -530,20 +530,19 @@ namespace spades {
 	static inline Vector3 MakeVector3(IntVector3 v) {
 		return Vector3::Make(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
 	}
-
-	static inline uint32_t DarkenColor(uint32_t col, uint32_t f) {
-		uint32_t rb = ((col & 0xFF00FF) * f) >> 8;
-		uint32_t g = ((col & 0xFF00) * f) >> 8;
-		return (rb & 0xFF00FF) | (g & 0xFF00) | (col & 0xFF000000);
+	
+	/** Packs three channels in the `0..255` range; the fourth byte is zero. */
+	static inline uint32_t PackColor(int r, int g, int b) {
+		return static_cast<uint32_t>(r)
+			| (static_cast<uint32_t>(g) << 8)
+			| (static_cast<uint32_t>(b) << 16);
 	}
-
-	static inline uint32_t swapColor(uint32_t col) {
-		return ((col & 0xFF) << 16) | (col & 0xFF00) | ((col >> 16) & 0xFF);
+	/** Packs four channels in the `0..255` range. */
+	static inline uint32_t PackColor(int r, int g, int b, int a) {
+		return PackColor(r, g, b) | (static_cast<uint32_t>(a) << 24);
 	}
-
-	static inline uint32_t IntVectorToColor(const IntVector3& v) {
-		return v.x | v.y << 8 | v.z << 16;
-	}
+	
+	static inline uint32_t IntVectorToColor(const IntVector3& v) { return PackColor(v.x, v.y, v.z); }
 	static inline IntVector3 IntVectorFromColor(uint32_t c) {
 		return MakeIntVector3(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
 	}
@@ -553,6 +552,16 @@ namespace spades {
 	}
 	static inline Vector4 ConvertColorRGBA(const IntVector3& v) {
 		return MakeVector4(v.x / 255.0F, v.y / 255.0F, v.z / 255.0F, 1.0F);
+	}
+	
+	/** swaps the red and blue channels (RGB <-> BGR). The alpha byte is cleared. */
+	static inline uint32_t SwapColor(uint32_t col) {
+		return ((col & 0xFF) << 16) | (col & 0xFF00) | ((col >> 16) & 0xFF);
+	}
+	static inline uint32_t DarkenColor(uint32_t col, uint32_t f) {
+		uint32_t rb = ((col & 0xFF00FF) * f) >> 8;
+		uint32_t g = ((col & 0xFF00) * f) >> 8;
+		return (rb & 0xFF00FF) | (g & 0xFF00) | (col & 0xFF000000);
 	}
 
 #pragma mark - Line
@@ -985,6 +994,15 @@ namespace spades {
 	inline int ToFixedFactor8(float v) { return Clamp(static_cast<int>(v * 256.0F + 0.5F), 0, 256); }
 	/** Converts [-1, 1] to an integer in [0, 255], rounding to nearest. */
 	inline int ToFixedSigned8(float v) { return ToFixed8(v * 0.5F + 0.5F); }
+	
+	/** Packs a `0..1` RGB color; the fourth byte is zero. */
+	static inline uint32_t PackColor(const Vector3& v) {
+		return PackColor(ToFixed8(v.x), ToFixed8(v.y), ToFixed8(v.z));
+	}
+	/** Packs a `0..1` RGBA color. */
+	static inline uint32_t PackColor(const Vector4& v) {
+		return PackColor(ToFixed8(v.x), ToFixed8(v.y), ToFixed8(v.z), ToFixed8(v.w));
+	}
 
 	/** Index of the highest set bit of `v`, which must not be zero. */
 	inline int HighestSetBit(std::uint64_t v) {

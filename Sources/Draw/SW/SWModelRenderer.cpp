@@ -182,10 +182,7 @@ namespace spades {
 				pointDiameter = sqrtf(largestAxis);
 			}
 
-			uint32_t customColor;
-			customColor = (ToFixed8(param.customColor.z)
-						| (ToFixed8(param.customColor.y) << 8)
-						| (ToFixed8(param.customColor.x) << 16));
+			const uint32_t customColor = SwapColor(PackColor(param.customColor));
 
 			auto v1 = tOrigin;
 			float zNear = r->sceneDef.zNear;
@@ -401,10 +398,7 @@ namespace spades {
 				brights[27] = 255;
 			}
 
-			uint32_t customColor;
-			customColor = (ToFixed8(param.customColor.z)
-						| (ToFixed8(param.customColor.y) << 8)
-						| (ToFixed8(param.customColor.x) << 16));
+			const uint32_t customColor = SwapColor(PackColor(param.customColor));
 
 			Vector3 v1 = sOrigin;
 			for (int x = 0; x < w; x++) {

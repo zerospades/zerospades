@@ -134,9 +134,8 @@ namespace spades {
 			float closeS = 0.0F;
 
 			// Color space conversions
-			uint32_t PackRGB(float r, float g, float b) const;
-			uint32_t HSVToRGB(float h, float s, float v) const;
 			Vector4 ColorToVec(uint32_t c) const;
+			uint32_t HSVToRGB(float h, float s, float v) const;
 			void RGBToHSV(uint32_t c);
 			void SyncColor();
 

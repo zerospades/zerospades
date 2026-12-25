@@ -550,9 +550,7 @@ namespace spades {
 #endif
 					// non-optimized
 					{
-						uint32_t col;
-						col = map.GetColorWrapped(x, y, z);
-						col = (col & 0xFF00) | ((col & 0xFF) << 16) | ((col & 0xFF0000) >> 16);
+						uint32_t col = SwapColor(map.GetColorWrapped(x, y, z));
 						switch (face) {
 							case Face::PosZ: col = (col & 0xfcfcfc) >> 2; break;
 							case Face::PosX:
