@@ -39,12 +39,18 @@ namespace spades {
 			std::vector<float> overlayDepth;
 			std::vector<uint32_t> overlayColor;
 
+			/** Marks the pixels already covered by a depth hack model in this frame. */
+			std::vector<uint8_t> depthHackMask;
+
 			template <SWFeatureLevel>
 			void RenderInner(SWModel &model, const client::ModelRenderParam &param);
 
 		public:
 			SWModelRenderer(SWRenderer *, SWFeatureLevel level);
 			~SWModelRenderer();
+
+			/** Must be called once per frame, before rendering the depth hack models. */
+			void BeginDepthHack();
 
 			void Render(SWModel &model, const client::ModelRenderParam &param);
 

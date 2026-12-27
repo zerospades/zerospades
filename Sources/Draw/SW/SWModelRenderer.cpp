@@ -259,27 +259,46 @@ namespace spades {
 							color = ((c1 & 0xFF0000) | (c2 & 0xFF00FF00)) >> 8;
 						}
 
-						for (int yy = minY; yy < maxY; yy++) {
-							auto* fb3 = fb2;
-							auto* db3 = db2;
+						if (param.depthHack) {
+							// drawn over the world, but still sorted against the other depth hack models
+							uint8_t* mask2 = depthHackMask.data() + (minX + minY * fw);
 
-							for (int xx = w; xx > 0; xx--) {
-								if (zval < *db3) {
-									*db3 = zval;
-									*fb3 = color;
+							for (int yy = minY; yy < maxY; yy++) {
+								for (int xx = 0; xx < w; xx++) {
+									if (!mask2[xx] || zval < db2[xx]) {
+										mask2[xx] = 1;
+										db2[xx] = zval;
+										fb2[xx] = color;
+									}
 								}
-								fb3++;
-								db3++;
-							}
 
-							fb2 += fw;
-							db2 += fw;
+								fb2 += fw;
+								db2 += fw;
+								mask2 += fw;
+							}
+						} else {
+							for (int yy = minY; yy < maxY; yy++) {
+								for (int xx = 0; xx < w; xx++) {
+									if (zval < db2[xx]) {
+										db2[xx] = zval;
+										fb2[xx] = color;
+									}
+								}
+
+								fb2 += fw;
+								db2 += fw;
+							}
 						}
 					}
 					v2 += tAxis2;
 				}
 				v1 += tAxis1;
 			}
+		}
+
+		void SWModelRenderer::BeginDepthHack() {
+			const Bitmap& fbmp = *r->fb;
+			depthHackMask.assign(static_cast<std::size_t>(fbmp.GetWidth()) * fbmp.GetHeight(), 0);
 		}
 
 		void SWModelRenderer::Render(spades::draw::SWModel& model,

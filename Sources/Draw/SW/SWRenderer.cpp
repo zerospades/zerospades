@@ -931,8 +931,22 @@ namespace spades {
 
 			{
 				// draw models
-				for (const auto& m : models)
-					modelRenderer->Render(*m.model, m.param);
+				bool hasDepthHack = false;
+				for (const auto& m : models) {
+					if (m.param.depthHack)
+						hasDepthHack = true;
+					else
+						modelRenderer->Render(*m.model, m.param);
+				}
+
+				// depth hack models go last so the world and other models can't cover them
+				if (hasDepthHack) {
+					modelRenderer->BeginDepthHack();
+					for (const auto& m : models) {
+						if (m.param.depthHack)
+							modelRenderer->Render(*m.model, m.param);
+					}
+				}
 				models.clear();
 
 				ApplyDaylight();
