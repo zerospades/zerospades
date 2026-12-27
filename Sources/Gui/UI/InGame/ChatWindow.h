@@ -50,6 +50,8 @@ namespace spades {
 			bool isServerCommand = false;
 			/** What Tab inserts for a command's argument; empty for a row that only informs. */
 			std::string completion;
+			/** The proposal Tab last put in the field. */
+			bool selected = false;
 		};
 
 		/** Shows the settings and server commands that match what the user typed after "/". */
@@ -73,6 +75,7 @@ namespace spades {
 			bool laidOut = false;
 			std::vector<Row> rows;
 			std::string moreText; // empty when every entry is shown
+			std::string aboveText; // counts the entries scrolled out above
 			std::string emptyText; // translated once in BuildRows
 			float nameColumnW = 0.0F;
 			float boxW = 0.0F;
@@ -96,10 +99,21 @@ namespace spades {
 		class CommandField : public gui::ui::FieldWithHistory {
 			Handle<CommandFieldConfigValueView> valueView;
 
+			// Tab walks through the proposals: what was typed, what stands before the word
+			// being completed, and the words that can replace it. `cycleText` is the line as
+			// Tab left it; any other edit ends the walk.
+			std::string cycleBase;
+			std::string cyclePrefix;
+			std::string cycleText;
+			std::vector<std::string> cycleCandidates;
+			size_t cycleIndex = 0;
+
 			/** The rows for the argument being typed of a command the server listed. */
-			std::vector<CommandFieldEntry> FindArgumentEntries(size_t& prefixLength,
+			std::vector<CommandFieldEntry> FindArgumentEntries(const std::string& text,
+			                                                   size_t& prefixLength,
 			                                                   size_t& wordStart) const;
-			bool CompleteArgument();
+			/** Completes the word being typed, or moves on to the next proposal. */
+			bool Complete();
 
 		public:
 			/** The commands the server listed, when the owner knows of any. */
