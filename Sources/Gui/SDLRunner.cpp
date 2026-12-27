@@ -364,85 +364,88 @@ namespace spades {
 
 		class SDLSWPort : public draw::SWPort, public Disposable {
 			SDL_Window* wnd;
-			SDL_Surface* surface;
-			bool adjusted;
+			SDL_Surface* surface; // current window surface, only queried again once invalid
 			int actualW, actualH;
+			bool disposed;
+			bool direct; // true while the renderer draws straight into the window surface
 
 			Handle<Bitmap> framebuffer;
-
-			void SetFramebufferBitmap() {
-				if (adjusted) {
-					framebuffer = Handle<Bitmap>::New(actualW, actualH);
-				} else {
-					framebuffer = Handle<Bitmap>::New(reinterpret_cast<uint32_t*>(surface->pixels),
-													  surface->w, surface->h);
-				}
-			}
+			SDL_Surface* source; // wraps the pixels of `framebuffer` when not drawing directly
 
 			void EnsureSurfaceIsValid() {
-				if (!surface)
+				if (disposed)
 					SPRaise("The SDL surface associated with this SDLSWPart has already been"
 							"destroyed.");
 			}
 
-		protected:
-			~SDLSWPort() {
-				if (surface && SDL_MUSTLOCK(surface))
-					SDL_UnlockSurface(surface);
+			void InitFramebuffer() {
+				SDL_FreeSurface(source);
+				source = nullptr;
+
+				// draw directly into the window surface if its layout allows it
+				direct = surface && !SDL_MUSTLOCK(surface) &&
+						 (surface->format->format == SDL_PIXELFORMAT_RGB888 ||
+						  surface->format->format == SDL_PIXELFORMAT_ARGB8888) &&
+						 surface->w == actualW && surface->h == actualH &&
+						 surface->pitch == actualW * 4;
+				if (direct) {
+					framebuffer = Handle<Bitmap>::New(
+					  reinterpret_cast<uint32_t*>(surface->pixels), actualW, actualH);
+					return;
+				}
+
+				framebuffer = Handle<Bitmap>::New(actualW, actualH);
+				source = SDL_CreateRGBSurfaceWithFormatFrom(framebuffer->GetPixels(), actualW,
+															actualH, 32, actualW * 4,
+															SDL_PIXELFORMAT_RGB888);
+				if (!source)
+					SPRaise("Couldn't create the framebuffer surface: %s", SDL_GetError());
 			}
+
+		protected:
+			~SDLSWPort() { SDL_FreeSurface(source); }
 
 		public:
-			SDLSWPort(SDL_Window* wnd) : wnd(wnd), surface(nullptr) {
+			SDLSWPort(SDL_Window* wnd)
+				: wnd(wnd), surface(nullptr), disposed(false), direct(false), source(nullptr) {
 				surface = SDL_GetWindowSurface(wnd);
-				// FIXME: check pixel format
-				if (SDL_MUSTLOCK(surface))
-					SDL_LockSurface(surface);
+				if (!surface)
+					SPRaise("Couldn't get the window surface: %s", SDL_GetError());
+
+				// The software renderer needs a size which is a multiple of 8
 				actualW = surface->w & ~7;
 				actualH = surface->h & ~7;
-				if (actualW != surface->w || actualH != surface->h) {
-					SPLog("Surface size %dx%d doesn't match the software renderer's"
-						  " requirements. Rounded to %dx%d using an intermediate surface.",
-						  surface->w, surface->h, actualW, actualH);
-					adjusted = true;
-					memset(surface->pixels, 0, surface->w * surface->h * 4);
-				} else {
-					adjusted = false;
-				}
-				SetFramebufferBitmap();
+				InitFramebuffer();
 			}
 
-			void Dispose() override { surface = nullptr; }
+			void Dispose() override { disposed = true; }
 
 			Bitmap& GetFramebuffer() override {
 				EnsureSurfaceIsValid();
-
 				return *framebuffer;
 			}
 			void Swap() override {
 				EnsureSurfaceIsValid();
 
-				if (adjusted) {
-					int sy = (surface->h - actualH) >> 1;
-					int sx = (surface->w - actualW) >> 1;
-					uint32_t* outPixels = reinterpret_cast<uint32_t*>(surface->pixels);
-					outPixels += sx + sy * (surface->pitch >> 2);
-
-					uint32_t* inPixels = framebuffer->GetPixels();
-					for (int y = 0; y < actualH; y++) {
-						std::memcpy(outPixels, inPixels, actualW * 4);
-
-						outPixels += surface->pitch >> 2;
-						inPixels += actualW;
+				if (!direct && surface) {
+					const int dx = surface->w - actualW;
+					const int dy = surface->h - actualH;
+					if (dx >= 0 && dx < 8 && dy >= 0 && dy < 8) {
+						// Same size, apart from the rounding: copy it centered
+						SDL_Rect dest = {dx >> 1, dy >> 1, actualW, actualH};
+						if (dx || dy)
+							SDL_FillRect(surface, nullptr, 0);
+						SDL_BlitSurface(source, nullptr, surface, &dest);
+					} else {
+						SDL_BlitScaled(source, nullptr, surface, nullptr);
 					}
 				}
 
-				if (SDL_MUSTLOCK(surface))
-					SDL_UnlockSurface(surface);
-				SDL_UpdateWindowSurface(wnd);
-				if (SDL_MUSTLOCK(surface)) {
-					SDL_LockSurface(surface);
-					if (!adjusted)
-						SetFramebufferBitmap();
+				// Fails once the window has changed and SDL has invalidated the surface.
+				// That frame is dropped and the next one goes to the new surface.
+				if (!surface || SDL_UpdateWindowSurface(wnd) != 0) {
+					surface = SDL_GetWindowSurface(wnd);
+					InitFramebuffer();
 				}
 			}
 		};
