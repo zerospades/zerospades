@@ -128,6 +128,12 @@ namespace spades {
 				 */
 				bool wrapLines = false;
 
+				/**
+				 * Byte index from which the text is drawn as `*`, for a secret; -1 draws
+				 * all of it. Only the drawing changes.
+				 */
+				int maskFrom = -1;
+
 				/** Distance between two rows of a wrapping field; 0 uses the height of the font. */
 				float lineHeight = 0.0F;
 

@@ -76,7 +76,8 @@ namespace spades {
 			Client* client;
 			std::string ignoreInput;
 
-			void SendChat(const std::string&, bool isGlobal);
+			/** Returns false when the line was not sent; the player was told why. */
+			bool SendChat(const std::string&, bool isGlobal);
 
 			/** Rebuilds the in-game screens after the screen extent changed. */
 			void ReloadScreens();

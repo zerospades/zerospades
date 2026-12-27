@@ -22,6 +22,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Core/RefCountedObject.h>
@@ -29,6 +30,7 @@
 namespace spades {
 	namespace client {
 		class ClientUI;
+		class CommandList;
 		struct ServerExtensionInfo;
 		class ClientUIHelper : public RefCountedObject {
 
@@ -40,8 +42,14 @@ namespace spades {
 			ClientUIHelper(ClientUI*);
 			void ClientUIDestroyed();
 
-			void SayGlobal(const std::string&);
-			void SayTeam(const std::string&);
+			/** Both return false when the line was not sent; the player was told why. */
+			bool SayGlobal(const std::string&);
+			bool SayTeam(const std::string&);
+
+			/** The commands the server listed, or null when there is no client. */
+			const CommandList* GetServerCommands() const;
+			/** The players in the game, as id and name, by id. */
+			std::vector<std::pair<int, std::string>> GetPlayers() const;
 
 			void AlertNotice(const std::string&);
 			void AlertWarning(const std::string&);

@@ -110,6 +110,7 @@ namespace spades {
 			  {ExtensionTypePieMenu, 1},
 			  {ExtensionTypeFlashlight, 1},
 			  {ExtensionTypeDaytimeWeather, 1},
+			  {ExtensionTypeCommandCompletion, 1},
 			  {ExtensionTypePlayerLimit, 1},
 			  {ExtensionTypeMessageTypes, 1},
 			  {ExtensionTypeKickReason, 1}};
@@ -155,6 +156,7 @@ namespace spades {
 			void HandleExtensionPacket(NetPacketReader&);
 			void HandleTeamplayPacket(NetPacketReader&);
 			void HandlePieMenuPacket(NetPacketReader&);
+			void HandleCommandCompletionPacket(NetPacketReader&);
 			void HandleDamageMarkerPacket(NetPacketReader&);
 			void HandleFlashlightPacket(NetPacketReader&);
 			void HandleDaytimeWeatherPacket(NetPacketReader&);

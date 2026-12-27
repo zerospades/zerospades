@@ -24,6 +24,7 @@
 #include "ChatWindow.h"
 #include <Client/ClientUI.h>
 #include <Client/ClientUIHelper.h>
+#include <Client/CommandCompletion.h>
 #include <Client/IFont.h>
 #include <Client/IRenderer.h>
 #include <Core/Settings.h>
@@ -73,7 +74,8 @@ namespace spades {
 				std::string description; // already translated
 			};
 
-			// Commands the server understands. The client only suggests them: they are sent as ordinary chat.
+			// Commands most servers understand, suggested until the server lists its own. The
+			// client only suggests them: they are sent as ordinary chat.
 			std::vector<ServerCommandInfo> GetServerCommands() {
 				return {
 					{"help", _Tr("Client", "List the commands of the server")},
@@ -110,17 +112,48 @@ namespace spades {
 			/**
 			 * Builds the entries that match `input` (the text typed after "/"): the server
 			 * commands first, then the settings, up to `maxEntries` in total. When
-			 * `totalMatches` is given it receives the number of matches, listed or not.
+			 * `totalMatches` is given it receives the number of matches, listed or not. The
+			 * commands are those of `list` once the server has listed some.
 			 */
 			std::vector<CommandFieldEntry> FindEntries(const std::string& input,
 			                                           size_t maxEntries,
-			                                           size_t* totalMatches = nullptr) {
+			                                           size_t* totalMatches = nullptr,
+			                                           const CommandList* list = nullptr) {
 				std::vector<CommandFieldEntry> result;
 				size_t total = 0;
+
+				const bool listed = list && !list->IsEmpty();
+				if (listed) {
+					for (const ServerCommand& cmd : list->GetCommands()) {
+						// listed once, under the first of its names that matches
+						const std::string* shown = nullptr;
+						for (const std::string& n : cmd.names)
+							if (CommandNameHasPrefix(n, input)) {
+								shown = &n;
+								break;
+							}
+						if (!shown)
+							continue;
+
+						total++;
+						if (result.size() < maxEntries) {
+							CommandFieldEntry e;
+							e.name = *shown;
+							e.text = cmd.Usage();
+							if (!e.text.empty() && !cmd.help.empty())
+								e.text += "  ";
+							e.text += cmd.help;
+							e.isServerCommand = true;
+							result.push_back(std::move(e));
+						}
+					}
+				}
 
 				// built on the first call, after the language is known, and reused afterwards
 				static const std::vector<ServerCommandInfo> serverCommands = GetServerCommands();
 				for (const ServerCommandInfo& cmd : serverCommands) {
+					if (listed)
+						break;
 					std::string name = cmd.name;
 					if (StringCommonPrefixLength(input, name) != input.size())
 						continue;
@@ -467,7 +500,20 @@ namespace spades {
 			bool active = false;
 
 			const std::string& text = GetText();
-			if (text.substr(0, 1) == "/" && text.substr(1, 1) != " ") {
+			const CommandList* list = serverCommands ? serverCommands() : nullptr;
+
+			// A secret argument is hidden from its first character on.
+			CommandLineCursor cursor;
+			if (list)
+				cursor = LocateCommandArgument(*list, text);
+			maskFrom = cursor.secretStart;
+
+			if (cursor.command) {
+				// past the name of a listed command: its arguments
+				size_t wordStart = 0;
+				entries = FindArgumentEntries(prefixLength, wordStart);
+				active = !entries.empty();
+			} else if (text.substr(0, 1) == "/" && text.substr(1, 1) != " ") {
 				size_t wsPos = text.find(' ');
 				int whitespace = (wsPos == std::string::npos) ? static_cast<int>(text.size())
 				                                              : static_cast<int>(wsPos);
@@ -477,7 +523,8 @@ namespace spades {
 					prefixLength = candidates.size();
 					// an owner with a scrollable list shows every match, the floating list is limited
 					size_t totalMatches = 0;
-					entries = FindEntries(candidates, configListChanged ? 1000 : 16, &totalMatches);
+					entries = FindEntries(candidates, configListChanged ? 1000 : 16, &totalMatches,
+					                      list);
 					extraCount = totalMatches - entries.size();
 					active = true;
 				}
@@ -497,16 +544,133 @@ namespace spades {
 			}
 		}
 
+		std::vector<CommandFieldEntry> CommandField::FindArgumentEntries(size_t& prefixLength,
+		                                                                 size_t& wordStart) const {
+			std::vector<CommandFieldEntry> result;
+			prefixLength = 0;
+			wordStart = 0;
+
+			const CommandList* list = serverCommands ? serverCommands() : nullptr;
+			if (!list)
+				return result;
+			CommandLineCursor cursor = LocateCommandArgument(*list, GetText());
+			if (!cursor.command || cursor.param < 0)
+				return result;
+
+			const CommandParam& param = cursor.command->params[static_cast<size_t>(cursor.param)];
+			const std::string& word = cursor.word;
+			wordStart = cursor.wordStart;
+
+			auto offer = [&](const std::string& value, const std::string& text) {
+				if (!CommandNameHasPrefix(value, word))
+					return;
+				CommandFieldEntry e;
+				e.name = value;
+				e.text = text;
+				e.isServerCommand = true;
+				e.completion = value;
+				result.push_back(std::move(e));
+			};
+
+			// Nothing is offered for a secret, nor inside quotes, which the player has
+			// taken over.
+			if (!param.secret && word.substr(0, 1) != "\"") {
+				switch (param.type) {
+					case CommandParamType::Choice:
+						for (const std::string& choice : param.choices)
+							offer(choice, param.name);
+						break;
+					case CommandParamType::Player:
+						offer("%p", _Tr("Client", "The player you aim at"));
+						if (players)
+							for (const auto& p : players())
+								offer("#" + std::to_string(p.first), p.second);
+						break;
+					case CommandParamType::Block:
+						offer("%b", _Tr("Client", "The block you aim at"));
+						break;
+					case CommandParamType::Point:
+						offer("%h", _Tr("Client", "The point you aim at"));
+						break;
+					case CommandParamType::Ray:
+						offer("%r", _Tr("Client", "Where you look from, and which way"));
+						break;
+					case CommandParamType::Text: break;
+				}
+			}
+
+			if (!result.empty()) {
+				prefixLength = word.size();
+				return result;
+			}
+
+			// Nothing to pick from: say what is expected here.
+			CommandFieldEntry hint;
+			hint.name = (param.optional ? "[" : "<") + param.name + (param.optional ? "]" : ">");
+			hint.text = cursor.command->help;
+			hint.isServerCommand = true;
+			result.push_back(std::move(hint));
+			return result;
+		}
+
+		bool CommandField::CanCompleteArgument() const {
+			size_t prefixLength = 0, wordStart = 0;
+			for (const CommandFieldEntry& e : FindArgumentEntries(prefixLength, wordStart))
+				if (!e.completion.empty())
+					return true;
+			return false;
+		}
+
+		bool CommandField::HasSecret() const {
+			const CommandList* list = serverCommands ? serverCommands() : nullptr;
+			return list && LocateCommandArgument(*list, GetText()).secretStart >= 0;
+		}
+
+		bool CommandField::CompleteArgument() {
+			size_t prefixLength = 0, wordStart = 0;
+			std::vector<std::string> candidates;
+			for (const CommandFieldEntry& e : FindArgumentEntries(prefixLength, wordStart))
+				if (!e.completion.empty())
+					candidates.push_back(e.completion);
+			if (candidates.empty())
+				return false;
+
+			const std::string& text = GetText();
+			std::string replacement;
+			if (candidates.size() == 1) {
+				// the whole argument, ready for the next one
+				replacement = QuoteCommandArgument(candidates[0]) + " ";
+			} else {
+				// as far as the candidates agree, and never into a part that needs quotes
+				std::string common = candidates[0];
+				for (const std::string& c : candidates)
+					common = common.substr(0, StringCommonPrefixLength(common, c));
+				common = common.substr(0, common.find(' '));
+				if (common.size() <= text.size() - wordStart)
+					return false;
+				replacement = common;
+			}
+
+			SetText(text.substr(0, wordStart) + replacement);
+			Select(static_cast<int>(GetText().size()), 0);
+			OnChanged();
+			return true;
+		}
+
 		void CommandField::KeyDown(const std::string& key) {
 			if (key == "Tab") {
 				const std::string& text = GetText();
+				const CommandList* list = serverCommands ? serverCommands() : nullptr;
 				if (text.substr(0, 1) == "/") {
-					if (GetSelectionLength() == 0 &&
-					    GetSelectionStart() == static_cast<int>(text.size()) &&
-					    text.find(' ') == std::string::npos) {
+					const bool atEnd = GetSelectionLength() == 0 &&
+					                   GetSelectionStart() == static_cast<int>(text.size());
+					if (atEnd && text.find(' ') != std::string::npos) {
+						CompleteArgument();
+					} else if (atEnd) {
 						// completion over the server commands and the settings
 						std::string input = text.substr(1);
-						std::vector<CommandFieldEntry> matches = FindEntries(input, 1000);
+						std::vector<CommandFieldEntry> matches =
+						    FindEntries(input, 1000, nullptr, list);
 						std::string commonPart;
 						bool foundOne = false;
 						for (const CommandFieldEntry& e : matches) {
@@ -760,6 +924,8 @@ namespace spades {
 			field->lineHeight = lineHeight;
 			field->changed = [this](UIElement& s) { OnFieldChanged(s); };
 			field->tabPressed = [this]() { SetIsTeamChat(!isTeamChat); };
+			field->serverCommands = [this]() { return helper->GetServerCommands(); };
+			field->players = [this]() { return helper->GetPlayers(); };
 
 			// Only a window with a history has a place for the list of matches, which takes the
 			// place of the history. Without one, the field shows its own list.
@@ -921,12 +1087,13 @@ namespace spades {
 			if (!field || !hintSwitch)
 				return;
 
-			// Same rule as `CommandField::KeyDown`: Tab completes the name of a "/" word, and does
-			// nothing once the value is being typed. Otherwise it switches the channel.
+			// Same rule as `CommandField::KeyDown`: Tab completes the name of a "/" word, then
+			// the arguments the server gave something to complete with, and does nothing
+			// otherwise. Outside a "/" word it switches the channel.
 			TabHint hint = TabHint::Switch;
 			const std::string& text = field->GetText();
 			if (!text.empty() && text[0] == '/') {
-				if (text.find(' ') == std::string::npos)
+				if (text.find(' ') == std::string::npos || field->CanCompleteArgument())
 					hint = TabHint::Autocomplete;
 				else
 					hint = TabHint::None;
@@ -1017,14 +1184,22 @@ namespace spades {
 		}
 
 		void ClientChatWindow::OnSay(UIElement&) {
-			field->CommandSent();
-			if (!CheckAndSetConfigVariable()) {
-				if (isTeamChat)
-					helper->SayTeam(field->GetText());
-				else
-					helper->SayGlobal(field->GetText());
+			if (CheckAndSetConfigVariable()) {
+				field->CommandSent();
+				Close();
+				return;
 			}
 
+			// A line that could not be sent stays in the composer: the player was told why.
+			const bool secret = field->HasSecret();
+			const bool sent = isTeamChat ? helper->SayTeam(field->GetText())
+			                             : helper->SayGlobal(field->GetText());
+			if (!sent)
+				return;
+
+			// A line that gives a secret is not kept in the history.
+			if (!secret)
+				field->CommandSent();
 			Close();
 		}
 

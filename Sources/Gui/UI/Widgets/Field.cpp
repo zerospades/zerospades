@@ -539,6 +539,15 @@ namespace spades {
 					return;
 
 				std::string displayText = text;
+				if (maskFrom >= 0) {
+					// One `*` per byte keeps every index where it was. Spaces stay,
+					// and so do the bytes of a multi-byte character.
+					for (size_t i = static_cast<size_t>(maskFrom); i < displayText.size(); i++) {
+						auto c = static_cast<unsigned char>(displayText[i]);
+						if (c > 0x20 && c < 0x7F)
+							displayText[i] = '*';
+					}
+				}
 
 				std::string composition = GetEditingText();
 				int editStart = GetTextEditingRangeStart();

@@ -22,6 +22,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Core/Math.h>
@@ -39,6 +40,7 @@ namespace spades {
 	namespace client {
 		class ClientUI;
 		class ClientUIHelper;
+		class CommandList;
 		class IFont;
 
 		/** One row of the list shown while the user types a "/" word. */
@@ -46,6 +48,8 @@ namespace spades {
 			std::string name;
 			std::string text;
 			bool isServerCommand = false;
+			/** What Tab inserts for a command's argument; empty for a row that only informs. */
+			std::string completion;
 		};
 
 		/** Shows the settings and server commands that match what the user typed after "/". */
@@ -92,7 +96,22 @@ namespace spades {
 		class CommandField : public gui::ui::FieldWithHistory {
 			Handle<CommandFieldConfigValueView> valueView;
 
+			/** The rows for the argument being typed of a command the server listed. */
+			std::vector<CommandFieldEntry> FindArgumentEntries(size_t& prefixLength,
+			                                                   size_t& wordStart) const;
+			bool CompleteArgument();
+
 		public:
+			/** The commands the server listed, when the owner knows of any. */
+			std::function<const CommandList*()> serverCommands;
+			/** The players in the game, as id and name, for a player argument. */
+			std::function<std::vector<std::pair<int, std::string>>()> players;
+
+			/** Whether Tab would complete the argument being typed. */
+			bool CanCompleteArgument() const;
+			/** Whether the line gives a secret argument, which is kept out of the history. */
+			bool HasSecret() const;
+
 			/** Called when Tab is pressed while no "/cvar" completion applies. */
 			std::function<void()> tabPressed;
 
