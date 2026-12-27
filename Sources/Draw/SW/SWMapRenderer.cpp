@@ -341,7 +341,7 @@ namespace spades {
 			std::int_fast16_t irx = rx >> 9; // static_cast<int>(floorf(rx));
 			std::int_fast16_t iry = ry >> 9; // static_cast<int>(floorf(ry));
 
-			float fogDist = 128.0F;
+			float fogDist = renderer.fogDistance;
 			float distance = 1.0E-20F; // traveled path
 			float invDist = 1.0F / distance;
 

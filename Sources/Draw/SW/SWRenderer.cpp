@@ -460,15 +460,19 @@ namespace spades {
 
 				for (int y = startY; y < endY; y += 4) {
 					float vx = fovX;
-
 					for (int x = 0; x < fw; x += 4) {
-						// The distance from the eye, which the depth along the view
-						// is short of off the view's middle; in a parallel
+						// The horizontal distance from the eye; in a parallel
 						// projection there is no eye, and the depth is the distance.
 						float depthScale = scale;
 						if (!sceneDef.orthogonal) {
-							depthScale = (1.0F + vx * vx + vy * vy);
-							depthScale *= fastRSqrt(depthScale) * scale;
+							const Vector3 dir = sceneDef.viewAxis[2] -
+							                    sceneDef.viewAxis[0] * vx +
+							                    sceneDef.viewAxis[1] * vy;
+							depthScale = fastSqrt(dir.GetSquaredLength2D()) * scale;
+
+							// Keeps empty pixels (depth 10000) fully fogged when
+							// looking straight up or down
+							depthScale = std::max(depthScale, 256.0F / 10000.0F);
 						}
 						auto* fb2 = fb + x;
 						auto* db2 = db + x;
@@ -548,13 +552,18 @@ namespace spades {
 					float vx = fovX;
 
 					for (int x = 0; x < fw; x += 4) {
-						// The distance from the eye, which the depth along the view
-						// is short of off the view's middle; in a parallel
+						// The horizontal distance from the eye; in a parallel
 						// projection there is no eye, and the depth is the distance.
 						float depthScale = scale;
 						if (!sceneDef.orthogonal) {
-							depthScale = (1.0F + vx * vx + vy * vy);
-							depthScale *= fastRSqrt(depthScale) * scale;
+							const Vector3 dir = sceneDef.viewAxis[2] -
+							                    sceneDef.viewAxis[0] * vx +
+							                    sceneDef.viewAxis[1] * vy;
+							depthScale = fastSqrt(dir.GetSquaredLength2D()) * scale;
+
+							// Keeps empty pixels (depth 10000) fully fogged when
+							// looking straight up or down
+							depthScale = std::max(depthScale, 256.0F / 10000.0F);
 						}
 						auto depthScale4 = _mm_set1_ps(depthScale);
 
