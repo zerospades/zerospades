@@ -128,6 +128,8 @@ namespace spades {
 				}
 			}
 
+			const uint32_t customColor = SwapColor(PackColor(param.customColor));
+
 			// Lit from every direction at once (SceneDefinition::flatModelLighting):
 			// every face at its own colour, whichever way it points.
 			if (r->sceneDef.flatModelLighting)
@@ -174,15 +176,9 @@ namespace spades {
 			tAxis2 *= ndc2scrscale;
 			tAxis3 *= ndc2scrscale;
 
-			float pointDiameter; // = largestAxis * 0.55f * fh * 0.5f;
-			{
-				float largestAxis = tAxis1.GetSquaredLength();
-				largestAxis = std::max(largestAxis, tAxis2.GetSquaredLength());
-				largestAxis = std::max(largestAxis, tAxis3.GetSquaredLength());
-				pointDiameter = sqrtf(largestAxis);
-			}
+			// half extent of a voxel along the view depth
+			const float halfW = 0.5F * (fabsf(tAxis1.w) + fabsf(tAxis2.w) + fabsf(tAxis3.w));
 
-			const uint32_t customColor = SwapColor(PackColor(param.customColor));
 
 			auto v1 = tOrigin;
 			float zNear = r->sceneDef.zNear;
@@ -204,24 +200,49 @@ namespace spades {
 						// save Z value (don't divide this by W!)
 						float zval = vv.z;
 
-						// use vv.z for point radius to be divided by W
-						vv.z = pointDiameter;
+						// bounds of the projected cube, relative to the screen center
+						float left, right, top, bottom;
+						if (vv.w > halfW * 8.0F) {
+							float scl = fastRcp(vv.w);
+							const float sx = vv.x * scl;
+							const float sy = vv.y * scl;
 
-						// perspective division
-						float scl = fastRcp(vv.w);
-						vv *= scl;
+							// half size (first-order approximation, only valid far from the eye)
+							const float hx = 0.5F * scl * (fabsf(tAxis1.x - sx * tAxis1.w) +
+														   fabsf(tAxis2.x - sx * tAxis2.w) +
+														   fabsf(tAxis3.x - sx * tAxis3.w));
+							const float hy = 0.5F * scl * (fabsf(tAxis1.y - sy * tAxis1.w) +
+														   fabsf(tAxis2.y - sy * tAxis2.w) +
+														   fabsf(tAxis3.y - sy * tAxis3.w));
+							left = sx - hx;
+							right = sx + hx;
+							top = sy - hy;
+							bottom = sy + hy;
+						} else {
+							// a voxel crossing the near plane can't be projected
+							if (vv.w - halfW <= zNear)
+								continue;
 
-						int ix = static_cast<int>(vv.x) + ndc2scroffX;
-						int iy = static_cast<int>(vv.y) + ndc2scroffY;
-						int idm = static_cast<int>(vv.z + 0.99F);
-						idm = std::max(1, idm);
-						int minX = ix - (idm >> 1);
-						int minY = iy - (idm >> 1);
-						if (minX >= fw || minY >= fh)
-							continue;
-						int maxX = ix + idm;
-						int maxY = iy + idm;
-						if (maxX <= 0 || maxY <= 0)
+							// close to the eye: project the eight corners
+							left = top = 1.0E+9F;
+							right = bottom = -1.0E+9F;
+							for (int i = 0; i < 8; i++) {
+								const auto c = vv + tAxis1 * ((i & 1) ? 0.5F : -0.5F) +
+											   tAxis2 * ((i & 2) ? 0.5F : -0.5F) +
+											   tAxis3 * ((i & 4) ? 0.5F : -0.5F);
+								const float scl = fastRcp(c.w);
+								left = std::min(left, c.x * scl);
+								right = std::max(right, c.x * scl);
+								top = std::min(top, c.y * scl);
+								bottom = std::max(bottom, c.y * scl);
+							}
+						}
+
+						int minX = static_cast<int>(floorf(left + 0.5F)) + ndc2scroffX;
+						int minY = static_cast<int>(floorf(top + 0.5F)) + ndc2scroffY;
+						int maxX = std::max(static_cast<int>(floorf(right + 0.5F)) + ndc2scroffX, minX + 1);
+						int maxY = std::max(static_cast<int>(floorf(bottom + 0.5F)) + ndc2scroffY, minY + 1);
+						if (minX >= fw || minY >= fh || maxX <= 0 || maxY <= 0)
 							continue;
 
 						minX = std::max(minX, 0);
@@ -356,12 +377,10 @@ namespace spades {
 			const Vector3 sAxis2 = toScreen(axis2);
 			const Vector3 sAxis3 = toScreen(axis3);
 
-			// Each voxel is drawn as a square as wide as the longest axis on the screen,
-			// which leaves no gaps between neighbouring voxels.
-			float longestAxis = sAxis1.x * sAxis1.x + sAxis1.y * sAxis1.y;
-			longestAxis = std::max(longestAxis, sAxis2.x * sAxis2.x + sAxis2.y * sAxis2.y);
-			longestAxis = std::max(longestAxis, sAxis3.x * sAxis3.x + sAxis3.y * sAxis3.y);
-			const int splat = std::max(1, static_cast<int>(sqrtf(longestAxis) + 0.99F));
+			// Each voxel is drawn as the screen bounds of its projected cube, which
+			// leaves no gaps between neighbouring voxels at any rotation.
+			const float halfX = 0.5F * (fabsf(sAxis1.x) + fabsf(sAxis2.x) + fabsf(sAxis3.x));
+			const float halfY = 0.5F * (fabsf(sAxis1.y) + fabsf(sAxis2.y) + fabsf(sAxis3.y));
 
 			// The screen rectangle the model can reach, from the corners of its voxel range.
 			float minX = 1.0E10F, minY = 1.0E10F, maxX = -1.0E10F, maxY = -1.0E10F;
@@ -375,11 +394,12 @@ namespace spades {
 				maxY = std::max(maxY, p.y);
 			}
 
-			const float margin = static_cast<float>(splat + 1);
-			const int rx0 = toInt(floorf(Clamp(minX - margin, 0.0F, static_cast<float>(fw))));
-			const int ry0 = toInt(floorf(Clamp(minY - margin, 0.0F, static_cast<float>(fh))));
-			const int rx1 = toInt(ceilf(Clamp(maxX + margin, 0.0F, static_cast<float>(fw))));
-			const int ry1 = toInt(ceilf(Clamp(maxY + margin, 0.0F, static_cast<float>(fh))));
+			const float marginX = halfX + 2.0F;
+			const float marginY = halfY + 2.0F;
+			const int rx0 = toInt(floorf(Clamp(minX - marginX, 0.0F, static_cast<float>(fw))));
+			const int ry0 = toInt(floorf(Clamp(minY - marginY, 0.0F, static_cast<float>(fh))));
+			const int rx1 = toInt(ceilf(Clamp(maxX + marginX, 0.0F, static_cast<float>(fw))));
+			const int ry1 = toInt(ceilf(Clamp(maxY + marginY, 0.0F, static_cast<float>(fh))));
 			if (rx1 <= rx0 || ry1 <= ry0)
 				return;
 
@@ -433,12 +453,14 @@ namespace spades {
 
 						const Vector3 vv = v2 + sAxis3 * static_cast<float>(z);
 
-						const int minPX = toInt(floorf(vv.x - 0.5F * splat + 0.5F));
-						const int minPY = toInt(floorf(vv.y - 0.5F * splat + 0.5F));
+						const int minPX = toInt(floorf(vv.x - halfX + 0.5F));
+						const int minPY = toInt(floorf(vv.y - halfY + 0.5F));
+						const int maxPX = std::max(toInt(floorf(vv.x + halfX + 0.5F)), minPX + 1);
+						const int maxPY = std::max(toInt(floorf(vv.y + halfY + 0.5F)), minPY + 1);
 						const int px0 = std::max(minPX, rx0);
 						const int py0 = std::max(minPY, ry0);
-						const int px1 = std::min(minPX + splat, rx1);
-						const int py1 = std::min(minPY + splat, ry1);
+						const int px1 = std::min(maxPX, rx1);
+						const int py1 = std::min(maxPY, ry1);
 						if (px0 >= px1 || py0 >= py1)
 							continue;
 
