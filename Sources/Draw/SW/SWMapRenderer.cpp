@@ -545,7 +545,6 @@ namespace spades {
 							m = _mm_srli_epi16(m, 1);
 						m = _mm_packus_epi16(m, m);
 						_mm_store_ss(reinterpret_cast<float*>(&px.combined), _mm_castsi128_ps(m));
-						px.filled = true;
 					} else
 #endif
 					// non-optimized
@@ -559,8 +558,9 @@ namespace spades {
 							default: break;
 						}
 						px.combined = col;
-						px.filled = true;
 					}
+					// Mark the pixel as filled even when its color is pure black
+					px.combined |= 0x1000000;
 					return px;
 				};
 
