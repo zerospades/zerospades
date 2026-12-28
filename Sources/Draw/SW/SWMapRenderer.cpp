@@ -414,6 +414,10 @@ namespace spades {
 			std::uint_fast16_t count = 1;
 			std::uint_fast16_t cnt2 = static_cast<int>(fogDist * 8.0F);
 
+			// every pixel outside [fillMin, fillMax) is already filled
+			std::uint_fast16_t fillMin = 0;
+			std::uint_fast16_t fillMax = lineResolution;
+
 			while (distance < fogDist && (--cnt2) > 0) {
 				std::int_fast16_t nextIRX, nextIRY;
 				auto oirx = irx, oiry = iry;
@@ -576,16 +580,15 @@ namespace spades {
 						while (*ptr != -1) {
 							std::int_fast8_t z = *ptr;
 							if (z > icz) {
-								std::uint_fast16_t p1 = transform(invDist, z);
-								std::uint_fast16_t p2 = transform(oldInvDist, z);
-								LinePixel px = BuildLinePixel(oirx, oiry, z,
-									Face::NegZ, medDist + heightScaleVal[z]);
-
-								for (std::uint_fast16_t j = p1; j < p2; j++) {
-									auto& p = pixels[j];
-									if (!p.IsEmpty())
-										continue;
-									p.Set(px);
+								std::uint_fast16_t p1 = std::max(transform(invDist, z), fillMin);
+								std::uint_fast16_t p2 = std::min(transform(oldInvDist, z), fillMax);
+								if (p1 < p2) {
+									LinePixel px = BuildLinePixel(oirx, oiry, z, Face::NegZ, medDist + heightScaleVal[z]);
+									for (std::uint_fast16_t j = p1; j < p2; j++) {
+										auto& p = pixels[j];
+										if (p.IsEmpty())
+											p.Set(px);
+									}
 								}
 							}
 							ptr++;
@@ -594,16 +597,15 @@ namespace spades {
 						while (*ptr != -1) {
 							std::int_fast8_t z = *ptr;
 							if (z < icz) {
-								std::uint_fast16_t p1 = transform(invDist, z + 1);
-								std::uint_fast16_t p2 = transform(oldInvDist, z + 1);
-								LinePixel px = BuildLinePixel(oirx, oiry, z,
-									Face::PosZ, medDist + heightScaleVal[z + 1]);
-
-								for (std::uint_fast16_t j = p2; j < p1; j++) {
-									auto& p = pixels[j];
-									if (!p.IsEmpty())
-										continue;
-									p.Set(px);
+								std::uint_fast16_t p1 = std::min(transform(invDist, z + 1), fillMax);
+								std::uint_fast16_t p2 = std::max(transform(oldInvDist, z + 1), fillMin);
+								if (p2 < p1) {
+									LinePixel px = BuildLinePixel(oirx, oiry, z, Face::PosZ, medDist + heightScaleVal[z + 1]);
+									for (std::uint_fast16_t j = p2; j < p1; j++) {
+										auto& p = pixels[j];
+										if (p.IsEmpty())
+											p.Set(px);
+									}
 								}
 							}
 							ptr++;
@@ -632,7 +634,12 @@ namespace spades {
 						std::uint_fast16_t p2 = transform(invDist, z + 1);
 
 						savedZ = z + 1;
-						savedP = p2;
+						savedP = p2; // must keep the unclipped value
+
+						p1 = std::max(p1, fillMin);
+						p2 = std::min(p2, fillMax);
+						if (p1 >= p2)
+							continue;
 
 						LinePixel px = BuildLinePixel(irx, iry, z, wallFace, medDist + heightScaleVal[z]);
 
@@ -645,6 +652,14 @@ namespace spades {
 					}
 
 				} // add wall - end
+
+				// shrink the open window and stop once the line is full
+				while (fillMin < fillMax && !pixels[fillMin].IsEmpty())
+					fillMin++;
+				while (fillMin < fillMax && !pixels[fillMax - 1].IsEmpty())
+					fillMax--;
+				if (fillMin >= fillMax)
+					break;
 
 				// check pitch cull
 				if ((--count) == 0) {
