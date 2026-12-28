@@ -93,7 +93,16 @@ namespace spades {
 								normal = nx + ny * 3 + nz * 9;
 							}
 
-							renderData.push_back(normal);
+							// exposed faces: -x, +x, -y, +y, -z, +z (bits 0 to 5)
+							uint32_t vis = 0;
+							if (!m.IsSolid(x - 1, y, z)) vis |= 0x01;
+							if (!m.IsSolid(x + 1, y, z)) vis |= 0x02;
+							if (!m.IsSolid(x, y - 1, z)) vis |= 0x04;
+							if (!m.IsSolid(x, y + 1, z)) vis |= 0x08;
+							if (!m.IsSolid(x, y, z - 1)) vis |= 0x10;
+							if (!m.IsSolid(x, y, z + 1)) vis |= 0x20;
+
+							renderData.push_back((normal << 8) | (vis << 16));
 						}
 					}
 

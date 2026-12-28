@@ -45,6 +45,15 @@ namespace spades {
 		};
 		static ZVals zvals;
 
+		// Which of the two faces of a voxel along one axis can be seen: 1 for the
+		// negative one, 2 for the positive one. `eye` is the eye position in voxel
+		// units, or the direction towards the viewer in a parallel view.
+		static inline uint32_t VisibleSides(float eye, int center, bool parallel) {
+			const float c = parallel ? 0.0F : static_cast<float>(center);
+			const float half = parallel ? 0.0F : 0.5F;
+			return ((eye < c - half) ? 1U : 0U) | ((eye > c + half) ? 2U : 0U);
+		}
+
 		template <SWFeatureLevel lvl>
 		void SWModelRenderer::RenderInner(spades::draw::SWModel& model,
 		                                  const client::ModelRenderParam& param) {
@@ -179,19 +188,36 @@ namespace spades {
 			// half extent of a voxel along the view depth
 			const float halfW = 0.5F * (fabsf(tAxis1.w) + fabsf(tAxis2.w) + fabsf(tAxis3.w));
 
+			// The eye in the model's voxel space
+			const bool parallel = r->sceneDef.orthogonal;
+			const Vector3 toEye = parallel ? -r->sceneDef.viewAxis[2] : r->sceneDef.viewOrigin - origin;
+			const Vector3 cross1 = Vector3::Cross(axis2, axis3);
+			const Vector3 cross2 = Vector3::Cross(axis3, axis1);
+			const Vector3 cross3 = Vector3::Cross(axis1, axis2);
+			const float det = Vector3::Dot(axis1, cross1);
+			const float invDet = (det != 0.0F) ? (1.0F / det) : 0.0F;
+			const Vector3 eye = MakeVector3(Vector3::Dot(toEye, cross1), Vector3::Dot(toEye, cross2),
+			                                Vector3::Dot(toEye, cross3)) * invDet;
 
 			auto v1 = tOrigin;
 			float zNear = r->sceneDef.zNear;
 			for (int x = 0; x < w; x++) {
 				auto v2 = v1;
+				const uint32_t sidesX = VisibleSides(eye.x, x, parallel);
 				for (int y = 0; y < h; y++) {
+					const uint32_t sidesXY = sidesX | (VisibleSides(eye.y, y, parallel) << 2);
 					auto* mp = &model.renderData[model.renderDataAddr[x + y * w]];
 					while (*mp != 0xFFFFFFFFu) {
 						uint32_t data = *(mp++);
-						uint32_t normal = *(mp++);
+						const uint32_t attr = *(mp++);
 						int z = static_cast<int>(data >> 24);
 						// SPAssert(z < d);
 						SPAssert(z >= 0);
+
+						const uint32_t sides = sidesXY | (VisibleSides(eye.z, z, parallel) << 4);
+						if (!((attr >> 16) & sides))
+							continue;
+						const uint32_t normal = (attr >> 8) & 0xFF;
 
 						auto vv = v2 + tAxis3 * zvals[z];
 						if (vv.z < zNear)
@@ -438,17 +464,32 @@ namespace spades {
 			}
 
 			const uint32_t customColor = SwapColor(PackColor(param.customColor));
+			
+			// The viewer looks from +Y in overlay space
+			const Vector3 cross1 = Vector3::Cross(axis2, axis3);
+			const Vector3 cross2 = Vector3::Cross(axis3, axis1);
+			const Vector3 cross3 = Vector3::Cross(axis1, axis2);
+			const float det = Vector3::Dot(axis1, cross1);
+			const float invDet = (det != 0.0F) ? (1.0F / det) : 0.0F;
+			const Vector3 eye = MakeVector3(cross1.y, cross2.y, cross3.y) * invDet;
 
 			Vector3 v1 = sOrigin;
 			for (int x = 0; x < w; x++) {
 				Vector3 v2 = v1;
+				const uint32_t sidesX = VisibleSides(eye.x, x, true);
 				for (int y = 0; y < h; y++) {
+					const uint32_t sidesXY = sidesX | (VisibleSides(eye.y, y, true) << 2);
 					const uint32_t* mp = &model.renderData[model.renderDataAddr[x + y * w]];
 					while (*mp != 0xFFFFFFFFu) {
 						const uint32_t data = *(mp++);
-						const uint32_t normal = *(mp++);
+						const uint32_t attr = *(mp++);
 						const int z = static_cast<int>(data >> 24);
 						SPAssert(z >= 0);
+
+						const uint32_t sides = sidesXY | (VisibleSides(eye.z, z, true) << 4);
+						if (!((attr >> 16) & sides))
+							continue;
+						const uint32_t normal = (attr >> 8) & 0xFF;
 						SPAssert(normal < 28);
 
 						const Vector3 vv = v2 + sAxis3 * static_cast<float>(z);
