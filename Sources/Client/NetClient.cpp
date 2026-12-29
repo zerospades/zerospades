@@ -940,20 +940,20 @@ namespace spades {
 			std::string error;
 			switch (r.ReadByte()) {
 				case CommandCompletionSubCommands: {
-					std::vector<ServerCommand> commands;
-					if (!ParseCommands(r.ReadRemainingData(), commands, error)) {
+					auto commands = ParseCommands(r.ReadRemainingData(), error);
+					if (!commands) {
 						SPLog("Refused a Command Completion Commands packet: %s", error.c_str());
 						return;
 					}
-					client->ServerCommandsReceived(std::move(commands));
+					client->ServerCommandsReceived(std::move(*commands));
 				} break;
 				case CommandCompletionSubRemove: {
-					std::vector<std::string> names;
-					if (!ParseCommandNames(r.ReadRemainingData(), names, error)) {
+					auto names = ParseCommandNames(r.ReadRemainingData(), error);
+					if (!names) {
 						SPLog("Refused a Command Completion Remove packet: %s", error.c_str());
 						return;
 					}
-					client->ServerCommandsRemoved(names);
+					client->ServerCommandsRemoved(*names);
 				} break;
 				case CommandCompletionSubClear: client->ServerCommandsCleared(); break;
 				default: SPLog("Ignoring an unknown Command Completion sub packet"); break;

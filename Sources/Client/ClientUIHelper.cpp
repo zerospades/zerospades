@@ -49,9 +49,10 @@ namespace spades {
 			World* world = (ui && ui->client) ? ui->client->GetWorld() : nullptr;
 			if (!world)
 				return out;
-			for (size_t i = 0; i < world->GetNumPlayerSlots(); i++)
-				if (world->GetPlayer(static_cast<unsigned int>(i)))
-					out.emplace_back(static_cast<int>(i), world->GetPlayerName(static_cast<int>(i)));
+			const int slots = static_cast<int>(world->GetNumPlayerSlots());
+			for (int i = 0; i < slots; i++)
+				if (world->GetPlayer(i))
+					out.emplace_back(i, world->GetPlayerName(i));
 			return out;
 		}
 

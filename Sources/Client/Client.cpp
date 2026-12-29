@@ -789,11 +789,17 @@ namespace spades {
 			// Only a line that starts with a listed command is read at all, and only
 			// while there is a world to aim in.
 			if (!serverCommands.IsEmpty() && world && world->GetLocalPlayer()) {
-				int targetId = -1;
-				PieAim aim = ComputeAim(targetId);
+				// The aim is looked up once, for the first token met.
+				stmp::optional<PieAim> aim;
+				int targetId;
+				auto valueOf = [&](const std::string& token) {
+					if (!aim)
+						aim = ComputeAim(targetId);
+					return ExpandPieText(token, targetId, *aim);
+				};
 				std::string token;
-				if (!ExpandCommandLine(serverCommands, text, targetId, aim, line, token)) {
-					ShowAlert(token == "%p"
+				if (!ExpandCommandLine(serverCommands, text, valueOf, line, token)) {
+					ShowAlert(token == AimToken(CommandParamType::Player)
 								? _Tr("Client", "{0}: you are not aiming at a player.", token)
 								: _Tr("Client", "{0}: you are not aiming at anything.", token),
 							  AlertType::Warning);
@@ -829,9 +835,8 @@ namespace spades {
 
 			// The camera actually drawn, the free one for a spectator: what it looked
 			// at as the menu opened is what the context and a slice's tokens
-			// describe. The aim has no length limit: enough voxel steps to cross the
-			// whole map, and a server that wants a limit applies its own.
-			int targetId = -1;
+			// describe.
+			int targetId;
 			pieMenuAim = ComputeAim(targetId);
 
 			// A dead player and a spectator, staff spectating included, each have a
@@ -861,6 +866,8 @@ namespace spades {
 			PieAim aim;
 			aim.origin = lastSceneDef.viewOrigin;
 			aim.direction = lastSceneDef.viewAxis[2].Normalize();
+			// The aim has no length limit: enough voxel steps to cross the whole map,
+			// and a server that wants a limit applies its own.
 			const auto& map = world->GetMap();
 			GameMap::RayCastResult ray = map->CastRay2(aim.origin, aim.direction,
 													   map->Width() + map->Height() + map->Depth());
@@ -876,7 +883,7 @@ namespace spades {
 			  world->WeaponRayCast(aim.origin, aim.direction, ViewExcludedPlayerId());
 			if (shot.hit && shot.playerId &&
 				(!aim.point || (shot.hitPos - aim.origin).GetSquaredLength() <
-										(*aim.point - aim.origin).GetSquaredLength())) {
+								 (*aim.point - aim.origin).GetSquaredLength())) {
 				aim.point = shot.hitPos;
 				targetId = *shot.playerId;
 			}

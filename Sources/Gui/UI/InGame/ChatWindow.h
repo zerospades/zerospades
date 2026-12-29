@@ -48,11 +48,10 @@ namespace spades {
 			std::string name;
 			std::string text;
 			bool isServerCommand = false;
-			/** What Tab inserts for a command's argument; empty for a row that only informs. */
-			std::string completion;
-			/** The proposal Tab last put in the field. */
-			bool selected = false;
 		};
+
+		/** In place of the index of an entry, when there is none. */
+		constexpr size_t kNoCommandFieldEntry = static_cast<size_t>(-1);
 
 		/** Shows the settings and server commands that match what the user typed after "/". */
 		class CommandFieldConfigValueView : public gui::ui::UIElement {
@@ -69,13 +68,13 @@ namespace spades {
 			std::vector<CommandFieldEntry> entries;
 			size_t prefixLength;
 			bool fillBounds;
-			size_t extraCount; // matches that are not in `entries`
+			size_t picked;
 
 			// The layout is measured on the first frame and reused by every later one.
 			bool laidOut = false;
 			std::vector<Row> rows;
-			std::string moreText; // empty when every entry is shown
-			std::string aboveText; // counts the entries scrolled out above
+			std::string aboveText; // counts the entries hidden above, empty when there are none
+			std::string moreText;  // the same, below
 			std::string emptyText; // translated once in BuildRows
 			float nameColumnW = 0.0F;
 			float boxW = 0.0F;
@@ -84,14 +83,15 @@ namespace spades {
 
 		public:
 			/**
-			 * `prefixLength` is how many characters of each name the user already typed.
+			 * `prefixLength` is how many characters of each name the user already typed,
+			 * and `picked` the entry Tab last put in the field, if any.
 			 * With `fillBounds` the rows fill the bounds of the element (it replaces the chat
 			* history), otherwise a framed list is drawn above the element, as wide as its
 			* content and no wider than the element: a longer value continues on more rows.
 			 */
 			CommandFieldConfigValueView(gui::ui::UIManager* manager,
 			                            std::vector<CommandFieldEntry> entries, size_t prefixLength,
-			                            bool fillBounds, size_t extraCount = 0);
+			                            bool fillBounds, size_t picked = kNoCommandFieldEntry);
 			void Render() override;
 		};
 
@@ -99,21 +99,44 @@ namespace spades {
 		class CommandField : public gui::ui::FieldWithHistory {
 			Handle<CommandFieldConfigValueView> valueView;
 
-			// Tab walks through the proposals: what was typed, what stands before the word
-			// being completed, and the words that can replace it. `cycleText` is the line as
-			// Tab left it; any other edit ends the walk.
-			std::string cycleBase;
-			std::string cyclePrefix;
-			std::string cycleText;
-			std::vector<std::string> cycleCandidates;
-			size_t cycleIndex = 0;
+			/** What a line gives to list and to complete. */
+			struct Proposals {
+				std::vector<CommandFieldEntry> entries;
+				/** How many characters of each name are typed. */
+				size_t prefixLength = 0;
+				/** Whether there is a list to show, be it an empty one. */
+				bool active = false;
+				/** Whether Tab can put the name of an entry in place of the word being typed. */
+				bool completable = false;
+				/** Byte index at which that word starts. */
+				size_t wordStart = 0;
+				/** It is an argument of a listed command, not the name after the "/". */
+				bool argument = false;
+				/** Byte index from which the line gives a secret, or -1. */
+				int secretStart = -1;
+			};
+			Proposals FindProposals(const std::string& text) const;
 
-			/** The rows for the argument being typed of a command the server listed. */
-			std::vector<CommandFieldEntry> FindArgumentEntries(const std::string& text,
-			                                                   size_t& prefixLength,
-			                                                   size_t& wordStart) const;
+			// Tab walks through the proposals. Any other edit ends the walk.
+			struct Cycle {
+				std::string base;   // the line as typed
+				std::string prefix; // what stands before the word being completed
+				std::vector<std::string> candidates; // the names that can replace it; none when idle
+				size_t index = 0;
+				bool argument = false;
+			} cycle;
+			/** The line with the current candidate in it. */
+			std::string GetCycleText() const;
+			bool IsCycling() const;
+
+			bool canComplete = false;
+
 			/** Completes the word being typed, or moves on to the next proposal. */
-			bool Complete();
+			void Complete();
+
+		protected:
+			/** A line that gives a secret is kept out of the history. */
+			bool CanRemember() const override { return maskFrom < 0; }
 
 		public:
 			/** The commands the server listed, when the owner knows of any. */
@@ -121,20 +144,19 @@ namespace spades {
 			/** The players in the game, as id and name, for a player argument. */
 			std::function<std::vector<std::pair<int, std::string>>()> players;
 
-			/** Whether Tab would complete the argument being typed. */
-			bool CanCompleteArgument() const;
-			/** Whether the line gives a secret argument, which is kept out of the history. */
-			bool HasSecret() const;
+			/** Whether Tab would complete the word being typed. */
+			bool CanComplete() const { return canComplete; }
 
 			/** Called when Tab is pressed while no "/cvar" completion applies. */
 			std::function<void()> tabPressed;
 
 			/**
 			 * When set, the owner shows the list of matching entries instead of the field
-			 * showing its own floating one. `active` is false when nothing is to be listed.
+			 * showing its own floating one. `picked` is the entry Tab last put in the field,
+			 * if any, and `active` is false when nothing is to be listed.
 			 */
 			std::function<void(const std::vector<CommandFieldEntry>& entries, size_t prefixLength,
-			                   bool active)>
+			                   size_t picked, bool active)>
 				configListChanged;
 
 			CommandField(gui::ui::UIManager* manager,
@@ -210,7 +232,7 @@ namespace spades {
 			bool CheckAndSetConfigVariable();
 			void OnSay(gui::ui::UIElement& sender);
 			void OnConfigListChanged(const std::vector<CommandFieldEntry>& entries,
-			                         size_t prefixLength, bool active);
+			                         size_t prefixLength, size_t picked, bool active);
 			void UpdateHints();
 			void UpdateComposerLayout();
 

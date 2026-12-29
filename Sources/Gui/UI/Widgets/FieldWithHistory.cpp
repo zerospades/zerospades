@@ -41,7 +41,8 @@ namespace spades {
 
 			void FieldWithHistory::OverwriteItem() {
 				if (currentHistoryIndex < cmdhistory->size()) {
-					(*cmdhistory)[currentHistoryIndex] = GetCommandHistoryItemRep();
+					if (CanRemember())
+						(*cmdhistory)[currentHistoryIndex] = GetCommandHistoryItemRep();
 				} else if (currentHistoryIndex == cmdhistory->size()) {
 					temporalLastHistory = GetCommandHistoryItemRep();
 				}
@@ -76,6 +77,8 @@ namespace spades {
 			}
 
 			void FieldWithHistory::CommandSent() {
+				if (!CanRemember())
+					return;
 				cmdhistory->push_back(GetCommandHistoryItemRep());
 				currentHistoryIndex = cmdhistory->size() - 1;
 			}

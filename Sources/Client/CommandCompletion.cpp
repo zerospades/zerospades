@@ -61,7 +61,7 @@ namespace spades {
 				}
 
 				/** A NUL-terminated string, Code Page 437 or UTF-8 behind a `0xff`
-				 * prefix, which comes out as UTF-8. */
+				 * prefix, which comes out as UTF-8. `what` names it in an error. */
 				bool String(std::string& out, const char* what) {
 					auto end = data.find('\0', pos);
 					if (end == std::string::npos) {
@@ -133,16 +133,23 @@ namespace spades {
 			}
 
 			bool IsAimToken(const std::string& word) {
-				return word == "%p" || word == "%b" || word == "%h" || word == "%r";
+				for (CommandParamType type : {CommandParamType::Player, CommandParamType::Block,
+											  CommandParamType::Point, CommandParamType::Ray})
+					if (word == AimToken(type))
+						return true;
+				return false;
+			}
+
+			bool HasName(const ServerCommand& cmd, const std::string& name) {
+				return std::any_of(cmd.names.begin(), cmd.names.end(),
+								   [&](const std::string& n) { return CommandNamesMatch(n, name); });
 			}
 
 			/** The listed command a line starts with, given its words. */
 			const ServerCommand* CommandOf(const CommandList& list, const std::string& text,
 										   const std::vector<Word>& words) {
-				if (words.empty() || words[0].start != 0 || words[0].quoted)
-					return nullptr;
 				const Word& w = words[0];
-				if (w.end < 2 || text[0] != '/')
+				if (w.start != 0 || w.quoted || w.end < 2 || text[0] != '/')
 					return nullptr;
 				return list.Find(text.substr(1, w.end - 1));
 			}
@@ -157,7 +164,7 @@ namespace spades {
 			}
 		}
 
-		const char* CommandParam::Token() const {
+		const char* AimToken(CommandParamType type) {
 			switch (type) {
 				case CommandParamType::Player: return "%p";
 				case CommandParamType::Block: return "%b";
@@ -167,14 +174,16 @@ namespace spades {
 			}
 		}
 
+		std::string CommandParam::Label() const {
+			return optional ? "[" + name + "]" : "<" + name + ">";
+		}
+
 		std::string ServerCommand::Usage() const {
 			std::string out;
 			for (const CommandParam& p : params) {
 				if (!out.empty())
 					out += ' ';
-				out += p.optional ? '[' : '<';
-				out += p.name;
-				out += p.optional ? ']' : '>';
+				out += p.Label();
 			}
 			return out;
 		}
@@ -194,86 +203,63 @@ namespace spades {
 
 		const ServerCommand* CommandList::Find(const std::string& name) const {
 			for (const ServerCommand& cmd : commands)
-				for (const std::string& n : cmd.names)
-					if (CommandNamesMatch(n, name))
-						return &cmd;
+				if (HasName(cmd, name))
+					return &cmd;
 			return nullptr;
 		}
 
 		void CommandList::Remove(const std::string& name) {
-			commands.erase(std::remove_if(commands.begin(), commands.end(),
-										  [&](const ServerCommand& cmd) {
-											  for (const std::string& n : cmd.names)
-												  if (CommandNamesMatch(n, name))
-													  return true;
-											  return false;
-										  }),
-						   commands.end());
+			commands.erase(
+			  std::remove_if(commands.begin(), commands.end(),
+							 [&](const ServerCommand& cmd) { return HasName(cmd, name); }),
+			  commands.end());
 		}
 
 		void CommandList::Add(ServerCommand command) {
-			// It takes the place of the first command it shares a name with, and
-			// any other such command goes.
-			bool placed = false;
-			for (size_t i = 0; i < commands.size();) {
-				bool shares = false;
-				for (const std::string& n : command.names) {
-					for (const std::string& m : commands[i].names)
-						if (CommandNamesMatch(n, m)) {
-							shares = true;
-							break;
-						}
-					if (shares)
-						break;
-				}
-				if (!shares) {
-					i++;
-				} else if (!placed) {
-					commands[i] = command;
-					placed = true;
-					i++;
-				} else {
-					commands.erase(commands.begin() + static_cast<std::ptrdiff_t>(i));
-				}
-			}
-			if (!placed)
+			auto shares = [&](const ServerCommand& cmd) {
+				return std::any_of(command.names.begin(), command.names.end(),
+								   [&](const std::string& n) { return HasName(cmd, n); });
+			};
+			auto first = std::find_if(commands.begin(), commands.end(), shares);
+			if (first == commands.end()) {
 				commands.push_back(std::move(command));
+				return;
+			}
+			commands.erase(std::remove_if(first + 1, commands.end(), shares), commands.end());
+			*first = std::move(command);
 		}
 
-		bool ParseCommands(const std::string& data, std::vector<ServerCommand>& out,
-						   std::string& error) {
+		stmp::optional<std::vector<ServerCommand>> ParseCommands(const std::string& data,
+																 std::string& error) {
 			Reader r(data);
 			std::vector<ServerCommand> commands;
+
+			auto fail = [&]() -> stmp::optional<std::vector<ServerCommand>> {
+				error = r.error;
+				return {};
+			};
 
 			while (!r.AtEnd()) {
 				ServerCommand cmd;
 				std::uint8_t nameCount, paramCount;
-				if (!r.Byte(nameCount)) {
-					error = r.error;
-					return false;
-				}
+				if (!r.Byte(nameCount))
+					return fail();
 				if (nameCount == 0) {
-					error = "a command has no name";
-					return false;
+					r.error = "a command has no name";
+					return fail();
 				}
 				cmd.names.resize(nameCount);
 				for (std::string& name : cmd.names)
-					if (!r.String(name, "Name")) {
-						error = r.error;
-						return false;
-					}
-				if (!r.String(cmd.help, "Help") || !r.Byte(paramCount)) {
-					error = r.error;
-					return false;
-				}
+					if (!r.String(name, "command name"))
+						return fail();
+				if (!r.String(cmd.help, "help text") || !r.Byte(paramCount))
+					return fail();
 
 				cmd.params.resize(paramCount);
 				for (CommandParam& p : cmd.params) {
 					std::uint8_t type, flags;
-					if (!r.Byte(type) || !r.Byte(flags) || !r.String(p.name, "param Name")) {
-						error = r.error;
-						return false;
-					}
+					if (!r.Byte(type) || !r.Byte(flags) || !r.String(p.name, "param name"))
+						return fail();
 					// A type from a later version is typed as text; reserved flags
 					// are ignored.
 					p.type = type <= static_cast<std::uint8_t>(CommandParamType::Ray)
@@ -284,39 +270,33 @@ namespace spades {
 
 					if (p.type == CommandParamType::Choice) {
 						std::uint8_t choiceCount;
-						if (!r.Byte(choiceCount)) {
-							error = r.error;
-							return false;
-						}
+						if (!r.Byte(choiceCount))
+							return fail();
 						p.choices.resize(choiceCount);
 						for (std::string& choice : p.choices)
-							if (!r.String(choice, "Choice")) {
-								error = r.error;
-								return false;
-							}
+							if (!r.String(choice, "choice"))
+								return fail();
 					}
 				}
 				commands.push_back(std::move(cmd));
 			}
 
-			out = std::move(commands);
-			return true;
+			return commands;
 		}
 
-		bool ParseCommandNames(const std::string& data, std::vector<std::string>& out,
-							   std::string& error) {
+		stmp::optional<std::vector<std::string>> ParseCommandNames(const std::string& data,
+																   std::string& error) {
 			Reader r(data);
 			std::vector<std::string> names;
 			while (!r.AtEnd()) {
 				std::string name;
-				if (!r.String(name, "Name")) {
+				if (!r.String(name, "command name")) {
 					error = r.error;
-					return false;
+					return {};
 				}
 				names.push_back(std::move(name));
 			}
-			out = std::move(names);
-			return true;
+			return names;
 		}
 
 		CommandLineCursor LocateCommandArgument(const CommandList& list, const std::string& text) {
@@ -329,7 +309,8 @@ namespace spades {
 			cursor.command = cmd;
 
 			// Each word fills one argument of the param it falls on, except a
-			// param's own aim token, which fills all of it at once.
+			// param's own aim token, which fills all of it at once. A text that
+			// comes last takes every word left.
 			size_t param = 0;
 			int filled = 0;
 			for (size_t i = 1; i < words.size(); i++) {
@@ -341,7 +322,7 @@ namespace spades {
 					cursor.secretStart = static_cast<int>(w.start);
 
 				if (last) {
-					cursor.param = p ? static_cast<int>(param) : -1;
+					cursor.param = p;
 					cursor.wordStart = w.start;
 					cursor.word = text.substr(w.start, w.end - w.start);
 					break;
@@ -350,10 +331,12 @@ namespace spades {
 					continue;
 
 				std::string word = text.substr(w.start, w.end - w.start);
-				const char* token = p->Token();
+				const char* token = AimToken(p->type);
+				const bool takesRest =
+				  p->type == CommandParamType::Text && param + 1 == cmd->params.size();
 				if (filled == 0 && token && word == token) {
 					param++;
-				} else if (++filled >= p->ArgumentCount()) {
+				} else if (!takesRest && ++filled >= p->ArgumentCount()) {
 					param++;
 					filled = 0;
 				}
@@ -367,8 +350,9 @@ namespace spades {
 			return "\"" + arg + "\"";
 		}
 
-		bool ExpandCommandLine(const CommandList& list, const std::string& line, int targetPlayerId,
-							   const PieAim& aim, std::string& out, std::string& emptyToken) {
+		bool ExpandCommandLine(const CommandList& list, const std::string& line,
+							   const std::function<std::string(const std::string& token)>& valueOf,
+							   std::string& out, std::string& emptyToken) {
 			std::vector<Word> words = SplitWords(line);
 			if (!CommandOf(list, line, words)) {
 				out = line;
@@ -385,7 +369,7 @@ namespace spades {
 				if (!IsAimToken(word))
 					continue;
 
-				std::string value = ExpandPieText(word, targetPlayerId, aim);
+				std::string value = valueOf(word);
 				if (value.empty()) {
 					emptyToken = word;
 					return false;

@@ -22,20 +22,18 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
-#include "PieMenu.h"
+#include <Core/TMPUtils.h>
+
+// The chat commands a server says it accepts, in the shape the *Command Completion*
+// protocol extension (extension id 0x38, packet id 0x78) puts on the wire. They only
+// guide the player: nothing here ever stops a line from being sent.
 
 namespace spades {
 	namespace client {
-
-		/**
-		 * The chat commands a server says it accepts, in the shape the *Command
-		 * Completion* protocol extension (extension id 0x38, packet id 0x78) puts on
-		 * the wire. They only guide the player: nothing here ever stops a line from
-		 * being sent.
-		 */
 
 		enum class CommandParamType : std::uint8_t {
 			Text = 0,
@@ -45,6 +43,9 @@ namespace spades {
 			Point = 4,
 			Ray = 5,
 		};
+
+		/** The aim token that fills a param of this type, or null when it has none. */
+		const char* AimToken(CommandParamType);
 
 		struct CommandParam {
 			/** An unknown type is read as `Text`. */
@@ -60,8 +61,8 @@ namespace spades {
 
 			/** How many space-separated arguments it takes. */
 			int ArgumentCount() const;
-			/** The aim token that fills it, or null when it has none. */
-			const char* Token() const;
+			/** As a hint shows it: `<name>`, or `[name]` when optional. */
+			std::string Label() const;
 		};
 
 		struct ServerCommand {
@@ -89,7 +90,8 @@ namespace spades {
 			/** The command that has this name, or null. */
 			const ServerCommand* Find(const std::string& name) const;
 
-			/** Adds a command, in the place of every command it shares a name with. */
+			/** Adds a command, in the place of every command it shares a name with: it
+			 * stands where the first of them stood. */
 			void Add(ServerCommand);
 			/** Removes the command that has this name, if any. */
 			void Remove(const std::string& name);
@@ -99,21 +101,21 @@ namespace spades {
 		/**
 		 * Reads a Commands sub packet, from just after its sub packet id to the end
 		 * of the packet. It is applied whole or not at all: a malformed one gives
-		 * false and `error` says why.
+		 * nothing and `error` says why.
 		 */
-		bool ParseCommands(const std::string& data, std::vector<ServerCommand>& out,
-						   std::string& error);
+		stmp::optional<std::vector<ServerCommand>> ParseCommands(const std::string& data,
+																 std::string& error);
 
 		/** Reads the names of a Remove sub packet, the same way. */
-		bool ParseCommandNames(const std::string& data, std::vector<std::string>& out,
-							   std::string& error);
+		stmp::optional<std::vector<std::string>> ParseCommandNames(const std::string& data,
+																   std::string& error);
 
 		/** Where the end of a typed line stands among a command's params. */
 		struct CommandLineCursor {
 			/** The listed command the line starts with, or null. */
 			const ServerCommand* command = nullptr;
-			/** The param the last word belongs to, or `-1` past the last one. */
-			int param = -1;
+			/** The param the last word belongs to, or null past the last one. */
+			const CommandParam* param = nullptr;
 			/** Byte index at which the last word starts. */
 			size_t wordStart = 0;
 			/** The last word as typed so far; empty after a space. */
@@ -131,12 +133,14 @@ namespace spades {
 		/**
 		 * Replaces the aim tokens of a line: `%p`, `%b`, `%h` and `%r`, each only as
 		 * a whole word outside double quotes, in a line whose first word is a listed
-		 * command's name. Any other line comes out as it went in.
+		 * command's name. Any other line comes out as it went in. `valueOf` gives
+		 * what a token stands for, and is only asked when the line holds one.
 		 *
 		 * Returns false, with the token in `emptyToken`, when one stands for nothing
 		 * because nothing is aimed at: the line is then not to be sent.
 		 */
-		bool ExpandCommandLine(const CommandList&, const std::string& line, int targetPlayerId,
-							   const PieAim& aim, std::string& out, std::string& emptyToken);
+		bool ExpandCommandLine(const CommandList&, const std::string& line,
+							   const std::function<std::string(const std::string& token)>& valueOf,
+							   std::string& out, std::string& emptyToken);
 	} // namespace client
 } // namespace spades

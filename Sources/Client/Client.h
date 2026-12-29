@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 #include "ClientCameraMode.h"
+#include "CommandCompletion.h"
 #include "DemoNetClient.h"
 #include "FlashlightBudget.h"
 #include "INetClient.h"
@@ -39,7 +40,6 @@
 #include "MumbleLink.h"
 #include "NoiseSampler.h"
 #include "PieMenu.h"
-#include "CommandCompletion.h"
 #include "Player.h"
 #include <Core/Math.h>
 #include <Core/ServerAddress.h>
