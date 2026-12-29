@@ -185,6 +185,47 @@ namespace spades {
 			};
 			RayCastResult CastRay2(Vector3 v0, Vector3 dir, int maxSteps) const;
 
+			// adapted from: https://github.com/infogulch/pyspades/blob/protocol075/pyspades/vxl_c.cpp#L380
+			static constexpr int kSunBlockFull = 127;
+			static constexpr int kSunBlockWeight = 18;
+			static constexpr int kSunBlockFalloff = 2;
+			static constexpr int kSunBlockSteps =
+			  (kSunBlockWeight + kSunBlockFalloff - 1) / kSunBlockFalloff;
+
+			/** Sun occluders of a whole column, to query many z of the same (x, y). */
+			struct SunColumn {
+				// Bit z of `occluders[i]` is set when the voxel `i + 1` steps towards
+				// the sun from z is solid
+				uint64_t occluders[kSunBlockSteps];
+
+				/** `z` must be in [0, DefaultDepth). */
+				float Get(int z) const {
+					int sunBlock = kSunBlockFull;
+					for (int i = 0; i < kSunBlockSteps; i++) {
+						if ((occluders[i] >> z) & 1ULL)
+							sunBlock -= kSunBlockWeight - i * kSunBlockFalloff;
+					}
+					return sunBlock / static_cast<float>(kSunBlockFull);
+				}
+			};
+
+			SunColumn GetSunColumn(int x, int y) const {
+				SunColumn column;
+				for (int i = 0; i < kSunBlockSteps; i++)
+					column.occluders[i] = GetSolidMapWrapped(x, y - (i + 1)) << (i + 1);
+				return column;
+			}
+
+			float GetSunBlock(int x, int y, int z) const {
+				if (z < 0)
+					return 1.0F;
+				return GetSunColumn(x, y).Get(std::min(z, DefaultDepth - 1));
+			}
+			
+			float GetSunBlock(const Vector3& pos) const {
+				return GetSunBlock((int)floorf(pos.x), (int)floorf(pos.y), (int)floorf(pos.z));
+			}
+
 			// adapted from VOXLAP5.C by Ken Silverman <https://advsys.net/ken/>
 			// https://github.com/Ericson2314/Voxlap/blob/no-asm/source/voxlap5.cpp#L454
 			uint32_t gkrand = 0;

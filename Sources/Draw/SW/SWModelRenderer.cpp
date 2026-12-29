@@ -72,81 +72,6 @@ namespace spades {
 			int h = rawModel.GetHeight();
 			// int d = rawModel.GetDepth();
 
-			// evaluate brightness for each normals
-			uint8_t brights[3 * 3 * 3 + 1];
-			{
-				// The sun's share of the shading follows its light; without it every face
-				// is lit alike.
-				auto lightVec = MakeVector3(0.0F, -0.707F, -0.707F) * r->sceneDef.sunlight;
-				float dot1 = Vector3::Dot(axis1, lightVec) * fastRSqrt(axis1.GetSquaredLength());
-				float dot2 = Vector3::Dot(axis2, lightVec) * fastRSqrt(axis2.GetSquaredLength());
-				float dot3 = Vector3::Dot(axis3, lightVec) * fastRSqrt(axis3.GetSquaredLength());
-				for (int x = 0; x < 3; x++) {
-					float d = 0.0;
-					int cnt = 0;
-					switch (x) {
-						case 0:
-							d = -dot1;
-							cnt = 1;
-							break;
-						case 1:
-							d = 0.0F;
-							cnt = 0;
-							break;
-						case 2:
-							d = dot1;
-							cnt = 1;
-							break;
-					}
-					for (int y = 0; y < 3; y++) {
-						auto d2 = d;
-						auto cnt2 = cnt;
-						switch (y) {
-							case 0:
-								d2 -= dot2;
-								cnt2++;
-								break;
-							case 1: break;
-							case 2:
-								d2 += dot2;
-								cnt2++;
-								break;
-						}
-						for (int z = 0; z < 3; z++) {
-							auto d3 = d2;
-							auto cnt3 = cnt2;
-							switch (y) {
-								case 0:
-									d3 -= dot3;
-									cnt3++;
-									break;
-								case 1: break;
-								case 2:
-									d3 += dot3;
-									cnt3++;
-									break;
-							}
-							switch (cnt3) {
-								case 2: d3 *= 0.707f; break;
-								case 3: d3 *= 0.57735f; break;
-							}
-							d3 = 192.f + d3 * 62.0F;
-							brights[x + y * 3 + z * 9] = static_cast<uint8_t>(d3);
-						}
-					}
-				}
-			}
-
-			const uint32_t customColor = SwapColor(PackColor(param.customColor));
-
-			// Lit from every direction at once (SceneDefinition::flatModelLighting):
-			// every face at its own colour, whichever way it points.
-			if (r->sceneDef.flatModelLighting)
-				std::fill(std::begin(brights), std::end(brights), std::uint8_t(255));
-
-			// "emissive" material
-			brights[27] = 255;
-
 			// compute center coord. for culling
 			{
 				auto center = origin;
@@ -162,6 +87,28 @@ namespace spades {
 				if (!r->SphereFrustrumCull(center, model.GetRadius() * sqrtf(largestAxis)))
 					return;
 			}
+
+			// 8.8 fixed point, 256 = 1.0
+			uint16_t brights[256];
+			{
+				// unit vector along which the sunlight travels, in world space
+				// (KV6 normals point into the model)
+				const Vector3 lightDir = MakeVector3(0.0F, 0.707F, 0.707F);
+
+				const float k = 128.0F * r->sceneDef.sunlight;
+				const float dot1 = Vector3::Dot(axis1, lightDir) * fastRSqrt(axis1.GetSquaredLength());
+				const float dot2 = Vector3::Dot(axis2, lightDir) * fastRSqrt(axis2.GetSquaredLength());
+				const float dot3 = Vector3::Dot(axis3, lightDir) * fastRSqrt(axis3.GetSquaredLength());
+				for (int i = 0; i < 255; i++) {
+					const Vector3 n = VoxelModel::GetNormalFromIndex(static_cast<uint8_t>(i));
+					brights[i] = static_cast<uint16_t>(256.0F + k * (n.x * dot1 + n.y * dot2 + n.z * dot3));
+				}
+				brights[255] = 256; // no normal
+			}
+			if (r->sceneDef.flatModelLighting)
+				std::fill(std::begin(brights), std::end(brights), std::uint16_t(256));
+
+			const uint32_t customColor = SwapColor(PackColor(param.customColor));
 
 			Bitmap& fbmp = *r->fb;
 			auto* fb = fbmp.GetPixels();
@@ -185,7 +132,7 @@ namespace spades {
 			tAxis2 *= ndc2scrscale;
 			tAxis3 *= ndc2scrscale;
 
-			// half extent of a voxel along the view depth
+			// Half extent of a voxel along the view depth
 			const float halfW = 0.5F * (fabsf(tAxis1.w) + fabsf(tAxis2.w) + fabsf(tAxis3.w));
 
 			// The eye in the model's voxel space
@@ -284,27 +231,15 @@ namespace spades {
 						if (color == 0)
 							color = customColor;
 
-						SPAssert(normal < 28);
-						int bright = brights[normal];
+						const uint32_t bright = brights[normal];
 #if ENABLE_SSE2
 						if constexpr (lvl == SWFeatureLevel::SSE2) {
-							auto m = _mm_setr_epi32(color, 0, 0, 0);
-							auto f = _mm_set1_epi16(bright << 8);
-
-							m = _mm_unpacklo_epi8(m, _mm_setzero_si128());
-							m = _mm_mulhi_epu16(m, f);
-							m = _mm_packus_epi16(m, m);
-
-							_mm_store_ss(reinterpret_cast<float*>(&color), _mm_castsi128_ps(m));
+							auto m = _mm_unpacklo_epi8(_mm_setzero_si128(), _mm_cvtsi32_si128(color)); // color << 8
+							m = _mm_mulhi_epu16(m, _mm_set1_epi16(static_cast<short>(bright)));
+							color = _mm_cvtsi128_si32(_mm_packus_epi16(m, m));
 						} else
 #endif
-						{
-							uint32_t c1 = color & 0xFF00;
-							uint32_t c2 = color & 0xFF00FF;
-							c1 *= bright;
-							c2 *= bright;
-							color = ((c1 & 0xFF0000) | (c2 & 0xFF00FF00)) >> 8;
-						}
+						color = ShadeColor(color, bright);
 
 						if (param.depthHack) {
 							// drawn over the world, but still sorted against the other depth hack models
@@ -438,29 +373,21 @@ namespace spades {
 			}
 			std::fill(overlayDepth.begin(), overlayDepth.begin() + bufferSize, kEmptyDepth);
 
-			// Brightness of each normal. This follows the lighting of the OpenGL overlay
-			// without the baked ambient occlusion: sqrt(ambient + sun * N.L), the square
-			// root being the gamma encoding the OpenGL shader applies.
-			uint8_t brights[28];
+			// voxlap shading with the KV6 normals and the overlay's own light (256 = 1.0)
+			uint16_t brights[256];
 			{
-				const Vector3 lightVec = MakeVector3(0.0F, 0.707F, -0.707F);
-				const Vector3 unit1 = toUnit(axis1);
-				const Vector3 unit2 = toUnit(axis2);
-				const Vector3 unit3 = toUnit(axis3);
-				for (int n = 0; n < 27; n++) {
-					const float nx = static_cast<float>(n % 3 - 1);
-					const float ny = static_cast<float>((n / 3) % 3 - 1);
-					const float nz = static_cast<float>(n / 9 - 1);
-					const Vector3 normal = unit1 * nx + unit2 * ny + unit3 * nz;
-					const float sq = normal.GetSquaredLength();
-					float lit = 0.0F;
-					if (sq > 1.0E-12F)
-						lit = std::max(Vector3::Dot(normal, lightVec) * fastRSqrt(sq), 0.0F);
-					const float shade = sqrtf(0.55F + 0.6F * lit);
-					brights[n] = static_cast<uint8_t>(ToFixed8(shade));
+				// unit vector pointing towards the light, in overlay space
+				const Vector3 lightDir = MakeVector3(0.0F, -0.707F, 0.707F);
+
+				const float k = 128.0F;
+				const float dot1 = Vector3::Dot(axis1, lightDir) * fastRSqrt(axis1.GetSquaredLength());
+				const float dot2 = Vector3::Dot(axis2, lightDir) * fastRSqrt(axis2.GetSquaredLength());
+				const float dot3 = Vector3::Dot(axis3, lightDir) * fastRSqrt(axis3.GetSquaredLength());
+				for (int i = 0; i < 255; i++) {
+					const Vector3 n = VoxelModel::GetNormalFromIndex(static_cast<uint8_t>(i));
+					brights[i] = static_cast<uint16_t>(256.0F + k * (n.x * dot1 + n.y * dot2 + n.z * dot3));
 				}
-				// "emissive" material
-				brights[27] = 255;
+				brights[255] = 256; // no normal
 			}
 
 			const uint32_t customColor = SwapColor(PackColor(param.customColor));
@@ -490,7 +417,7 @@ namespace spades {
 						if (!((attr >> 16) & sides))
 							continue;
 						const uint32_t normal = (attr >> 8) & 0xFF;
-						SPAssert(normal < 28);
+						SPAssert(normal < 256);
 
 						const Vector3 vv = v2 + sAxis3 * static_cast<float>(z);
 
@@ -510,13 +437,7 @@ namespace spades {
 							color = customColor;
 
 						const uint32_t bright = brights[normal];
-						{
-							uint32_t c1 = color & 0xFF00;
-							uint32_t c2 = color & 0xFF00FF;
-							c1 *= bright;
-							c2 *= bright;
-							color = ((c1 & 0xFF0000) | (c2 & 0xFF00FF00)) >> 8;
-						}
+						color = ShadeColor(color, bright);
 
 						const float zval = vv.z;
 						for (int yy = py0; yy < py1; yy++) {

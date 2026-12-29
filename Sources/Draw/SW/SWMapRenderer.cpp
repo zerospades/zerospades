@@ -134,6 +134,11 @@ namespace spades {
 				idx++;
 			}
 
+			sunCache.resize(static_cast<size_t>(w) * h * 64);
+			for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				UpdateSunBlock(x, y);
+
 			SPLog("RLE map created in %.6f seconds", sw.GetTime());
 		}
 
@@ -200,6 +205,17 @@ namespace spades {
 			}
 		}
 
+		void SWMapRenderer::UpdateSunBlock(int x, int y) {
+			x &= w - 1;
+			y &= h - 1;
+
+			const auto column = map->GetSunColumn(x, y);
+
+			uint8_t* out = &sunCache[static_cast<size_t>(y * w + x) * 64];
+			for (int z = 0; z < 64; z++)
+				out[z] = static_cast<uint8_t>(ToFixedFactor8(column.Get(z)) >> 1);
+		}
+
 		void SWMapRenderer::UpdateRle(int x, int y) {
 			int idx = x + y * w;
 			BuildRle(x, y, rleBuf);
@@ -212,7 +228,14 @@ namespace spades {
 
 			rle[idx] = ref;
 			rleLen[idx] = rleBuf.size() * sizeof(RleData);
+
+			// a voxel shades the ones further along +Y, away from the sun
+			for (int k = 0; k <= 9; k++)
+				UpdateSunBlock(x, y + k);
 		}
+
+		// voxlap side shading, 128 = 1.0. Order matches Face
+		static constexpr int kFaceBrightness[6] = {96, 96, 80, 112, 64, 128};
 
 		template <SWFeatureLevel flevel>
 		void SWMapRenderer::BuildLine(Line& line, float minPitch, float maxPitch) {
@@ -525,42 +548,41 @@ namespace spades {
 
 				// check for new spans
 
-				auto BuildLinePixel = [&map](int x, int y, int z, Face face, float dist) {
+				const uint8_t* sunMap = sunCache.data();
+				auto BuildLinePixel = [&map, sunMap](int x, int y, int z, Face face, float dist) {
 					LinePixel px;
 					px.depth = dist;
+
+					const uint32_t mapColor = map.GetColorWrapped(x, y, z);
+
+					// block damage, as an 8.8 fixed-point multiplier (256 = 1.0)
+					const int health = static_cast<int>(mapColor >> 24);
+					const int damage = (std::max(health, 32) << 8) / 100;
+
+					// the side shade is subtracted from the sun intensity (128 = 1.0) and the damage
+					// scales the result
+					const int sunIntensity = sunMap[(((y & 511) * 512) + (x & 511)) * 64 + z];
+					const int shade = 128 - kFaceBrightness[static_cast<int>(face)];
+					const int light = ScaleFixed8(sunIntensity - shade, damage);
 #if ENABLE_SSE
 					if constexpr (flevel == SWFeatureLevel::SSE2) {
 						__m128i m;
-						uint32_t col = map.GetColorWrapped(x, y, z);
-						m = _mm_setr_epi32(col, 0, 0, 0);
+						m = _mm_setr_epi32(mapColor, 0, 0, 0);
 						m = _mm_unpacklo_epi8(m, _mm_setzero_si128());
 						m = _mm_shufflelo_epi16(m, 0xc6);
 
-						switch (face) {
-							case Face::PosZ: m = _mm_srli_epi16(m, 1); break;
-							case Face::PosX:
-							case Face::PosY:
-							case Face::NegX:
-								m = _mm_adds_epi16(_mm_srli_epi16(m, 1), _mm_srli_epi16(m, 2));
-								break;
-							default: break;
-						}
-						if ((col >> 24) < 100)
-							m = _mm_srli_epi16(m, 1);
+						m = _mm_mullo_epi16(m, _mm_set1_epi16(static_cast<short>(light)));
+						m = _mm_srli_epi16(m, 7);
 						m = _mm_packus_epi16(m, m);
 						_mm_store_ss(reinterpret_cast<float*>(&px.combined), _mm_castsi128_ps(m));
 					} else
 #endif
 					// non-optimized
 					{
-						uint32_t col = SwapColor(map.GetColorWrapped(x, y, z));
-						switch (face) {
-							case Face::PosZ: col = (col & 0xfcfcfc) >> 2; break;
-							case Face::PosX:
-							case Face::PosY:
-							case Face::NegX: col = (col & 0xfefefe) >> 1; break;
-							default: break;
-						}
+						uint32_t col = SwapColor(mapColor);
+						const uint32_t light32 = static_cast<uint32_t>(light);
+						col = ((((col & 0xFF00FF) * light32) >> 7) & 0xFF00FF) |
+							  ((((col & 0x00FF00) * light32) >> 7) & 0x00FF00);
 						px.combined = col;
 					}
 					// Mark the pixel as filled even when its color is pure black

@@ -61,11 +61,16 @@ namespace spades {
 			typedef int8_t RleData;
 			std::vector<RleData> rleBuf;
 
+			/** Cached sun block of each voxel (128 = fully lit). */
+			std::vector<uint8_t> sunCache;
+
 			MiniHeap rleHeap;
 
 			template <SWFeatureLevel level>
 			void BuildLine(Line& line, float minPitch, float maxPitch);
 			void BuildRle(int x, int y, std::vector<RleData>&);
+
+			void UpdateSunBlock(int x, int y);
 
 			template <SWFeatureLevel level, int undersamp>
 			void RenderFinal(float yawMin, float yawMax, unsigned int numLines,

@@ -57,6 +57,9 @@ namespace spades {
 		 *
 		 * The KV6 format does not include material information, so the material
 		 * IDs of the loaded voxels are set to `0`.
+		 *
+		 * The normal indices of the loaded voxels are the ones stored in the file
+		 * (the `lighting` byte of each voxel), without any estimation.
 		 */
 		static Handle<VoxelModel> LoadKV6(IStream&);
 
@@ -74,6 +77,38 @@ namespace spades {
 		 * Replace the material ID with the specified value.
 		 */
 		void ForceMaterial(MaterialType newMaterialId);
+
+		enum : uint8_t {
+			/**
+			 * The normal index meaning "no normal". Such a voxel is not shaded by
+			 * the sun: its brightness factor is exactly 1.0.
+			 */
+			kNoNormal = 255,
+		};
+
+		/**
+		 * Get the unit vector which a normal index of the KV6 format stands for
+		 * (a table of 255 directions spread over the sphere, as used by Slab6).
+		 * Returns a zero vector for `kNoNormal`.
+		 */
+		static Vector3 GetNormalFromIndex(uint8_t index);
+
+		/** `GetNormalIndex` without bounds checking. */
+		uint8_t GetNormalIndexUnchecked(int x, int y, int z) const {
+			return normals[(x + y * width) * depth + z];
+		}
+
+		/** Get the normal index of a voxel (`kNoNormal` if it has none). */
+		uint8_t GetNormalIndex(int x, int y, int z) const {
+			ValidatePoint(x, y, z);
+			return GetNormalIndexUnchecked(x, y, z);
+		}
+
+		/** Set the normal index of a voxel. */
+		void SetNormalIndex(int x, int y, int z, uint8_t index) {
+			ValidatePoint(x, y, z);
+			normals[(x + y * width) * depth + z] = index;
+		}
 
 		/** `GetSolidBits` without bounds checking. */
 		const uint64_t& GetSolidBitsAtUnchecked(int x, int y) const {
@@ -193,6 +228,7 @@ namespace spades {
 		int width, height, depth;
 		std::unique_ptr<uint64_t[]> solidBits;
 		std::unique_ptr<uint32_t[]> colors;
+		std::unique_ptr<uint8_t[]> normals;
 
 		void ValidateSpan(int x, int y) const {
 			if (static_cast<unsigned int>(x) >= static_cast<unsigned int>(width) ||

@@ -37,14 +37,13 @@ namespace spades {
 
 			for (int y = 0; y < h; y++) {
 				for (int x = 0; x < w; x++) {
-
 					renderDataAddr.push_back(static_cast<uint32_t>(renderData.size()));
 
 					uint64_t map = m.GetSolidBitsAt(x, y);
-					uint64_t map1 = x > 0 ? m.GetSolidBitsAt(x - 1, y) : 0;
-					uint64_t map2 = x < (w - 1) ? m.GetSolidBitsAt(x + 1, y) : 0;
-					uint64_t map3 = y > 0 ? m.GetSolidBitsAt(x, y - 1) : 0;
-					uint64_t map4 = y < (h - 1) ? m.GetSolidBitsAt(x, y + 1) : 0;
+					uint64_t map1 = (x > 0) ? m.GetSolidBitsAt(x - 1, y) : 0;
+					uint64_t map2 = (x < (w - 1)) ? m.GetSolidBitsAt(x + 1, y) : 0;
+					uint64_t map3 = (y > 0) ? m.GetSolidBitsAt(x, y - 1) : 0;
+					uint64_t map4 = (y < (h - 1)) ? m.GetSolidBitsAt(x, y + 1) : 0;
 					map1 &= map2;
 					map1 &= map3;
 					map1 &= map4;
@@ -52,8 +51,8 @@ namespace spades {
 					for (int z = 0; z < d; z++) {
 						if (!(map & (1ULL << z)))
 							continue;
-						if (z == 0 || z == (d - 1) || ((map >> (z - 1)) & 7ULL) != 7ULL ||
-						    (map1 & (1ULL << z)) == 0) {
+						if (z == 0 || z == (d - 1) || ((map >> (z - 1)) & 7ULL) != 7ULL
+							|| (map1 & (1ULL << z)) == 0) {
 							uint32_t col = m.GetColor(x, y, z);
 
 							const uint32_t encodedColor = SwapColor(col) | (z << 24);
@@ -61,37 +60,8 @@ namespace spades {
 
 							auto material = static_cast<MaterialType>(col >> 24);
 
-							// store normal
-							uint32_t normal;
-
-							if (material == MaterialType::Emissive) {
-								normal = 27;
-							} else {
-								int nx = 0, ny = 0, nz = 0;
-								for (int cx = -1; cx <= 1; cx++)
-								for (int cy = -1; cy <= 1; cy++)
-								for (int cz = -1; cz <= 1; cz++) {
-									if (m.IsSolid(x + cx, y + cy, z + cz)) {
-										nx -= cx;
-										ny -= cy;
-										nz -= cz;
-									} else {
-										nx += cx;
-										ny += cy;
-										nz += cz;
-									}
-								}
-
-								nx = Clamp(nx, -1, 1);
-								ny = Clamp(ny, -1, 1);
-								nz = Clamp(nz, -1, 1);
-
-								nx++;
-								ny++;
-								nz++;
-
-								normal = nx + ny * 3 + nz * 9;
-							}
+							const uint32_t kv6Normal = (material == MaterialType::Emissive)
+								? VoxelModel::kNoNormal : m.GetNormalIndexUnchecked(x, y, z);
 
 							// exposed faces: -x, +x, -y, +y, -z, +z (bits 0 to 5)
 							uint32_t vis = 0;
@@ -102,7 +72,7 @@ namespace spades {
 							if (!m.IsSolid(x, y, z - 1)) vis |= 0x10;
 							if (!m.IsSolid(x, y, z + 1)) vis |= 0x20;
 
-							renderData.push_back((normal << 8) | (vis << 16));
+							renderData.push_back((kv6Normal << 8) | (vis << 16));
 						}
 					}
 

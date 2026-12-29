@@ -88,5 +88,15 @@ namespace spades {
 			const unsigned int b = std::min(s.b + (d & 0xFF), 255U);
 			dest = PackColor(b, g, r);
 		}
+		
+		/** Scales a [0, 255] channel by an 8.8 fixed-point factor, saturating at 255. */
+		inline int ScaleFixed8(int v, int factor) { return Clamp((v * factor) >> 8, 0, 255); }
+		
+		// Scales a packed color by an 8.8 fixed-point factor, saturating each channel
+		static inline uint32_t ShadeColor(uint32_t color, uint32_t bright) {
+			const int f = static_cast<int>(bright);
+			const IntVector3 c = IntVectorFromColor(color);
+			return PackColor(ScaleFixed8(c.x, f), ScaleFixed8(c.y, f), ScaleFixed8(c.z, f));
+		}
 	} // namespace draw
 } // namespace spades

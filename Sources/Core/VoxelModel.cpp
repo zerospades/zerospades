@@ -19,6 +19,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -46,8 +47,10 @@ namespace spades {
 		// TODO: `stmp::make_unique` doesn't support `T[]` yet
 		solidBits.reset(new uint64_t[w * h]);
 		colors.reset(new uint32_t[w * h * d]);
+		normals.reset(new uint8_t[w * h * d]);
 
 		std::fill(solidBits.get(), solidBits.get() + w * h, 0);
+		std::fill(normals.get(), normals.get() + w * h * d, static_cast<uint8_t>(kNoNormal));
 	}
 	VoxelModel::~VoxelModel() { SPADES_MARK_FUNCTION(); }
 
@@ -65,6 +68,42 @@ namespace spades {
 		int count = width * height * depth;
 		for (int i = 0; i < count; ++i)
 			colors[i] = (colors[i] & 0xFFFFFF) | (static_cast<uint32_t>(newMaterialId) << 24);
+	}
+
+	namespace {
+		constexpr int kNormalTableSize = 255;
+
+		// adapted from SLAB6.C by Ken Silverman <https://advsys.net/ken/>
+		Vector3 EquiIndexToVector(int i, float zMul, float zAdd) {
+			float z = i * zMul + zAdd;
+			float r = sqrtf(1.0F - z * z);
+			float v = i * kGoldenAngle;
+			return MakeVector3(cosf(v) * r, sinf(v) * r, z);
+		}
+
+		struct NormalTable {
+			Vector3 normals[kNormalTableSize];
+
+			NormalTable() {
+				// Points spread over the unit sphere along a golden-ratio spiral,
+				// from -Z to +Z. This reproduces the table used by Slab6.
+				constexpr float zMul = 2.0F / kNormalTableSize;
+				constexpr float zAdd = zMul * 0.5F - 1.0F;
+				for (int i = 0; i < kNormalTableSize; i++)
+					normals[i] = EquiIndexToVector(i, zMul, zAdd);
+			}
+		};
+
+		const NormalTable& GetNormalTable() {
+			static const NormalTable table;
+			return table;
+		}
+	} // namespace
+
+	Vector3 VoxelModel::GetNormalFromIndex(uint8_t index) {
+		if (index >= kNormalTableSize)
+			return MakeVector3(0, 0, 0);
+		return GetNormalTable().normals[index];
 	}
 
 	namespace {
@@ -252,12 +291,17 @@ namespace spades {
 						SPRaise("Not Z-sorted");
 					lastZ = b.zPos;
 					model->SetSolid(x, y, b.zPos, SwapColor(b.color));
+					model->SetNormalIndex(x, y, b.zPos, b.lighting);
 					pos++;
 				}
 			}
 
 		SPAssert(static_cast<size_t>(pos) == blkdata.size());
 		model->HollowFill();
+
+		// The normal indices are used exactly as stored in the file, as Slab6 and
+		// Voxlap do. Voxels whose index is `kNoNormal` are not shaded (brightness
+		// factor of 1.0).
 		return model;
 	}
 
@@ -303,7 +347,7 @@ namespace spades {
 					b.color = SwapColor(GetColorUnchecked(x, y, z) & 0xFFFFFF) | (128u << 24);
 					b.zPos = static_cast<uint16_t>(z);
 					b.visFaces = vis;
-					b.lighting = 0;
+					b.lighting = GetNormalIndexUnchecked(x, y, z);
 					blocks.push_back(b);
 					spanCount++;
 				}
