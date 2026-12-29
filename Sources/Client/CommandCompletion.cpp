@@ -86,9 +86,22 @@ namespace spades {
 				return words;
 			}
 
+			constexpr CommandParamType kAimedTypes[] = {CommandParamType::Player,
+														 CommandParamType::Block,
+														 CommandParamType::Point,
+														 CommandParamType::Ray};
+
+			/** How many arguments a word stands for: an aim token for as many as it
+			 * expands to, any other word for itself. */
+			int ArgumentsIn(const std::string& word) {
+				for (CommandParamType type : kAimedTypes)
+					if (word == AimToken(type))
+						return ArgumentCount(type);
+				return 1;
+			}
+
 			bool IsAimToken(const std::string& word) {
-				for (CommandParamType type : {CommandParamType::Player, CommandParamType::Block,
-											  CommandParamType::Point, CommandParamType::Ray})
+				for (CommandParamType type : kAimedTypes)
 					if (word == AimToken(type))
 						return true;
 				return false;
@@ -109,7 +122,7 @@ namespace spades {
 			}
 		} // namespace
 
-		int CommandParam::ArgumentCount() const {
+		int ArgumentCount(CommandParamType type) {
 			switch (type) {
 				case CommandParamType::Block:
 				case CommandParamType::Point: return 3;
@@ -214,13 +227,11 @@ namespace spades {
 					std::uint8_t type, flags;
 					if (!r.Byte(type) || !r.Byte(flags) || !r.String(p.name, "param name"))
 						return fail();
-					// A type from a later version may be followed by anything, so
-					// nothing after it can be read. Reserved flags are ignored.
-					if (type > static_cast<std::uint8_t>(CommandParamType::Ray)) {
-						r.error = "a param has an unknown type";
-						return fail();
-					}
-					p.type = static_cast<CommandParamType>(type);
+					// A reserved type has no fields of its own and is typed as text;
+					// reserved flags are ignored.
+					p.type = type <= static_cast<std::uint8_t>(CommandParamType::Ray)
+							   ? static_cast<CommandParamType>(type)
+							   : CommandParamType::Text;
 					p.optional = (flags & kParamFlagOptional) != 0;
 					p.secret = (flags & kParamFlagSecret) != 0;
 
@@ -269,9 +280,9 @@ namespace spades {
 				return cursor;
 			cursor.command = cmd;
 
-			// Each word fills one argument of the param it falls on, except a
-			// param's own aim token, which fills all of it at once. A text that
-			// comes last takes every word left.
+			// Each word fills one argument of the param it falls on, and an aim
+			// token as many as it expands to. A text that comes last takes every
+			// word left.
 			size_t param = 0;
 			int filled = 0;
 			for (size_t i = 1; i < words.size(); i++) {
@@ -291,15 +302,19 @@ namespace spades {
 				if (!p)
 					continue;
 
-				std::string word = text.substr(w.start, w.end - w.start);
-				const char* token = AimToken(p->type);
-				const bool takesRest =
-				  p->type == CommandParamType::Text && param + 1 == cmd->params.size();
-				if (filled == 0 && token && word == token) {
-					param++;
-				} else if (!takesRest && ++filled >= p->ArgumentCount()) {
-					param++;
-					filled = 0;
+				// The arguments of the word go to the params in turn.
+				int args = ArgumentsIn(text.substr(w.start, w.end - w.start));
+				while (args > 0 && param < cmd->params.size()) {
+					const CommandParamType type = cmd->params[param].type;
+					if (type == CommandParamType::Text && param + 1 == cmd->params.size())
+						break;
+					const int taken = std::min(args, ArgumentCount(type) - filled);
+					args -= taken;
+					filled += taken;
+					if (filled == ArgumentCount(type)) {
+						param++;
+						filled = 0;
+					}
 				}
 			}
 			return cursor;

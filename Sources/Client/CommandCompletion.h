@@ -45,8 +45,11 @@ namespace spades {
 
 		/** The aim token that fills a param of this type, or null when it has none. */
 		const char* AimToken(CommandParamType);
+		/** How many space-separated arguments a param of this type takes. */
+		int ArgumentCount(CommandParamType);
 
 		struct CommandParam {
+			/** A reserved type is read as `Text`. */
 			CommandParamType type = CommandParamType::Text;
 			/** The command runs without it. */
 			bool optional = false;
@@ -58,8 +61,6 @@ namespace spades {
 			/** Only for `Choice`. */
 			std::vector<std::string> choices;
 
-			/** How many space-separated arguments it takes. */
-			int ArgumentCount() const;
 			/** As a hint shows it: `<name>`, or `[name]` when optional. */
 			std::string Label() const;
 		};
