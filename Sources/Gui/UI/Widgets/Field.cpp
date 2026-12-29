@@ -51,21 +51,16 @@ namespace spades {
 					return std::min(len, GetByteIndexForString(s, 1, i));
 				}
 
-				int PrevChar(const std::string& s, int i) {
-					i = std::min(i, static_cast<int>(s.size()));
-					if (i <= 0)
-						return 0;
-					i--;
-					while (i > 0 && IsContinuationByte(s[i]))
-						i--;
-					return i;
-				}
-
 				/** `i` moved back to the start of the character of `s` it falls in. */
 				int CharStart(const std::string& s, int i) {
 					while (i > 0 && i < static_cast<int>(s.size()) && IsContinuationByte(s[i]))
 						i--;
 					return i;
+				}
+
+				int PrevChar(const std::string& s, int i) {
+					i = std::min(i, static_cast<int>(s.size()));
+					return i <= 0 ? 0 : CharStart(s, i - 1);
 				}
 
 				/**
@@ -75,6 +70,21 @@ namespace spades {
 				void Mask(std::string& s, int from) {
 					if (from >= 0 && from < static_cast<int>(s.size()))
 						std::fill(s.begin() + from, s.end(), '*');
+				}
+
+				/**
+				 * Where a mask that started at `maskStart` starts once a composition of
+				 * `compositionSize` bytes stands in place of the selection: what is
+				 * masked behind them moves along, and a composition inside the masked
+				 * part is masked too.
+				 */
+				int MaskStartAroundComposition(int maskStart, int selStart, int selEnd,
+				                               int compositionSize) {
+					if (selStart < maskStart)
+						maskStart = std::max(selStart, maskStart - (selEnd - selStart));
+					if (selStart < maskStart)
+						maskStart += compositionSize;
+					return maskStart;
 				}
 			} // namespace
 
@@ -194,19 +204,17 @@ namespace spades {
 				return true;
 			}
 
-			const std::string& FieldBase::GetShownText() const {
-				if (maskFrom < 0)
-					return text;
-				shownText = text;
-				Mask(shownText, maskFrom);
-				return shownText;
+			std::string FieldBase::GetShownText() const {
+				std::string shown = text;
+				Mask(shown, maskFrom);
+				return shown;
 			}
 
 			AABB2 FieldBase::GetTextInputRect() const {
 				client::IFont* font = GetFont();
 				if (!font)
 					return AABB2();
-				const std::string& shown = GetShownText();
+				const std::string shown = GetShownText();
 				Vector2 textPos = textOrigin;
 				Vector2 siz = size;
 				float width;
@@ -230,7 +238,7 @@ namespace spades {
 				client::IFont* font = GetFont();
 				if (!font)
 					return 0;
-				const std::string& shown = GetShownText();
+				const std::string shown = GetShownText();
 				int len = static_cast<int>(shown.size());
 				int scroll = std::min(scrollIndex, len);
 
@@ -511,9 +519,7 @@ namespace spades {
 				caret = Clamp(caret, 0, len);
 				float avail = GetVisibleTextWidth();
 
-				int scroll = Clamp(scrollIndex, 0, len);
-				while (scroll > 0 && scroll < len && IsContinuationByte(s[scroll]))
-					scroll--;
+				int scroll = CharStart(s, Clamp(scrollIndex, 0, len));
 
 				// Bring the caret into view...
 				if (caret < scroll)
@@ -577,14 +583,10 @@ namespace spades {
 				int markEnd = GetSelectionEnd();
 
 				if (composition.size() > 0) {
-					// The selection goes and the composition comes in its place: what
-					// is masked behind them moves along, and a composition inside the
-					// masked part is masked too.
-					if (markStart < maskStart)
-						maskStart = std::max(markStart, maskStart - (markEnd - markStart));
+					// The selection goes and the composition comes in its place.
+					maskStart = MaskStartAroundComposition(maskStart, markStart, markEnd,
+					                                       static_cast<int>(composition.size()));
 					SetSelectedText("");
-					if (GetSelectionStart() < maskStart)
-						maskStart += static_cast<int>(composition.size());
 					markStart = GetSelectionStart() + editStart;
 					markEnd = markStart + editLen;
 					displayText = text.substr(0, GetSelectionStart()) + composition +

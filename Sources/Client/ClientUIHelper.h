@@ -42,7 +42,9 @@ namespace spades {
 			ClientUIHelper(ClientUI*);
 			void ClientUIDestroyed();
 
-			/** Both return false when the line was not sent; the player was told why. */
+			/** Both return false when the line was not sent and must stay in the
+			 * composer; the player was told why. True otherwise, also when there was
+			 * nothing to send it through. */
 			bool SayGlobal(const std::string&);
 			bool SayTeam(const std::string&);
 

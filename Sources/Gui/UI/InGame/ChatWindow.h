@@ -22,7 +22,6 @@
 
 #include <functional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <Core/Math.h>
@@ -40,18 +39,34 @@ namespace spades {
 	namespace client {
 		class ClientUI;
 		class ClientUIHelper;
-		class CommandList;
 		class IFont;
 
 		/** One row of the list shown while the user types a "/" word. */
 		struct CommandFieldEntry {
 			std::string name;
 			std::string text;
-			bool isServerCommand = false;
+			/** A command or one of its arguments, not a setting. */
+			bool isCommand = false;
 		};
 
-		/** In place of the index of an entry, when there is none. */
-		constexpr size_t kNoCommandFieldEntry = static_cast<size_t>(-1);
+		/** What a line gives to list and to complete. */
+		struct CommandFieldProposals {
+			std::vector<CommandFieldEntry> entries;
+			/** How many characters of each name are typed. */
+			size_t prefixLength = 0;
+			/** Whether there is a list to show, be it an empty one. */
+			bool active = false;
+			/** Whether Tab can put the name of an entry in place of the word being typed. */
+			bool completable = false;
+			/** Byte index at which that word starts. */
+			size_t wordStart = 0;
+			/** It is an argument of a listed command, not the name after the "/". */
+			bool argument = false;
+			/** Byte index from which the line gives a secret, or -1. */
+			int secretStart = -1;
+			/** The entry Tab last put in the field, or -1. */
+			int picked = -1;
+		};
 
 		/** Shows the settings and server commands that match what the user typed after "/". */
 		class CommandFieldConfigValueView : public gui::ui::UIElement {
@@ -65,10 +80,8 @@ namespace spades {
 				float headW = 0.0F;
 			};
 
-			std::vector<CommandFieldEntry> entries;
-			size_t prefixLength;
+			CommandFieldProposals proposals;
 			bool fillBounds;
-			size_t picked;
 
 			// The layout is measured on the first frame and reused by every later one.
 			bool laidOut = false;
@@ -83,39 +96,18 @@ namespace spades {
 
 		public:
 			/**
-			 * `prefixLength` is how many characters of each name the user already typed,
-			 * and `picked` the entry Tab last put in the field, if any.
 			 * With `fillBounds` the rows fill the bounds of the element (it replaces the chat
 			* history), otherwise a framed list is drawn above the element, as wide as its
 			* content and no wider than the element: a longer value continues on more rows.
 			 */
-			CommandFieldConfigValueView(gui::ui::UIManager* manager,
-			                            std::vector<CommandFieldEntry> entries, size_t prefixLength,
-			                            bool fillBounds, size_t picked = kNoCommandFieldEntry);
+			CommandFieldConfigValueView(gui::ui::UIManager* manager, CommandFieldProposals proposals,
+			                            bool fillBounds);
 			void Render() override;
 		};
 
 		/** Chat input field with "/cvar" and server command completion and value preview. */
 		class CommandField : public gui::ui::FieldWithHistory {
 			Handle<CommandFieldConfigValueView> valueView;
-
-			/** What a line gives to list and to complete. */
-			struct Proposals {
-				std::vector<CommandFieldEntry> entries;
-				/** How many characters of each name are typed. */
-				size_t prefixLength = 0;
-				/** Whether there is a list to show, be it an empty one. */
-				bool active = false;
-				/** Whether Tab can put the name of an entry in place of the word being typed. */
-				bool completable = false;
-				/** Byte index at which that word starts. */
-				size_t wordStart = 0;
-				/** It is an argument of a listed command, not the name after the "/". */
-				bool argument = false;
-				/** Byte index from which the line gives a secret, or -1. */
-				int secretStart = -1;
-			};
-			Proposals FindProposals(const std::string& text) const;
 
 			// Tab walks through the proposals. Any other edit ends the walk.
 			struct Cycle {
@@ -139,10 +131,8 @@ namespace spades {
 			bool CanRemember() const override { return maskFrom < 0; }
 
 		public:
-			/** The commands the server listed, when the owner knows of any. */
-			std::function<const CommandList*()> serverCommands;
-			/** The players in the game, as id and name, for a player argument. */
-			std::function<std::vector<std::pair<int, std::string>>()> players;
+			/** Gives the commands the server listed and the players in the game. Weak. */
+			ClientUIHelper* helper = nullptr;
 
 			/** Whether Tab would complete the word being typed. */
 			bool CanComplete() const { return canComplete; }
@@ -152,12 +142,9 @@ namespace spades {
 
 			/**
 			 * When set, the owner shows the list of matching entries instead of the field
-			 * showing its own floating one. `picked` is the entry Tab last put in the field,
-			 * if any, and `active` is false when nothing is to be listed.
+			 * showing its own floating one.
 			 */
-			std::function<void(const std::vector<CommandFieldEntry>& entries, size_t prefixLength,
-			                   size_t picked, bool active)>
-				configListChanged;
+			std::function<void(const CommandFieldProposals&)> configListChanged;
 
 			CommandField(gui::ui::UIManager* manager,
 						 std::vector<gui::ui::CommandHistoryItem>* history);
@@ -231,8 +218,7 @@ namespace spades {
 			void OnCancel(gui::ui::UIElement& sender);
 			bool CheckAndSetConfigVariable();
 			void OnSay(gui::ui::UIElement& sender);
-			void OnConfigListChanged(const std::vector<CommandFieldEntry>& entries,
-			                         size_t prefixLength, size_t picked, bool active);
+			void OnConfigListChanged(const CommandFieldProposals&);
 			void UpdateHints();
 			void UpdateComposerLayout();
 

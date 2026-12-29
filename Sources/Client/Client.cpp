@@ -832,7 +832,6 @@ namespace spades {
 			// at as the menu opened is what the context and a slice's tokens
 			// describe.
 			pieMenuAim = ComputeAim();
-			const int targetId = pieMenuAim.playerId;
 
 			// A dead player and a spectator, staff spectating included, each have a
 			// context of their own whatever they aim at.
@@ -842,9 +841,10 @@ namespace spades {
 				context = PieContextSpectator;
 			} else if (!lp.IsAlive()) {
 				context = PieContextDead;
-			} else if (targetId >= 0) {
-				context = lp.IsTeammate(world->GetPlayer(targetId).value()) ? PieContextTeammate
-																			 : PieContextEnemy;
+			} else if (pieMenuAim.playerId >= 0) {
+				context = lp.IsTeammate(world->GetPlayer(pieMenuAim.playerId).value())
+							? PieContextTeammate
+							: PieContextEnemy;
 			}
 
 			// A context with no pies has no menu, and no other context's rings
@@ -853,7 +853,7 @@ namespace spades {
 			if (pies.empty())
 				return false;
 
-			pieMenuView->Open(std::move(pies), context, targetId);
+			pieMenuView->Open(std::move(pies), context);
 			return true;
 		}
 
@@ -896,7 +896,7 @@ namespace spades {
 			return world->GetLocalPlayerIndex();
 		}
 
-		void Client::CommitPieSlice(const PieSlice& slice, int targetPlayerId) {
+		void Client::CommitPieSlice(const PieSlice& slice) {
 			SPADES_MARK_FUNCTION();
 
 			if (!net || !world)
@@ -907,8 +907,7 @@ namespace spades {
 			// its leading /, on either channel.
 			if (slice.IsBlank())
 				return;
-			net->SendChatUTF8(ExpandPieText(slice.text, targetPlayerId, pieMenuAim),
-							  slice.global);
+			net->SendChatUTF8(ExpandPieText(slice.text, pieMenuAim), slice.global);
 		}
 
 		void Client::RunFrame(float dt) {

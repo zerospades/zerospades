@@ -655,9 +655,9 @@ namespace spades {
 			bool OpenPieMenu();
 			/** What the drawn camera looks at now. */
 			PieAim ComputeAim();
-			/** Sends what a chosen slice sends. `targetPlayerId` is the player aimed
-			 * at when the menu opened, or `-1`. */
-			void CommitPieSlice(const PieSlice&, int targetPlayerId);
+			/** Sends what a chosen slice sends, about what was aimed at when the
+			 * menu opened. */
+			void CommitPieSlice(const PieSlice&);
 			/** Whether the menu would open on the spectator context. */
 			bool IsSpectatingForPieMenu();
 			/** The player the drawn camera looks out of, whom a ray from it must not
@@ -879,7 +879,8 @@ namespace spades {
 			/**
 			 * Sends a chat line the player typed, with its aim tokens replaced.
 			 * Returns false, having told the player why, when a token stands for
-			 * nothing: the line was not sent.
+			 * nothing: the line was not sent and must stay in the composer. True
+			 * otherwise.
 			 */
 			bool SendTypedChat(const std::string& text, bool global);
 

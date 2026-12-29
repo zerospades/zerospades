@@ -75,14 +75,12 @@ namespace spades {
 						inQuote = !inQuote;
 					}
 				}
-				if (inWord) {
-					word.end = text.size();
-					words.push_back(word);
-				} else {
+				if (!inWord) {
 					word = Word();
-					word.start = word.end = text.size();
-					words.push_back(word);
+					word.start = text.size();
 				}
+				word.end = text.size();
+				words.push_back(word);
 				return words;
 			}
 
@@ -91,20 +89,19 @@ namespace spades {
 														 CommandParamType::Point,
 														 CommandParamType::Ray};
 
+			/** The type whose aim token a word is, or null for any other word. */
+			const CommandParamType* AimedType(const std::string& word) {
+				for (const CommandParamType& type : kAimedTypes)
+					if (word == AimToken(type))
+						return &type;
+				return nullptr;
+			}
+
 			/** How many arguments a word stands for: an aim token for as many as it
 			 * expands to, any other word for itself. */
 			int ArgumentsIn(const std::string& word) {
-				for (CommandParamType type : kAimedTypes)
-					if (word == AimToken(type))
-						return ArgumentCount(type);
-				return 1;
-			}
-
-			bool IsAimToken(const std::string& word) {
-				for (CommandParamType type : kAimedTypes)
-					if (word == AimToken(type))
-						return true;
-				return false;
+				const CommandParamType* type = AimedType(word);
+				return type ? ArgumentCount(*type) : 1;
 			}
 
 			bool HasName(const ServerCommand& cmd, const std::string& name) {
@@ -302,7 +299,8 @@ namespace spades {
 				if (!p)
 					continue;
 
-				// The arguments of the word go to the params in turn.
+				// The arguments of the word fill the current param and spill into
+				// the next ones.
 				int args = ArgumentsIn(text.substr(w.start, w.end - w.start));
 				while (args > 0 && param < cmd->params.size()) {
 					const CommandParamType type = cmd->params[param].type;
@@ -339,10 +337,10 @@ namespace spades {
 				if (w.quoted)
 					continue;
 				std::string word = line.substr(w.start, w.end - w.start);
-				if (!IsAimToken(word))
+				if (!AimedType(word))
 					continue;
 
-				std::string value = ExpandPieText(word, aim.playerId, aim);
+				std::string value = ExpandPieText(word, aim);
 				if (value.empty())
 					return {{}, word};
 				result.append(line, copied, w.start - copied);

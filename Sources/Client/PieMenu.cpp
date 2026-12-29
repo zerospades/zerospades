@@ -168,8 +168,7 @@ namespace spades {
 			}
 		} // namespace
 
-		std::string ExpandPieText(const std::string& text, int targetPlayerId,
-								  const PieAim& aim) {
+		std::string ExpandPieText(const std::string& text, const PieAim& aim) {
 			std::string out;
 			out.reserve(text.size());
 
@@ -181,8 +180,8 @@ namespace spades {
 
 				char token = text[i + 1];
 				if (token == 'p') {
-					if (targetPlayerId >= 0)
-						out += "#" + std::to_string(targetPlayerId);
+					if (aim.playerId >= 0)
+						out += "#" + std::to_string(aim.playerId);
 				} else if (token == 'b') {
 					if (aim.block)
 						out += std::to_string(aim.block->x) + " " + std::to_string(aim.block->y) +

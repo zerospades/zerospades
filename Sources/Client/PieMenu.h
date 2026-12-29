@@ -107,14 +107,13 @@ namespace spades {
 		/**
 		 * Expands a slice's Text, once and without re-scanning the result.
 		 *
-		 * `%p` becomes the target as a command's player argument, `#` and its id, or
-		 * nothing when there is no target. `%b` becomes the block aimed at, `x y z`,
-		 * or nothing. `%h` becomes the point aimed at, `x y z`, or nothing. `%r`
-		 * becomes the camera ray, `x y z dx dy dz`. `%%` becomes
-		 * `%`. Any other `%` is left as it is.
+		 * `%p` becomes the target, `aim.playerId`, as a command's player argument,
+		 * `#` and its id, or nothing when there is no target. `%b` becomes the block
+		 * aimed at, `x y z`, or nothing. `%h` becomes the point aimed at, `x y z`, or
+		 * nothing. `%r` becomes the camera ray, `x y z dx dy dz`. `%%` becomes `%`.
+		 * Any other `%` is left as it is.
 		 */
-		std::string ExpandPieText(const std::string& text, int targetPlayerId,
-								  const PieAim& aim);
+		std::string ExpandPieText(const std::string& text, const PieAim& aim);
 
 		/**
 		 * Reads a Menu sub packet, from just after its sub packet id to the end of

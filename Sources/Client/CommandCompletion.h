@@ -133,8 +133,8 @@ namespace spades {
 
 		struct ExpandedCommandLine {
 			std::string line;
-			/** A token that stands for nothing because nothing is aimed at. When
-			 * there is one, the line is not to be sent. */
+			/** A token that stands for nothing because nothing is aimed at. When it
+			 * is not empty, the line was not expanded and must not be sent. */
 			std::string emptyToken;
 		};
 

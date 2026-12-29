@@ -76,7 +76,9 @@ namespace spades {
 			Client* client;
 			std::string ignoreInput;
 
-			/** Returns false when the line was not sent; the player was told why. */
+			/** Returns false when the line was not sent and must stay in the composer;
+			 * the player was told why. True otherwise, also when there is no client
+			 * to send it through. */
 			bool SendChat(const std::string&, bool isGlobal);
 
 			/** Rebuilds the in-game screens after the screen extent changed. */

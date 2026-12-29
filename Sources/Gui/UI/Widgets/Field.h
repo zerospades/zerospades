@@ -63,8 +63,7 @@ namespace spades {
 				float leadingOffset = 0.0F;
 
 				/** The text as it is drawn: masked from `maskFrom` on. */
-				const std::string& GetShownText() const;
-				mutable std::string shownText; // holds it while there is a mask
+				std::string GetShownText() const;
 				float MeasureRange(const std::string& s, int from, int to) const;
 				float GetVisibleTextWidth() const;
 				// Adjusts `scrollIndex` so `caret` is visible and free space at the
@@ -133,7 +132,8 @@ namespace spades {
 
 				/**
 				 * Byte index from which the text is drawn as `*`, one per byte, for a
-				 * secret; -1 draws all of it. Only the drawing changes.
+				 * secret; -1 draws all of it. Rows and mouse hits follow what is drawn;
+				 * the text itself, as it is read, sent and copied, does not change.
 				 */
 				int maskFrom = -1;
 
