@@ -66,6 +66,14 @@ namespace spades {
 
 			std::vector<MenuItem> items;
 
+			/** The teams on offer, as the items were built for. Up to two share one
+			 * column with the spectators, as ever; more take two, and pages past
+			 * what those hold. */
+			int numTeams = 2;
+			int teamColumns = 1;
+			int teamsPerPage = 2;
+			int teamPage = 0;
+
 			struct CachedLayout {
 				float screenWidth = 0.0F;
 				float screenHeight = 0.0F;
@@ -84,6 +92,11 @@ namespace spades {
 				bool isValid = false;
 			} cachedLayout;
 
+			void BuildItems();
+			int GetNumTeamPages() const { return (numTeams + teamsPerPage - 1) / teamsPerPage; }
+			/** The rect of the `cell`th place of the team column, counted down its
+			 * first column and then its second. */
+			AABB2 GetTeamCellRect(int cell) const;
 			void RecalculateLayout();
 			void RecalculateItemRects();
 			/** Recomputes layout and rects if the screen extent moved since last time. */
@@ -92,7 +105,7 @@ namespace spades {
 			void UpdateHover();
 			void DrawPlayerPreview();
 			int MenuButtonAt(const Vector2& p) const;
-			void HandleMenuItemSelection(MenuItemType type);
+			void HandleMenuItemSelection(const MenuItem& item);
 		};
 	} // namespace gui
 } // namespace spades

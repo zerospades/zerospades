@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <Core/Math.h>
 
 namespace spades {
@@ -44,7 +46,11 @@ namespace spades {
 			int GetCaptureLimit() const;
 			int GetTeamScore(int) const;
 			Vector4 GetTeamColor(int);
-			void DrawPlayers(int team, float left, float top, float width, float height);
+			std::string GetTeamScoreText(int) const;
+			void DrawPlayers(int team, float left, float top, float width, float height,
+							 bool compact = false);
+			void DrawTeams(float left, float top, float width, float barHeight,
+						   float playersHeight);
 			void DrawSpectators(float centerX, float top, float maxWidth) const;
 
 		public:

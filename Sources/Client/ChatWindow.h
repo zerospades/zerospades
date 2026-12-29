@@ -42,6 +42,9 @@ namespace spades {
 		static const char MsgColorYellow = 8;
 		static const char MsgImage = 9;
 		static const char MsgColorMax = MsgImage;
+		/** Followed by one byte, a team id plus one: the colour of that team. Apart
+		 * from the codes up to `MsgColorMax`, which leave the line feed alone. */
+		static const char MsgColorTeam = 14;
 		static const char MsgColorFriendlyFire = MsgColorRed;
 		static const char MsgColorSysInfo = MsgColorYellow;
 

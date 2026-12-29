@@ -40,6 +40,7 @@
 #include "TCGameMode.h"
 #include "PieMenu.h"
 #include "Teamplay.h"
+#include "TeamsAndScores.h"
 #include "Weapon.h"
 #include "World.h"
 #include <Core/CP437.h>
@@ -458,6 +459,7 @@ namespace spades {
 
 						if (type != PacketTypeMapStart)
 							SPRaise("Unexpected packet: %d", type);
+						RecordTeamsAndScoresMapStart();
 
 						auto mapSize = reader.ReadInt();
 						SPLog("Map size advertised by the server: %lu", (unsigned long)mapSize);
@@ -615,6 +617,7 @@ namespace spades {
 				case ExtensionTypePieMenu: return "Pie Menu";
 				case ExtensionTypeFlashlight: return "Flashlight";
 				case ExtensionTypeDaytimeWeather: return "Daytime and Weather";
+				case ExtensionTypeTeamsAndScores: return "Teams and Scores";
 				case ExtensionTypePlayerLimit: return "Player Limit";
 				case ExtensionTypeMessageTypes: return "Message Types";
 				case ExtensionTypeKickReason: return "Kick Reason";
@@ -704,6 +707,12 @@ namespace spades {
 					// A Sky needs no world and applies on arrival, whatever the stage.
 					HandleDaytimeWeatherPacket(r);
 					return true;
+				case PacketTypeTeamsAndScores:
+					// Teams and scores belong to a map, and Map Start drops them: one
+					// that comes before the first map says nothing. The Connecting
+					// stage rejects anything but MapStart, so it is dropped here;
+					// later, it waits for the world like the rest.
+					return status == NetClientStatusConnecting;
 				case PacketTypeVersionGet: {
 					if (r.GetNumRemainingBytes() > 0) {
 						// Enhanced variant
@@ -770,6 +779,10 @@ namespace spades {
 			}
 
 			SendSupportedExtensions();
+
+			// Teams and Scores may be negotiated with the game under way.
+			if (GetWorld())
+				GetWorld()->SetTeamsAndScores(HasExtension(ExtensionTypeTeamsAndScores));
 		}
 
 		void NetClient::HandleTeamplayPacket(spades::client::NetPacketReader& r) {
@@ -956,6 +969,20 @@ namespace spades {
 				ReleasePacketsAwaitingSky();
 		}
 
+		void NetClient::HandleTeamsAndScoresPacket(spades::client::NetPacketReader& r) {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypeTeamsAndScores)) {
+				SPLog("Ignoring a Teams and Scores packet from a server that did not "
+				      "negotiate the extension");
+				return;
+			}
+			if (!GetWorld())
+				return;
+
+			ApplyTeamsAndScoresPacket(r, GetWorld().value());
+		}
+
 		void NetClient::HandleGamePacket(spades::client::NetPacketReader& r) {
 			SPADES_MARK_FUNCTION();
 
@@ -964,6 +991,7 @@ namespace spades {
 				case PacketTypePieMenu: HandlePieMenuPacket(r); break;
 				case PacketTypeDamageMarker: HandleDamageMarkerPacket(r); break;
 				case PacketTypeFlashlight: HandleFlashlightPacket(r); break;
+				case PacketTypeTeamsAndScores: HandleTeamsAndScoresPacket(r); break;
 				case PacketTypePositionData: {
 					Player& p = GetLocalPlayer();
 					if (r.GetLength() != 13) {
@@ -1096,7 +1124,8 @@ namespace spades {
 						int tool = r.ReadByte();
 						int score = r.ReadInt();
 						IntVector3 color = r.ReadIntColor(); // block color
-						std::string name = StripNewlines(TrimSpaces(r.ReadRemainingString()));
+						std::string name =
+						  StripControlChars(StripNewlines(TrimSpaces(r.ReadRemainingString())));
 						WeaponType wType = GetWeaponType(weapon);
 
 						auto p = stmp::make_unique<Player>(*GetWorld(), pId, wType, team);
@@ -1115,7 +1144,8 @@ namespace spades {
 						// set name and score
 						auto& pers = GetWorld()->GetPlayerPersistent(pId);
 						pers.name = name;
-						pers.score = score;
+						if (!GetWorld()->HasTeamsAndScores())
+							pers.score = score;
 
 						savedPlayerTeam[pId] = team;
 					}
@@ -1168,7 +1198,8 @@ namespace spades {
 					int weapon = r.ReadByte();
 					int team = r.ReadByte();
 					Vector3 pos = r.ReadVector3();
-					std::string name = StripNewlines(TrimSpaces(r.ReadRemainingString()));
+					std::string name =
+					  StripControlChars(StripNewlines(TrimSpaces(r.ReadRemainingString())));
 
 					if (pId < 0 || pId >= properties->GetMaxNumPlayerSlots()) {
 						SPLog("Ignoring invalid player ID %d (pyspades bug?: %s)", pId, name.c_str());
@@ -1208,7 +1239,9 @@ namespace spades {
 					}
 
 					if (savedPlayerTeam[pId] != team) {
-						client->PlayerJoinedTeam(pRef);
+						// A player always sees their own join, unlisted team or not.
+						if (pRef.IsLocalPlayer() || !GetWorld()->IsTeamUnlisted(team))
+							client->PlayerJoinedTeam(pRef);
 						savedPlayerTeam[pId] = team;
 					}
 
@@ -1290,12 +1323,12 @@ namespace spades {
 						teamNames[0] = r.ReadString(10);
 						teamNames[1] = r.ReadString(10);
 
-						World::Team& t1 = GetWorld()->GetTeam(0);
-						World::Team& t2 = GetWorld()->GetTeam(1);
-						t1.color = teamColors[0];
-						t2.color = teamColors[1];
-						t1.name = teamNames[0];
-						t2.name = teamNames[1];
+						// The teams of a Teams packet, which came first, keep theirs.
+						for (int t = GetWorld()->GetNumTeamEntries(); t < 2; t++) {
+							World::Team& team = GetWorld()->GetTeam(t);
+							team.color = teamColors[t];
+							team.name = teamNames[t];
+						}
 
 						GetWorld()->SetFogColor(fogColor);
 						GetWorld()->SetLocalPlayerIndex(pId);
@@ -1384,7 +1417,7 @@ namespace spades {
 					victim.SetFlashlightOn(false);
 					Player& killer = GetPlayer(killerId);
 					victim.KilledBy(type, killer, respawnTime);
-					if (killerId != victimId)
+					if (killerId != victimId && !GetWorld()->HasTeamsAndScores())
 						GetWorld()->GetPlayerPersistent(killerId).score++;
 				} break;
 				case PacketTypeChatMessage: {
@@ -1403,7 +1436,9 @@ namespace spades {
 					} else if (type == ChatTypeAll || type == ChatTypeTeam) {
 						stmp::optional<Player&> p = GetPlayerOrNull(playerId);
 						if (p) {
-							client->PlayerSentChatMessage(*p, (type == ChatTypeAll), msg);
+							// What a player typed carries none of the chat window's codes.
+							client->PlayerSentChatMessage(*p, (type == ChatTypeAll),
+														  StripControlChars(msg));
 						} else {
 							client->ServerSentMessage((type == ChatTypeTeam), msg);
 						}
@@ -1423,6 +1458,7 @@ namespace spades {
 						SendMapCached();
 
 					client->SetWorld(NULL);
+					RecordTeamsAndScoresMapStart();
 
 					auto mapSize = r.ReadInt();
 					SPLog("Map size advertised by the server: %lu", (unsigned long)mapSize);
@@ -1528,14 +1564,22 @@ namespace spades {
 					int pId = r.ReadByte();
 					Player& p = GetPlayer(pId);
 					int teamId = p.GetTeamId();
+					if (!CTFGameMode::HasTeam(teamId)) {
+						SPLog("Ignoring PacketTypeIntelCapture for a player on team %d", teamId);
+						break;
+					}
+
+					const bool serverScores = GetWorld()->HasTeamsAndScores();
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					CTFGameMode::Team& team = ctf.GetTeam(teamId);
-					team.score++;
+					if (!serverScores)
+						team.score++;
 					team.hasIntel = false;
 
 					client->PlayerCapturedIntel(p);
-					GetWorld()->GetPlayerPersistent(pId).score += 10;
+					if (!serverScores)
+						GetWorld()->GetPlayerPersistent(pId).score += 10;
 
 					bool winning = r.ReadByte() != 0;
 					if (winning) {
@@ -1555,6 +1599,10 @@ namespace spades {
 
 					int pId = r.ReadByte();
 					Player& p = GetPlayer(pId);
+					if (!CTFGameMode::HasTeam(p.GetTeamId())) {
+						SPLog("Ignoring PacketTypeIntelPickup for a player on team %d", p.GetTeamId());
+						break;
+					}
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					CTFGameMode::Team& team = ctf.GetTeam(p.GetTeamId());
@@ -1574,6 +1622,10 @@ namespace spades {
 
 					Player& p = GetPlayer(r.ReadByte());
 					int teamId = p.GetTeamId();
+					if (!CTFGameMode::HasTeam(teamId)) {
+						SPLog("Ignoring PacketTypeIntelDrop for a player on team %d", teamId);
+						break;
+					}
 
 					auto& ctf = dynamic_cast<CTFGameMode&>(mode.value());
 					ctf.GetTeam(teamId).hasIntel = false;
@@ -2093,6 +2145,7 @@ namespace spades {
 			World* w = new World(properties);
 			w->SetMap(map);
 			map->Release();
+			w->SetTeamsAndScores(HasExtension(ExtensionTypeTeamsAndScores));
 			SPLog("World initialized.");
 
 			client->SetWorld(w);
@@ -2356,8 +2409,35 @@ namespace spades {
 			WriteInitialTeamplayDemoState();
 			WriteInitialFlashlightDemoState();
 			WriteInitialDaytimeWeatherDemoState();
+			WriteInitialTeamsAndScoresDemoState();
 
 			SPLog("Initial demo state written successfully");
+		}
+
+		void NetClient::WriteInitialTeamsAndScoresDemoState() {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypeTeamsAndScores))
+				return;
+
+			World& world = GetWorld().value();
+
+			std::vector<char> teams = EncodeTeamsAndScoresTeams(world);
+			if (!teams.empty())
+				demoRecorder->RecordPacket(teams.data(), teams.size());
+
+			std::vector<char> scores = EncodeTeamsAndScoresScores(&world);
+			demoRecorder->RecordPacket(scores.data(), scores.size());
+		}
+
+		void NetClient::RecordTeamsAndScoresMapStart() {
+			if (!HasExtension(ExtensionTypeTeamsAndScores))
+				return;
+			if (!demoRecorder || !demoRecorder->IsRecording())
+				return;
+
+			std::vector<char> scores = EncodeTeamsAndScoresScores(nullptr);
+			demoRecorder->RecordPacket(scores.data(), scores.size());
 		}
 
 		void NetClient::WriteInitialDaytimeWeatherDemoState() {

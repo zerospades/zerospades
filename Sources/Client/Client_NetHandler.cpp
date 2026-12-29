@@ -104,7 +104,7 @@ namespace spades {
 			hotBarIconState = 1.0F;
 
 			// set loadout
-			limbo->SetSelectedTeam(p.GetTeamId());
+			limbo->SetSelectedTeam(p.IsSpectator() ? SPECTATOR_TEAM : p.GetTeamId());
 			limbo->SetSelectedWeapon(p.GetWeaponType());
 			inGameLimbo = false;
 			limboMenu->Close();
@@ -390,13 +390,16 @@ namespace spades {
 				}
 			}
 
-			std::string msg = _Tr("Client", "Player {0} has left",
-								  chatWindow->TeamColorMessage(p.GetName(), p.GetTeamId()));
-			if (wasDominated)
-				msg += _Tr("Client", " (ragequit)");
-			NetLog("%s", ChatWindow::StripFormatting(msg).c_str());
-			scriptedUI->RecordChatLog(msg, ConvertColorRGBA(p.GetColor()));
-			chatWindow->AddMessage(msg);
+			// A player on an unlisted team leaves as they came, unannounced.
+			if (!world->IsTeamUnlisted(p.GetTeamId())) {
+				std::string msg = _Tr("Client", "Player {0} has left",
+									  chatWindow->TeamColorMessage(p.GetName(), p.GetTeamId()));
+				if (wasDominated)
+					msg += _Tr("Client", " (ragequit)");
+				NetLog("%s", ChatWindow::StripFormatting(msg).c_str());
+				scriptedUI->RecordChatLog(msg, ConvertColorRGBA(p.GetColor()));
+				chatWindow->AddMessage(msg);
+			}
 
 			// remove player streaks from the killStreaks map
 			for (auto it = killStreaks.begin(); it != killStreaks.end();) {

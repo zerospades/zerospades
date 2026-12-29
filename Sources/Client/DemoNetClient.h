@@ -77,6 +77,10 @@ namespace spades {
 
 			stmp::optional<TimeOfDay> timeOfDay;
 
+			// Set by the first Teams and Scores packet of the recording, and given to
+			// every world built for it: the server then sets every score.
+			bool teamsAndScores = false;
+
 			stmp::optional<World&> GetWorld();
 			Player& GetPlayer(int);
 			stmp::optional<Player&> GetPlayerOrNull(int);
