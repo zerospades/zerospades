@@ -20,11 +20,9 @@
  */
 
 #include "CommandCompletion.h"
+#include "ExtensionPacketReader.h"
 
 #include <algorithm>
-
-#include <Core/CP437.h>
-#include <Core/Strings.h>
 
 namespace spades {
 	namespace client {
@@ -38,50 +36,6 @@ namespace spades {
 			bool IsSpace(char c) {
 				return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 			}
-
-			/** Walks a packet, failing rather than reading past its end. */
-			class Reader {
-				const std::string& data;
-				size_t pos = 0;
-
-			public:
-				std::string error;
-
-				explicit Reader(const std::string& d) : data(d) {}
-
-				bool AtEnd() const { return pos == data.size(); }
-
-				bool Byte(std::uint8_t& out) {
-					if (pos >= data.size()) {
-						error = "a record runs past the end of the packet";
-						return false;
-					}
-					out = static_cast<std::uint8_t>(data[pos++]);
-					return true;
-				}
-
-				/** A NUL-terminated string, Code Page 437 or UTF-8 behind a `0xff`
-				 * prefix, which comes out as UTF-8. `what` names it in an error. */
-				bool String(std::string& out, const char* what) {
-					auto end = data.find('\0', pos);
-					if (end == std::string::npos) {
-						error = Format("a {0} runs past the end of the packet", what);
-						return false;
-					}
-					std::string raw = data.substr(pos, end - pos);
-					pos = end + 1;
-					if (!raw.empty() && static_cast<unsigned char>(raw[0]) == 0xFF) {
-						out = raw.substr(1);
-						if (!IsWellFormedUTF8(out)) {
-							error = Format("a {0} is not well-formed UTF-8", what);
-							return false;
-						}
-					} else {
-						out = CP437::Decode(raw);
-					}
-					return true;
-				}
-			};
 
 			/** One word of a typed line. */
 			struct Word {
@@ -231,7 +185,7 @@ namespace spades {
 
 		stmp::optional<std::vector<ServerCommand>> ParseCommands(const std::string& data,
 																 std::string& error) {
-			Reader r(data);
+			ExtensionPacketReader r(data);
 			std::vector<ServerCommand> commands;
 
 			auto fail = [&]() -> stmp::optional<std::vector<ServerCommand>> {
@@ -260,11 +214,13 @@ namespace spades {
 					std::uint8_t type, flags;
 					if (!r.Byte(type) || !r.Byte(flags) || !r.String(p.name, "param name"))
 						return fail();
-					// A type from a later version is typed as text; reserved flags
-					// are ignored.
-					p.type = type <= static_cast<std::uint8_t>(CommandParamType::Ray)
-							   ? static_cast<CommandParamType>(type)
-							   : CommandParamType::Text;
+					// A type from a later version may be followed by anything, so
+					// nothing after it can be read. Reserved flags are ignored.
+					if (type > static_cast<std::uint8_t>(CommandParamType::Ray)) {
+						r.error = "a param has an unknown type";
+						return fail();
+					}
+					p.type = static_cast<CommandParamType>(type);
 					p.optional = (flags & kParamFlagOptional) != 0;
 					p.secret = (flags & kParamFlagSecret) != 0;
 
@@ -278,6 +234,11 @@ namespace spades {
 								return fail();
 					}
 				}
+				// An optional param may be left out, and what is typed in its place is
+				// then the secret that follows it.
+				for (size_t i = cmd.params.size(); i-- > 1;)
+					if (cmd.params[i].secret && cmd.params[i - 1].optional)
+						cmd.params[i - 1].secret = true;
 				commands.push_back(std::move(cmd));
 			}
 
@@ -286,7 +247,7 @@ namespace spades {
 
 		stmp::optional<std::vector<std::string>> ParseCommandNames(const std::string& data,
 																   std::string& error) {
-			Reader r(data);
+			ExtensionPacketReader r(data);
 			std::vector<std::string> names;
 			while (!r.AtEnd()) {
 				std::string name;
@@ -318,7 +279,7 @@ namespace spades {
 				const bool last = (i + 1 == words.size());
 				const CommandParam* p = param < cmd->params.size() ? &cmd->params[param] : nullptr;
 
-				if (p && p->secret && cursor.secretStart < 0 && w.end > w.start)
+				if (p && p->secret && cursor.secretStart < 0)
 					cursor.secretStart = static_cast<int>(w.start);
 
 				if (last) {
@@ -350,14 +311,11 @@ namespace spades {
 			return "\"" + arg + "\"";
 		}
 
-		bool ExpandCommandLine(const CommandList& list, const std::string& line,
-							   const std::function<std::string(const std::string& token)>& valueOf,
-							   std::string& out, std::string& emptyToken) {
+		ExpandedCommandLine ExpandCommandLine(const CommandList& list, const std::string& line,
+											  const PieAim& aim) {
 			std::vector<Word> words = SplitWords(line);
-			if (!CommandOf(list, line, words)) {
-				out = line;
-				return true;
-			}
+			if (!CommandOf(list, line, words))
+				return {line, {}};
 
 			std::string result;
 			size_t copied = 0;
@@ -369,18 +327,15 @@ namespace spades {
 				if (!IsAimToken(word))
 					continue;
 
-				std::string value = valueOf(word);
-				if (value.empty()) {
-					emptyToken = word;
-					return false;
-				}
+				std::string value = ExpandPieText(word, aim.playerId, aim);
+				if (value.empty())
+					return {{}, word};
 				result.append(line, copied, w.start - copied);
 				result += value;
 				copied = w.end;
 			}
 			result.append(line, copied, std::string::npos);
-			out = std::move(result);
-			return true;
+			return {result, {}};
 		}
 	} // namespace client
 } // namespace spades

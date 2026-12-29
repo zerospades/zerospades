@@ -22,11 +22,10 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <vector>
 
-#include <Core/TMPUtils.h>
+#include "PieMenu.h"
 
 // The chat commands a server says it accepts, in the shape the *Command Completion*
 // protocol extension (extension id 0x38, packet id 0x78) puts on the wire. They only
@@ -48,11 +47,11 @@ namespace spades {
 		const char* AimToken(CommandParamType);
 
 		struct CommandParam {
-			/** An unknown type is read as `Text`. */
 			CommandParamType type = CommandParamType::Text;
 			/** The command runs without it. */
 			bool optional = false;
-			/** Masked while typed and kept out of the history. */
+			/** Masked while typed and kept out of the history. So is an optional
+			 * param right before a secret one, which may be typed in its place. */
 			bool secret = false;
 			/** What a hint calls it. */
 			std::string name;
@@ -120,7 +119,8 @@ namespace spades {
 			size_t wordStart = 0;
 			/** The last word as typed so far; empty after a space. */
 			std::string word;
-			/** Byte index of the first word given to a secret param, or `-1`. */
+			/** Byte index of the first word given to a secret param, typed yet or
+			 * not, or `-1`. */
 			int secretStart = -1;
 		};
 
@@ -130,17 +130,19 @@ namespace spades {
 		/** An argument the client inserts: in double quotes when it holds whitespace. */
 		std::string QuoteCommandArgument(const std::string&);
 
+		struct ExpandedCommandLine {
+			std::string line;
+			/** A token that stands for nothing because nothing is aimed at. When
+			 * there is one, the line is not to be sent. */
+			std::string emptyToken;
+		};
+
 		/**
 		 * Replaces the aim tokens of a line: `%p`, `%b`, `%h` and `%r`, each only as
 		 * a whole word outside double quotes, in a line whose first word is a listed
-		 * command's name. Any other line comes out as it went in. `valueOf` gives
-		 * what a token stands for, and is only asked when the line holds one.
-		 *
-		 * Returns false, with the token in `emptyToken`, when one stands for nothing
-		 * because nothing is aimed at: the line is then not to be sent.
+		 * command's name. Any other line comes out as it went in.
 		 */
-		bool ExpandCommandLine(const CommandList&, const std::string& line,
-							   const std::function<std::string(const std::string& token)>& valueOf,
-							   std::string& out, std::string& emptyToken);
+		ExpandedCommandLine ExpandCommandLine(const CommandList&, const std::string& line,
+											  const PieAim&);
 	} // namespace client
 } // namespace spades

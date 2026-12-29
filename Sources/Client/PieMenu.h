@@ -91,8 +91,10 @@ namespace spades {
 			std::vector<Pie> PiesFor(PieContext) const;
 		};
 
-		/** Where the camera looked when the menu opened, for `%b`, `%h` and `%r`. */
+		/** What the camera looked at, for `%p`, `%b`, `%h` and `%r`. */
 		struct PieAim {
+			/** The player on the ray, in front of any block, or `-1`. */
+			int playerId = -1;
 			Vector3 origin = {0.0F, 0.0F, 0.0F};
 			/** Of length 1. */
 			Vector3 direction = {0.0F, 0.0F, 1.0F};

@@ -194,17 +194,19 @@ namespace spades {
 				return true;
 			}
 
-			std::string FieldBase::GetShownText() const {
-				std::string shown = text;
-				Mask(shown, maskFrom);
-				return shown;
+			const std::string& FieldBase::GetShownText() const {
+				if (maskFrom < 0)
+					return text;
+				shownText = text;
+				Mask(shownText, maskFrom);
+				return shownText;
 			}
 
 			AABB2 FieldBase::GetTextInputRect() const {
 				client::IFont* font = GetFont();
 				if (!font)
 					return AABB2();
-				const std::string shown = GetShownText();
+				const std::string& shown = GetShownText();
 				Vector2 textPos = textOrigin;
 				Vector2 siz = size;
 				float width;
@@ -228,7 +230,7 @@ namespace spades {
 				client::IFont* font = GetFont();
 				if (!font)
 					return 0;
-				const std::string shown = GetShownText();
+				const std::string& shown = GetShownText();
 				int len = static_cast<int>(shown.size());
 				int scroll = std::min(scrollIndex, len);
 

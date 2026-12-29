@@ -785,28 +785,23 @@ namespace spades {
 		void Client::ServerCommandsCleared() { serverCommands.Clear(); }
 
 		bool Client::SendTypedChat(const std::string& text, bool global) {
-			std::string line = text;
-			// Only a line that starts with a listed command is read at all, and only
-			// while there is a world to aim in.
-			if (!serverCommands.IsEmpty() && world && world->GetLocalPlayer()) {
-				// The aim is looked up once, for the first token met.
-				stmp::optional<PieAim> aim;
-				int targetId;
-				auto valueOf = [&](const std::string& token) {
-					if (!aim)
-						aim = ComputeAim(targetId);
-					return ExpandPieText(token, targetId, *aim);
-				};
-				std::string token;
-				if (!ExpandCommandLine(serverCommands, text, valueOf, line, token)) {
-					ShowAlert(token == AimToken(CommandParamType::Player)
-								? _Tr("Client", "{0}: you are not aiming at a player.", token)
-								: _Tr("Client", "{0}: you are not aiming at anything.", token),
-							  AlertType::Warning);
-					return false;
-				}
+			// Only a command is read at all, and only while there is a world to aim in.
+			if (text.substr(0, 1) != "/" || serverCommands.IsEmpty() || !world ||
+				!world->GetLocalPlayer()) {
+				activeNet->SendChat(text, global);
+				return true;
 			}
-			activeNet->SendChat(line, global);
+
+			ExpandedCommandLine expanded = ExpandCommandLine(serverCommands, text, ComputeAim());
+			const std::string& token = expanded.emptyToken;
+			if (!token.empty()) {
+				ShowAlert(token == AimToken(CommandParamType::Player)
+							? _Tr("Client", "{0}: you are not aiming at a player.", token)
+							: _Tr("Client", "{0}: you are not aiming at anything.", token),
+						  AlertType::Warning);
+				return false;
+			}
+			activeNet->SendChat(expanded.line, global);
 			return true;
 		}
 
@@ -836,8 +831,8 @@ namespace spades {
 			// The camera actually drawn, the free one for a spectator: what it looked
 			// at as the menu opened is what the context and a slice's tokens
 			// describe.
-			int targetId;
-			pieMenuAim = ComputeAim(targetId);
+			pieMenuAim = ComputeAim();
+			const int targetId = pieMenuAim.playerId;
 
 			// A dead player and a spectator, staff spectating included, each have a
 			// context of their own whatever they aim at.
@@ -862,7 +857,7 @@ namespace spades {
 			return true;
 		}
 
-		PieAim Client::ComputeAim(int& targetId) {
+		PieAim Client::ComputeAim() {
 			PieAim aim;
 			aim.origin = lastSceneDef.viewOrigin;
 			aim.direction = lastSceneDef.viewAxis[2].Normalize();
@@ -878,14 +873,13 @@ namespace spades {
 			// The same ray finds the player, met only in front of that block. The
 			// weapon ray stops at the fog, so the block it is compared with is the
 			// one found above.
-			targetId = -1;
 			World::WeaponRayCastResult shot =
 			  world->WeaponRayCast(aim.origin, aim.direction, ViewExcludedPlayerId());
 			if (shot.hit && shot.playerId &&
 				(!aim.point || (shot.hitPos - aim.origin).GetSquaredLength() <
 								 (*aim.point - aim.origin).GetSquaredLength())) {
 				aim.point = shot.hitPos;
-				targetId = *shot.playerId;
+				aim.playerId = *shot.playerId;
 			}
 			return aim;
 		}

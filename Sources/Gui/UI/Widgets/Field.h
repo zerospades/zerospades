@@ -63,7 +63,8 @@ namespace spades {
 				float leadingOffset = 0.0F;
 
 				/** The text as it is drawn: masked from `maskFrom` on. */
-				std::string GetShownText() const;
+				const std::string& GetShownText() const;
+				mutable std::string shownText; // holds it while there is a mask
 				float MeasureRange(const std::string& s, int from, int to) const;
 				float GetVisibleTextWidth() const;
 				// Adjusts `scrollIndex` so `caret` is visible and free space at the

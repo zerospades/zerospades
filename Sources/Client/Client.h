@@ -653,8 +653,8 @@ namespace spades {
 			// is resolved once, here, and then stays put for as long as the menu is up.
 			/** Returns whether the menu opened. */
 			bool OpenPieMenu();
-			/** What the drawn camera looks at now, and the player it is on, or `-1`. */
-			PieAim ComputeAim(int& targetPlayerId);
+			/** What the drawn camera looks at now. */
+			PieAim ComputeAim();
 			/** Sends what a chosen slice sends. `targetPlayerId` is the player aimed
 			 * at when the menu opened, or `-1`. */
 			void CommitPieSlice(const PieSlice&, int targetPlayerId);
