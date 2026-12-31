@@ -772,6 +772,39 @@ namespace spades {
 			serverPieMenu = std::move(menu);
 		}
 
+		void Client::ServerCommandsReceived(std::vector<ServerCommand> commands) {
+			for (ServerCommand& cmd : commands)
+				serverCommands.Add(std::move(cmd));
+		}
+
+		void Client::ServerCommandsRemoved(const std::vector<std::string>& names) {
+			for (const std::string& name : names)
+				serverCommands.Remove(name);
+		}
+
+		void Client::ServerCommandsCleared() { serverCommands.Clear(); }
+
+		bool Client::SendTypedChat(const std::string& text, bool global) {
+			// Only a command is read at all, and only while there is a world to aim in.
+			if (text.substr(0, 1) != "/" || serverCommands.IsEmpty() || !world ||
+				!world->GetLocalPlayer()) {
+				activeNet->SendChat(text, global);
+				return true;
+			}
+
+			ExpandedCommandLine expanded = ExpandCommandLine(serverCommands, text, ComputeAim());
+			const std::string& token = expanded.emptyToken;
+			if (!token.empty()) {
+				ShowAlert(token == AimToken(CommandParamType::Player)
+							? _Tr("Client", "{0}: you are not aiming at a player.", token)
+							: _Tr("Client", "{0}: you are not aiming at anything.", token),
+						  AlertType::Warning);
+				return false;
+			}
+			activeNet->SendChat(expanded.line, global);
+			return true;
+		}
+
 		bool Client::OpenPieMenu() {
 			if (!pieMenuView || !world)
 				return false;
@@ -797,30 +830,8 @@ namespace spades {
 
 			// The camera actually drawn, the free one for a spectator: what it looked
 			// at as the menu opened is what the context and a slice's tokens
-			// describe. The aim has no length limit: enough voxel steps to cross the
-			// whole map, and a server that wants a limit applies its own.
-			pieMenuAim = PieAim();
-			pieMenuAim.origin = lastSceneDef.viewOrigin;
-			pieMenuAim.direction = lastSceneDef.viewAxis[2].Normalize();
-			const auto& map = world->GetMap();
-			GameMap::RayCastResult ray = map->CastRay2(pieMenuAim.origin, pieMenuAim.direction,
-													   map->Width() + map->Height() + map->Depth());
-			if (ray.hit && !ray.startSolid) {
-				pieMenuAim.block = ray.hitBlock;
-				pieMenuAim.point = ray.hitPos;
-			}
-			// The same ray finds the player, met only in front of that block. The
-			// weapon ray stops at the fog, so the block it is compared with is the
-			// one found above.
-			int targetId = -1;
-			World::WeaponRayCastResult shot =
-			  world->WeaponRayCast(pieMenuAim.origin, pieMenuAim.direction, ViewExcludedPlayerId());
-			if (shot.hit && shot.playerId &&
-				(!pieMenuAim.point || (shot.hitPos - pieMenuAim.origin).GetSquaredLength() <
-										(*pieMenuAim.point - pieMenuAim.origin).GetSquaredLength())) {
-				pieMenuAim.point = shot.hitPos;
-				targetId = *shot.playerId;
-			}
+			// describe.
+			pieMenuAim = ComputeAim();
 
 			// A dead player and a spectator, staff spectating included, each have a
 			// context of their own whatever they aim at.
@@ -830,9 +841,10 @@ namespace spades {
 				context = PieContextSpectator;
 			} else if (!lp.IsAlive()) {
 				context = PieContextDead;
-			} else if (targetId >= 0) {
-				context = lp.IsTeammate(world->GetPlayer(targetId).value()) ? PieContextTeammate
-																			 : PieContextEnemy;
+			} else if (pieMenuAim.playerId >= 0) {
+				context = lp.IsTeammate(world->GetPlayer(pieMenuAim.playerId).value())
+							? PieContextTeammate
+							: PieContextEnemy;
 			}
 
 			// A context with no pies has no menu, and no other context's rings
@@ -841,8 +853,35 @@ namespace spades {
 			if (pies.empty())
 				return false;
 
-			pieMenuView->Open(std::move(pies), context, targetId);
+			pieMenuView->Open(std::move(pies), context);
 			return true;
+		}
+
+		PieAim Client::ComputeAim() {
+			PieAim aim;
+			aim.origin = lastSceneDef.viewOrigin;
+			aim.direction = lastSceneDef.viewAxis[2].Normalize();
+			// The aim has no length limit: enough voxel steps to cross the whole map,
+			// and a server that wants a limit applies its own.
+			const auto& map = world->GetMap();
+			GameMap::RayCastResult ray = map->CastRay2(aim.origin, aim.direction,
+													   map->Width() + map->Height() + map->Depth());
+			if (ray.hit && !ray.startSolid) {
+				aim.block = ray.hitBlock;
+				aim.point = ray.hitPos;
+			}
+			// The same ray finds the player, met only in front of that block. The
+			// weapon ray stops at the fog, so the block it is compared with is the
+			// one found above.
+			World::WeaponRayCastResult shot =
+			  world->WeaponRayCast(aim.origin, aim.direction, ViewExcludedPlayerId());
+			if (shot.hit && shot.playerId &&
+				(!aim.point || (shot.hitPos - aim.origin).GetSquaredLength() <
+								 (*aim.point - aim.origin).GetSquaredLength())) {
+				aim.point = shot.hitPos;
+				aim.playerId = *shot.playerId;
+			}
+			return aim;
 		}
 
 		bool Client::IsSpectatingForPieMenu() {
@@ -857,7 +896,7 @@ namespace spades {
 			return world->GetLocalPlayerIndex();
 		}
 
-		void Client::CommitPieSlice(const PieSlice& slice, int targetPlayerId) {
+		void Client::CommitPieSlice(const PieSlice& slice) {
 			SPADES_MARK_FUNCTION();
 
 			if (!net || !world)
@@ -868,8 +907,7 @@ namespace spades {
 			// its leading /, on either channel.
 			if (slice.IsBlank())
 				return;
-			net->SendChatUTF8(ExpandPieText(slice.text, targetPlayerId, pieMenuAim),
-							  slice.global);
+			net->SendChatUTF8(ExpandPieText(slice.text, pieMenuAim), slice.global);
 		}
 
 		void Client::RunFrame(float dt) {

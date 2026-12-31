@@ -85,6 +85,7 @@ namespace spades {
 			PacketTypePieMenu = 113,  // S2C, extension id 0x31 (`64 + extension id`)
 			PacketTypeFlashlight = 114, // S2C2P, extension id 0x32 (`64 + extension id`)
 			PacketTypeDaytimeWeather = 115, // S2C, extension id 0x33 (`64 + extension id`)
+			PacketTypeCommandCompletion = 120, // S2C, extension id 0x38 (`64 + extension id`)
 		};
 
 		/** Protocol extension ids, as negotiated through `PacketTypeExtensionInfo`. */
@@ -95,6 +96,7 @@ namespace spades {
 			ExtensionTypePieMenu = 0x31,
 			ExtensionTypeFlashlight = 0x32,
 			ExtensionTypeDaytimeWeather = 0x33,
+			ExtensionTypeCommandCompletion = 0x38,
 			ExtensionTypePlayerLimit = 192,
 			ExtensionTypeMessageTypes = 193,
 			ExtensionTypeKickReason = 194,
@@ -111,6 +113,13 @@ namespace spades {
 		/** Sub packet ids of `PacketTypePieMenu`. */
 		enum PieMenuSubPacketType : std::uint8_t {
 			PieMenuSubMenu = 0, // S2C
+		};
+
+		/** Sub packet ids of `PacketTypeCommandCompletion`. */
+		enum CommandCompletionSubPacketType : std::uint8_t {
+			CommandCompletionSubCommands = 0, // S2C
+			CommandCompletionSubRemove = 1,   // S2C
+			CommandCompletionSubClear = 2,    // S2C
 		};
 
 		/** The fixed part of each Teamplay sub packet, in bytes, counted from just after

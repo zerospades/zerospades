@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 #include "ClientCameraMode.h"
+#include "CommandCompletion.h"
 #include "DemoNetClient.h"
 #include "FlashlightBudget.h"
 #include "INetClient.h"
@@ -184,6 +185,8 @@ namespace spades {
 			 * entirely. It takes effect on the next open: the view keeps its own copy
 			 * of the rings on show, so a ring never changes under a held thumb. */
 			stmp::optional<PieMenu> serverPieMenu;
+			/** The commands the server listed, none until it does. */
+			CommandList serverCommands;
 
 			// unified cursor used by all UI overlays
 			std::unique_ptr<gui::SoftwareCursor> cursor;
@@ -650,9 +653,11 @@ namespace spades {
 			// is resolved once, here, and then stays put for as long as the menu is up.
 			/** Returns whether the menu opened. */
 			bool OpenPieMenu();
-			/** Sends what a chosen slice sends. `targetPlayerId` is the player aimed
-			 * at when the menu opened, or `-1`. */
-			void CommitPieSlice(const PieSlice&, int targetPlayerId);
+			/** What the drawn camera looks at now. */
+			PieAim ComputeAim();
+			/** Sends what a chosen slice sends, about what was aimed at when the
+			 * menu opened. */
+			void CommitPieSlice(const PieSlice&);
 			/** Whether the menu would open on the spectator context. */
 			bool IsSpectatingForPieMenu();
 			/** The player the drawn camera looks out of, whom a ray from it must not
@@ -863,6 +868,21 @@ namespace spades {
 			/** The server sent a menu, which replaces the one shown from the next
 			 * time the menu opens. One with no pies means no menu at all. */
 			void PieMenuReceived(PieMenu);
+
+			// ── Command Completion, called by the net client ───────
+			/** Each command is added, in the place of those it shares a name with. */
+			void ServerCommandsReceived(std::vector<ServerCommand>);
+			void ServerCommandsRemoved(const std::vector<std::string>& names);
+			void ServerCommandsCleared();
+
+			const CommandList& GetServerCommands() const { return serverCommands; }
+			/**
+			 * Sends a chat line the player typed, with its aim tokens replaced.
+			 * Returns false, having told the player why, when a token stands for
+			 * nothing: the line was not sent and must stay in the composer. True
+			 * otherwise.
+			 */
+			bool SendTypedChat(const std::string& text, bool global);
 
 			// ── Damage Markers, called by the net client ───────────
 			/** The server applied `amount` damage to a player the local player hit. A

@@ -402,7 +402,7 @@ namespace spades {
 			memory.theme = CurrentPie().theme;
 		}
 
-		void PieMenuView::Open(std::vector<Pie> newPies, PieContext context, int tgtId) {
+		void PieMenuView::Open(std::vector<Pie> newPies, PieContext context) {
 			SPAssert(!newPies.empty());
 
 			pages.clear();
@@ -434,7 +434,6 @@ namespace spades {
 			SPAssert(contextIndex < kContextCount);
 
 			open = true;
-			targetPlayerId = tgtId;
 			cursor = {0.0F, 0.0F};
 			selection = None;
 			openPhase = 0.0F;
@@ -447,7 +446,6 @@ namespace spades {
 			int result = selection;
 			open = false;
 			selection = None;
-			targetPlayerId = -1;
 			cursor = {0.0F, 0.0F};
 			page = 0;
 			openPhase = 0.0F;

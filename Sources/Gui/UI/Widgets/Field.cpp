@@ -51,14 +51,40 @@ namespace spades {
 					return std::min(len, GetByteIndexForString(s, 1, i));
 				}
 
-				int PrevChar(const std::string& s, int i) {
-					i = std::min(i, static_cast<int>(s.size()));
-					if (i <= 0)
-						return 0;
-					i--;
-					while (i > 0 && IsContinuationByte(s[i]))
+				/** `i` moved back to the start of the character of `s` it falls in. */
+				int CharStart(const std::string& s, int i) {
+					while (i > 0 && i < static_cast<int>(s.size()) && IsContinuationByte(s[i]))
 						i--;
 					return i;
+				}
+
+				int PrevChar(const std::string& s, int i) {
+					i = std::min(i, static_cast<int>(s.size()));
+					return i <= 0 ? 0 : CharStart(s, i - 1);
+				}
+
+				/**
+				 * Hides `s` from byte `from` on. One `*` per byte, spaces included, keeps
+				 * every index where it was and shows nothing of what stood there.
+				 */
+				void Mask(std::string& s, int from) {
+					if (from >= 0 && from < static_cast<int>(s.size()))
+						std::fill(s.begin() + from, s.end(), '*');
+				}
+
+				/**
+				 * Where a mask that started at `maskStart` starts once a composition of
+				 * `compositionSize` bytes stands in place of the selection: what is
+				 * masked behind them moves along, and a composition inside the masked
+				 * part is masked too.
+				 */
+				int MaskStartAroundComposition(int maskStart, int selStart, int selEnd,
+				                               int compositionSize) {
+					if (selStart < maskStart)
+						maskStart = std::max(selStart, maskStart - (selEnd - selStart));
+					if (selStart < maskStart)
+						maskStart += compositionSize;
+					return maskStart;
 				}
 			} // namespace
 
@@ -178,24 +204,31 @@ namespace spades {
 				return true;
 			}
 
+			std::string FieldBase::GetShownText() const {
+				std::string shown = text;
+				Mask(shown, maskFrom);
+				return shown;
+			}
+
 			AABB2 FieldBase::GetTextInputRect() const {
 				client::IFont* font = GetFont();
 				if (!font)
 					return AABB2();
+				const std::string shown = GetShownText();
 				Vector2 textPos = textOrigin;
 				Vector2 siz = size;
 				float width;
 				float fontHeight;
 				if (wrapLines) {
-					const std::vector<int>& rows = GetRowStarts(text);
+					const std::vector<int>& rows = GetRowStarts(shown);
 					size_t row = RowOfOffset(rows, cursorPosition);
 					int rowStart = rows[row];
 					textPos.y += GetRowPitch() * static_cast<float>(row);
-					width = font->Measure(text.substr(rowStart, cursorPosition - rowStart)).x;
+					width = font->Measure(shown.substr(rowStart, cursorPosition - rowStart)).x;
 					fontHeight = font->Measure("A").y;
 				} else {
-					int scroll = std::min(scrollIndex, static_cast<int>(text.size()));
-					width = leadingOffset + MeasureRange(text, scroll, cursorPosition);
+					int scroll = std::min(scrollIndex, static_cast<int>(shown.size()));
+					width = leadingOffset + MeasureRange(shown, scroll, cursorPosition);
 					fontHeight = font->Measure("A").y * textScale;
 				}
 				return AABB2(textPos.x + width, textPos.y, siz.x - textPos.x - width, fontHeight);
@@ -205,20 +238,21 @@ namespace spades {
 				client::IFont* font = GetFont();
 				if (!font)
 					return 0;
-				int len = static_cast<int>(text.size());
+				const std::string shown = GetShownText();
+				int len = static_cast<int>(shown.size());
 				int scroll = std::min(scrollIndex, len);
 
 				// Positions are measured from the first visible character.
 				x -= textOrigin.x + leadingOffset;
 				if (x < 0.0F) // left of the visible text: step back so drags scroll
-					return PrevChar(text, scroll);
+					return PrevChar(shown, scroll);
 
 				float lastWidth = 0.0F;
 				int idx = scroll;
 				while (idx < len) {
 					int lastIdx = idx;
-					idx = NextChar(text, idx);
-					float width = MeasureRange(text, scroll, idx);
+					idx = NextChar(shown, idx);
+					float width = MeasureRange(shown, scroll, idx);
 					if (width > x)
 						return x < (lastWidth + width) * 0.5F ? lastIdx : idx;
 					lastWidth = width;
@@ -231,7 +265,7 @@ namespace spades {
 				if (x < 0.0F)
 					return begin;
 				x /= textScale;
-				const std::string row = text.substr(begin, end - begin);
+				const std::string row = GetShownText().substr(begin, end - begin);
 				int len = static_cast<int>(row.size());
 				float lastWidth = 0.0F;
 				client::IFont* font = GetFont();
@@ -256,11 +290,13 @@ namespace spades {
 			}
 
 			int FieldBase::PointToCharIndex(Vector2 pt) const {
+				// A masked character is several `*` wide, and a point in it is on none
+				// of its own bytes.
 				if (!wrapLines)
-					return PointToCharIndex(pt.x);
+					return CharStart(text, PointToCharIndex(pt.x));
 
 				// pick the row under the point, then the character in that row
-				const std::vector<int>& rows = GetRowStarts(text);
+				const std::vector<int>& rows = GetRowStarts(GetShownText());
 				size_t row = 0;
 				const float pitch = GetRowPitch();
 				if (pitch > 0.0F) {
@@ -269,7 +305,7 @@ namespace spades {
 				}
 				int begin = rows[row];
 				int end = (row + 1 < rows.size()) ? rows[row + 1] : static_cast<int>(text.size());
-				return PointToCharIndex(pt.x, begin, end);
+				return CharStart(text, PointToCharIndex(pt.x, begin, end));
 			}
 
 			const std::vector<int>& FieldBase::GetRowStarts(const std::string& t) const {
@@ -297,7 +333,7 @@ namespace spades {
 			int FieldBase::GetNumTextRows() const {
 				if (!wrapLines)
 					return 1;
-				return static_cast<int>(GetRowStarts(text).size());
+				return static_cast<int>(GetRowStarts(GetShownText()).size());
 			}
 
 			int FieldBase::ClampCursorPosition(int pos) const {
@@ -483,9 +519,7 @@ namespace spades {
 				caret = Clamp(caret, 0, len);
 				float avail = GetVisibleTextWidth();
 
-				int scroll = Clamp(scrollIndex, 0, len);
-				while (scroll > 0 && scroll < len && IsContinuationByte(s[scroll]))
-					scroll--;
+				int scroll = CharStart(s, Clamp(scrollIndex, 0, len));
 
 				// Bring the caret into view...
 				if (caret < scroll)
@@ -539,6 +573,7 @@ namespace spades {
 					return;
 
 				std::string displayText = text;
+				int maskStart = maskFrom;
 
 				std::string composition = GetEditingText();
 				int editStart = GetTextEditingRangeStart();
@@ -548,12 +583,16 @@ namespace spades {
 				int markEnd = GetSelectionEnd();
 
 				if (composition.size() > 0) {
+					// The selection goes and the composition comes in its place.
+					maskStart = MaskStartAroundComposition(maskStart, markStart, markEnd,
+					                                       static_cast<int>(composition.size()));
 					SetSelectedText("");
 					markStart = GetSelectionStart() + editStart;
 					markEnd = markStart + editLen;
 					displayText = text.substr(0, GetSelectionStart()) + composition +
 					              text.substr(GetSelectionStart());
 				}
+				Mask(displayText, maskStart);
 
 				if (wrapLines)
 					RenderWrapped(displayText, composition, markStart, markEnd);

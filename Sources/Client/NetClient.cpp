@@ -39,6 +39,7 @@
 #include "Player.h"
 #include "TCGameMode.h"
 #include "PieMenu.h"
+#include "CommandCompletion.h"
 #include "Teamplay.h"
 #include "Weapon.h"
 #include "World.h"
@@ -422,11 +423,13 @@ namespace spades {
 					// recording the server response would produce a double reload.
 					// Skip Damage Markers too: they are not part of a demo, whose
 					// replay predicts its own damage numbers. Nor is the Pie Menu,
-					// which nobody opens during a replay.
+					// which nobody opens during a replay, nor the commands, which
+					// nobody types during one.
 					if (demoRecorder && demoRecorder->IsRecording()) {
 						auto data = reader.GetData();
 						bool skip = reader.GetType() == PacketTypeDamageMarker ||
-									reader.GetType() == PacketTypePieMenu;
+									reader.GetType() == PacketTypePieMenu ||
+									reader.GetType() == PacketTypeCommandCompletion;
 						if (data.size() >= 2 &&
 						    static_cast<uint8_t>(data[0]) == PacketTypeWeaponReload) {
 							auto localPlayer = GetLocalPlayerOrNull();
@@ -615,6 +618,7 @@ namespace spades {
 				case ExtensionTypePieMenu: return "Pie Menu";
 				case ExtensionTypeFlashlight: return "Flashlight";
 				case ExtensionTypeDaytimeWeather: return "Daytime and Weather";
+				case ExtensionTypeCommandCompletion: return "Command Completion";
 				case ExtensionTypePlayerLimit: return "Player Limit";
 				case ExtensionTypeMessageTypes: return "Message Types";
 				case ExtensionTypeKickReason: return "Kick Reason";
@@ -692,6 +696,13 @@ namespace spades {
 					if (status == NetClientStatusConnected)
 						return false;
 					HandlePieMenuPacket(r);
+					return true;
+				case PacketTypeCommandCompletion:
+					// The commands belong to the connection too, and a map change
+					// does not clear them.
+					if (status == NetClientStatusConnected)
+						return false;
+					HandleCommandCompletionPacket(r);
 					return true;
 				case PacketTypeFlashlight:
 					// The Connecting stage rejects anything but MapStart, so a Flashlight
@@ -911,6 +922,44 @@ namespace spades {
 			client->PieMenuReceived(std::move(*menu));
 		}
 
+		void NetClient::HandleCommandCompletionPacket(spades::client::NetPacketReader& r) {
+			SPADES_MARK_FUNCTION();
+
+			if (!HasExtension(ExtensionTypeCommandCompletion)) {
+				SPLog("Ignoring a Command Completion packet from a server that did not "
+					  "negotiate the extension");
+				return;
+			}
+
+			if (r.GetNumRemainingBytes() < 1) {
+				SPLog("Ignoring a truncated Command Completion packet");
+				return;
+			}
+
+			// A malformed packet changes nothing, and costs the connection nothing.
+			std::string error;
+			switch (r.ReadByte()) {
+				case CommandCompletionSubCommands: {
+					auto commands = ParseCommands(r.ReadRemainingData(), error);
+					if (!commands) {
+						SPLog("Refused a Command Completion Commands packet: %s", error.c_str());
+						return;
+					}
+					client->ServerCommandsReceived(std::move(*commands));
+				} break;
+				case CommandCompletionSubRemove: {
+					auto names = ParseCommandNames(r.ReadRemainingData(), error);
+					if (!names) {
+						SPLog("Refused a Command Completion Remove packet: %s", error.c_str());
+						return;
+					}
+					client->ServerCommandsRemoved(*names);
+				} break;
+				case CommandCompletionSubClear: client->ServerCommandsCleared(); break;
+				default: SPLog("Ignoring an unknown Command Completion sub packet"); break;
+			}
+		}
+
 		void NetClient::HandleDamageMarkerPacket(spades::client::NetPacketReader& r) {
 			SPADES_MARK_FUNCTION();
 
@@ -962,6 +1011,7 @@ namespace spades {
 			switch (r.GetType()) {
 				case PacketTypeTeamplay: HandleTeamplayPacket(r); break;
 				case PacketTypePieMenu: HandlePieMenuPacket(r); break;
+				case PacketTypeCommandCompletion: HandleCommandCompletionPacket(r); break;
 				case PacketTypeDamageMarker: HandleDamageMarkerPacket(r); break;
 				case PacketTypeFlashlight: HandleFlashlightPacket(r); break;
 				case PacketTypePositionData: {

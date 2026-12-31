@@ -20,12 +20,12 @@
  */
 
 #include "PieMenu.h"
+#include "ExtensionPacketReader.h"
 
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
 
-#include <Core/CP437.h>
 #include <Core/Math.h>
 #include <Core/Strings.h>
 
@@ -125,53 +125,6 @@ namespace spades {
 			  PieContextDead | PieContextSky;
 			constexpr std::uint8_t kSliceFlagGlobal = 1 << 0;
 
-			/** Walks the packet, failing rather than reading past its end. */
-			class MenuReader {
-				const std::string& data;
-				size_t pos = 0;
-
-			public:
-				std::string error;
-
-				explicit MenuReader(const std::string& d) : data(d) {}
-
-				bool AtEnd() const { return pos == data.size(); }
-
-				bool Byte(std::uint8_t& out) {
-					if (pos >= data.size()) {
-						error = "a record runs past the end of the packet";
-						return false;
-					}
-					out = static_cast<std::uint8_t>(data[pos++]);
-					return true;
-				}
-
-				/** A NUL-terminated string, Code Page 437 or UTF-8 behind a `0xff`
-				 * prefix, which comes out as UTF-8. */
-				bool String(std::string& out, const char* what) {
-					auto end = data.find('\0', pos);
-					if (end == std::string::npos) {
-						error = Format("a {0} runs past the end of the packet", what);
-						return false;
-					}
-					std::string raw = data.substr(pos, end - pos);
-					pos = end + 1;
-					// Control bytes are kept, as chat keeps them: CP437 decodes them to
-					// its symbols, and in UTF-8 they are colour codes. Drawing makes
-					// them safe; sending passes them on.
-					if (!raw.empty() && static_cast<unsigned char>(raw[0]) == 0xFF) {
-						out = raw.substr(1);
-						if (!IsWellFormedUTF8(out)) {
-							error = Format("a {0} is not well-formed UTF-8", what);
-							return false;
-						}
-					} else {
-						out = CP437::Decode(raw);
-					}
-					return true;
-				}
-			};
-
 			// Labels never hold a `%`, so they can go into the Text as they are.
 			std::string FormatText(const char* format, const std::string& label) {
 				std::string out = format;
@@ -215,8 +168,7 @@ namespace spades {
 			}
 		} // namespace
 
-		std::string ExpandPieText(const std::string& text, int targetPlayerId,
-								  const PieAim& aim) {
+		std::string ExpandPieText(const std::string& text, const PieAim& aim) {
 			std::string out;
 			out.reserve(text.size());
 
@@ -228,8 +180,8 @@ namespace spades {
 
 				char token = text[i + 1];
 				if (token == 'p') {
-					if (targetPlayerId >= 0)
-						out += "#" + std::to_string(targetPlayerId);
+					if (aim.playerId >= 0)
+						out += "#" + std::to_string(aim.playerId);
 				} else if (token == 'b') {
 					if (aim.block)
 						out += std::to_string(aim.block->x) + " " + std::to_string(aim.block->y) +
@@ -256,7 +208,7 @@ namespace spades {
 		}
 
 		stmp::optional<PieMenu> ParsePieMenu(const std::string& data, std::string& error) {
-			MenuReader r(data);
+			ExtensionPacketReader r(data);
 			PieMenu menu;
 
 			auto fail = [&]() -> stmp::optional<PieMenu> {

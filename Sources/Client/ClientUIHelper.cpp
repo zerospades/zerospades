@@ -22,6 +22,7 @@
 #include "ClientUIHelper.h"
 #include "Client.h"
 #include "ClientUI.h"
+#include "World.h"
 
 namespace spades {
 	namespace client {
@@ -29,14 +30,30 @@ namespace spades {
 
 		void ClientUIHelper::ClientUIDestroyed() { ui = NULL; }
 
-		void ClientUIHelper::SayGlobal(const std::string& text) {
-			if (!ui) return;
-			ui->SendChat(text, true);
+		bool ClientUIHelper::SayGlobal(const std::string& text) {
+			if (!ui) return true;
+			return ui->SendChat(text, true);
 		}
 
-		void ClientUIHelper::SayTeam(const std::string& text) {
-			if (!ui) return;
-			ui->SendChat(text, false);
+		bool ClientUIHelper::SayTeam(const std::string& text) {
+			if (!ui) return true;
+			return ui->SendChat(text, false);
+		}
+
+		const CommandList* ClientUIHelper::GetServerCommands() const {
+			return (ui && ui->client) ? &ui->client->GetServerCommands() : nullptr;
+		}
+
+		std::vector<std::pair<int, std::string>> ClientUIHelper::GetPlayers() const {
+			std::vector<std::pair<int, std::string>> out;
+			World* world = (ui && ui->client) ? ui->client->GetWorld() : nullptr;
+			if (!world)
+				return out;
+			const int slots = static_cast<int>(world->GetNumPlayerSlots());
+			for (int i = 0; i < slots; i++)
+				if (world->GetPlayer(i))
+					out.emplace_back(i, world->GetPlayerName(i));
+			return out;
 		}
 
 		void ClientUIHelper::AlertNotice(const std::string& text) {

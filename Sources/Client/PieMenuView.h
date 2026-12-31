@@ -65,7 +65,6 @@ namespace spades {
 
 			bool open = false;
 			int contextIndex = 0;
-			int targetPlayerId = -1;
 			Vector2 cursor = {0.0F, 0.0F};
 			int selection = None;
 			int page = 0;
@@ -114,13 +113,11 @@ namespace spades {
 			PieMenuView(Client*, IFont* font, IFont* bigFont);
 			~PieMenuView();
 
-			/** Opens on the pies a context offers, which must not be empty.
-			 * `targetPlayerId` is the player aimed at, or `-1`. */
-			void Open(std::vector<Pie> pies, PieContext context, int targetPlayerId = -1);
+			/** Opens on the pies a context offers, which must not be empty. */
+			void Open(std::vector<Pie> pies, PieContext context);
 			int Close();
 
 			bool IsOpen() const { return open; }
-			int GetTargetPlayerId() const { return targetPlayerId; }
 			int GetSelection() const { return selection; }
 			int GetPage() const { return page; }
 			int GetPageCount() const { return static_cast<int>(pages.size()); }

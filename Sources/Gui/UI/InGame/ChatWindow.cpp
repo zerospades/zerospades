@@ -24,6 +24,7 @@
 #include "ChatWindow.h"
 #include <Client/ClientUI.h>
 #include <Client/ClientUIHelper.h>
+#include <Client/CommandCompletion.h>
 #include <Client/IFont.h>
 #include <Client/IRenderer.h>
 #include <Core/Settings.h>
@@ -59,6 +60,27 @@ namespace spades {
 			/** Space between the centered composer and the frame behind it. */
 			constexpr float kCenteredPad = 8.0F;
 
+			/** The floating list stays this short: Tab walks through the rest. */
+			constexpr size_t kMaxFloatingRows = 12;
+
+			// The colors of a row: of a setting first, then of a command.
+			const Vector4 kMatchColor = MakeVector4(1.0F, 1.0F, 1.0F, 1.0F);
+			const Vector4 kNameColor = MakeVector4(1.0F, 1.0F, 1.0F, 0.5F);
+			const Vector4 kValueColor = MakeVector4(0.75F, 0.75F, 1.0F, 1.0F);
+			const Vector4 kCmdMatchColor = MakeVector4(1.0F, 0.72F, 0.3F, 1.0F);
+			const Vector4 kCmdNameColor = MakeVector4(1.0F, 0.72F, 0.3F, 0.5F);
+			const Vector4 kCmdTextColor = MakeVector4(0.85F, 0.75F, 0.6F, 1.0F);
+
+			/** Drawn behind the proposal Tab picked. */
+			const Vector4 kPickedRowColor = MakeVector4(1.0F, 1.0F, 1.0F, 0.12F);
+
+			/** The part of a name that is not typed yet is dim, except in the picked row. */
+			Vector4 TailColor(Vector4 dim, bool picked) {
+				if (picked)
+					dim.w = 1.0F;
+				return dim;
+			}
+
 			/** The color a history line is drawn in: the recorded color, lightened. */
 			Vector4 HistoryColor(Vector4 color) {
 				color.x = Mix(color.x, 1.0F, 0.5F);
@@ -68,13 +90,14 @@ namespace spades {
 				return color;
 			}
 
-			struct ServerCommandInfo {
+			struct BuiltInCommand {
 				const char* name;
 				std::string description; // already translated
 			};
 
-			// Commands the server understands. The client only suggests them: they are sent as ordinary chat.
-			std::vector<ServerCommandInfo> GetServerCommands() {
+			// Commands most servers understand, suggested until the server lists its own. The
+			// client only suggests them: they are sent as ordinary chat.
+			std::vector<BuiltInCommand> GetBuiltInCommands() {
 				return {
 					{"help", _Tr("Client", "List the commands of the server")},
 					{"commands", _Tr("Client", "Print all available commands")},
@@ -108,61 +131,150 @@ namespace spades {
 			}
 
 			/**
-			 * Builds the entries that match `input` (the text typed after "/"): the server
-			 * commands first, then the settings, up to `maxEntries` in total. When
-			 * `totalMatches` is given it receives the number of matches, listed or not.
+			 * Builds the entries that match `input`, the text typed after "/": the commands
+			 * first, those of `list` once the server has listed some, then the settings. With
+			 * nothing typed the commands are listed alone: the settings would bury them.
 			 */
 			std::vector<CommandFieldEntry> FindEntries(const std::string& input,
-			                                           size_t maxEntries,
-			                                           size_t* totalMatches = nullptr) {
+			                                           const CommandList* list) {
 				std::vector<CommandFieldEntry> result;
-				size_t total = 0;
 
-				// built on the first call, after the language is known, and reused afterwards
-				static const std::vector<ServerCommandInfo> serverCommands = GetServerCommands();
-				for (const ServerCommandInfo& cmd : serverCommands) {
-					std::string name = cmd.name;
-					if (StringCommonPrefixLength(input, name) != input.size())
-						continue;
+				if (list && !list->IsEmpty()) {
+					for (const ServerCommand& cmd : list->GetCommands()) {
+						// listed once, under the first of its names that matches
+						auto shown = std::find_if(
+						    cmd.names.begin(), cmd.names.end(),
+						    [&](const std::string& n) { return CommandNameHasPrefix(n, input); });
+						if (shown == cmd.names.end())
+							continue;
 
-					total++;
-					if (result.size() < maxEntries) {
-						CommandFieldEntry e;
-						e.name = name;
-						e.text = cmd.description;
-						e.isServerCommand = true;
-						result.push_back(std::move(e));
+						std::string text = cmd.Usage();
+						if (!text.empty() && !cmd.help.empty())
+							text += "  ";
+						result.push_back({*shown, text + cmd.help, true});
 					}
+				} else {
+					// built on the first call, after the language is known, and reused afterwards
+					static const std::vector<BuiltInCommand> builtIn = GetBuiltInCommands();
+					for (const BuiltInCommand& cmd : builtIn)
+						if (StringCommonPrefixLength(input, cmd.name) == input.size())
+							result.push_back({cmd.name, cmd.description, true});
 				}
 
-				std::vector<std::string> names = Settings::GetInstance()->GetAllItemNames();
-				for (const std::string& n : names) {
+				if (input.empty())
+					return result;
+
+				for (const std::string& n : Settings::GetInstance()->GetAllItemNames()) {
 					if (StringCommonPrefixLength(input, n) != input.size())
 						continue;
 
 					// one lookup per match, reused for the unknown check and for the value
 					Settings::ItemHandle item(n, nullptr);
-					if (item.IsUnknown())
-						continue;
+					if (!item.IsUnknown())
+						result.push_back({n, static_cast<std::string>(item), false});
+				}
+				return result;
+			}
 
-					total++;
-					if (result.size() < maxEntries) {
-						CommandFieldEntry e;
-						e.name = n;
-						e.text = static_cast<std::string>(item);
-						result.push_back(std::move(e));
+			/** The word Tab puts in the field for an entry of this name. */
+			std::string Inserted(const std::string& name, bool argument) {
+				return argument ? QuoteCommandArgument(name) : name;
+			}
+
+			/**
+			 * The name of a command or of a setting, with every match: the scrollable list
+			 * shows them all, the floating one a few around the picked one. Once a value
+			 * follows the name, it is only shown.
+			 */
+			CommandFieldProposals FindNameProposals(const std::string& text,
+			                                        const CommandList* list) {
+				CommandFieldProposals p;
+				if (text.substr(0, 1) != "/" || text.substr(1, 1) == " ")
+					return p;
+				const size_t space = text.find(' ');
+				const std::string typed =
+				    text.substr(1, space == std::string::npos ? space : space - 1);
+				p.entries = FindEntries(typed, list);
+				p.prefixLength = typed.size();
+				p.active = true;
+				p.completable = (space == std::string::npos);
+				p.wordStart = 1;
+				return p;
+			}
+
+			/** Past the name of a listed command: its arguments, and nothing past the last. */
+			CommandFieldProposals FindArgumentProposals(const CommandLineCursor& cursor,
+			                                            const ClientUIHelper& helper) {
+				CommandFieldProposals p;
+				p.argument = true;
+				p.wordStart = cursor.wordStart;
+				if (!cursor.param)
+					return p;
+				const CommandParam& param = *cursor.param;
+				const std::string& word = cursor.word;
+				p.active = true;
+
+				auto offer = [&](const std::string& value, const std::string& description) {
+					if (CommandNameHasPrefix(value, word))
+						p.entries.push_back({value, description, true});
+				};
+
+				// Nothing is offered for a secret, nor inside quotes, which the player has
+				// taken over.
+				if (!param.secret && word.substr(0, 1) != "\"") {
+					const char* token = AimToken(param.type);
+					switch (param.type) {
+						case CommandParamType::Choice:
+							for (const std::string& choice : param.choices)
+								offer(choice, param.name);
+							break;
+						case CommandParamType::Player:
+							offer(token, _Tr("Client", "The player you aim at"));
+							for (const auto& player : helper.GetPlayers())
+								offer("#" + std::to_string(player.first), player.second);
+							break;
+						case CommandParamType::Block:
+							offer(token, _Tr("Client", "The block you aim at"));
+							break;
+						case CommandParamType::Point:
+							offer(token, _Tr("Client", "The point you aim at"));
+							break;
+						case CommandParamType::Ray:
+							offer(token, _Tr("Client", "Where you look from, and which way"));
+							break;
+						case CommandParamType::Text: break;
 					}
 				}
 
-				if (totalMatches)
-					*totalMatches = total;
-				return result;
+				if (!p.entries.empty()) {
+					p.prefixLength = word.size();
+					p.completable = true;
+					return p;
+				}
+
+				// Nothing to pick from: say what is expected here.
+				p.entries.push_back({param.Label(), cursor.command->help, true});
+				return p;
+			}
+
+			/** What `text`, a whole line, gives to list and to complete. */
+			CommandFieldProposals FindProposals(const std::string& text,
+			                                    const ClientUIHelper* helper) {
+				const CommandList* list = helper ? helper->GetServerCommands() : nullptr;
+				CommandLineCursor cursor;
+				if (list)
+					cursor = LocateCommandArgument(*list, text);
+				CommandFieldProposals p = cursor.command ? FindArgumentProposals(cursor, *helper)
+				                                         : FindNameProposals(text, list);
+				p.secretStart = cursor.secretStart;
+				return p;
 			}
 
 			/** One row of the scrollable entry list: the name with its typed prefix, then a part of the value. */
 			class CommandFieldListRow : public UIElement {
 				std::string name;
-				bool isServerCommand;
+				bool isCommand;
+				bool picked;
 				std::string valueLine; // the part of the value shown in this row
 				bool first;            // only the first row of an entry shows its name
 				size_t prefixLength;
@@ -175,12 +287,13 @@ namespace spades {
 				float headW = 0.0F;
 
 			public:
-				CommandFieldListRow(UIManager* manager, const CommandFieldEntry& entry,
+				CommandFieldListRow(UIManager* manager, const CommandFieldEntry& entry, bool picked,
 				                    const std::string& valueLine, bool first, size_t prefixLength,
 				                    float valueX)
 				    : UIElement(manager),
 				      name(entry.name),
-				      isServerCommand(entry.isServerCommand),
+				      isCommand(entry.isCommand),
+				      picked(picked),
 				      valueLine(valueLine),
 				      first(first),
 				      prefixLength(prefixLength),
@@ -191,16 +304,13 @@ namespace spades {
 					if (!font)
 						return;
 					Vector2 pos = GetScreenPosition();
+					const bool cmd = isCommand;
 
-					// same colors as `CommandFieldConfigValueView`
-					const Vector4 matchColor = MakeVector4(1.0F, 1.0F, 1.0F, 1.0F);
-					const Vector4 nameColor = MakeVector4(1.0F, 1.0F, 1.0F, 0.5F);
-					const Vector4 valueColor = MakeVector4(0.75F, 0.75F, 1.0F, 1.0F);
-					const Vector4 cmdMatchColor = MakeVector4(1.0F, 0.72F, 0.3F, 1.0F);
-					const Vector4 cmdNameColor = MakeVector4(1.0F, 0.72F, 0.3F, 0.5F);
-					const Vector4 cmdTextColor = MakeVector4(0.85F, 0.75F, 0.6F, 1.0F);
-
-					const bool cmd = isServerCommand;
+					if (picked) {
+						client::IRenderer& r = GetManager().GetRenderer();
+						SetColorNP(r, kPickedRowColor);
+						r.DrawFilledRect(pos.x, pos.y, pos.x + size.x, pos.y + size.y);
+					}
 
 					if (first) {
 						if (!prepared) {
@@ -211,13 +321,13 @@ namespace spades {
 							headW = std::ceil(font->Measure(head).x);
 							prepared = true;
 						}
-						font->Draw(head, pos, 1.0F, cmd ? cmdMatchColor : matchColor);
+						font->Draw(head, pos, 1.0F, cmd ? kCmdMatchColor : kMatchColor);
 						font->Draw(tail, MakeVector2(pos.x + headW, pos.y), 1.0F,
-						                 cmd ? cmdNameColor : nameColor);
+						           TailColor(cmd ? kCmdNameColor : kNameColor, picked));
 					}
 
 					font->Draw(valueLine, MakeVector2(pos.x + valueX, pos.y), 1.0F,
-					                 cmd ? cmdTextColor : valueColor);
+					                 cmd ? kCmdTextColor : kValueColor);
 				}
 			};
 
@@ -234,16 +344,16 @@ namespace spades {
 				};
 
 				UIManager* manager; // weak
-				std::vector<CommandFieldEntry> entries;
-				size_t prefixLength;
+				CommandFieldProposals proposals;
+				int pickedRow = -1;
 				float valueX = 0.0F;
 				std::vector<Row> rows;
 
 			public:
-				CommandFieldListModel(UIManager* manager, std::vector<CommandFieldEntry> list,
-				                      size_t prefixLength, IFont& font, float columnGap,
-				                      float width)
-				    : manager(manager), entries(std::move(list)), prefixLength(prefixLength) {
+				CommandFieldListModel(UIManager* manager, CommandFieldProposals p, IFont& font,
+				                      float columnGap, float width)
+				    : manager(manager), proposals(std::move(p)) {
+					const std::vector<CommandFieldEntry>& entries = proposals.entries;
 					float maxNameLen = 0.0F;
 					for (const CommandFieldEntry& e : entries)
 						maxNameLen = std::max(maxNameLen, std::ceil(font.Measure(e.name).x));
@@ -251,6 +361,8 @@ namespace spades {
 
 					const float valueWidth = std::max(width - valueX, 40.0F);
 					for (size_t i = 0; i < entries.size(); i++) {
+						if (static_cast<int>(i) == proposals.picked)
+							pickedRow = static_cast<int>(rows.size());
 						std::vector<std::string> lines =
 							gui::ui::WrapText(font, entries[i].text, valueWidth);
 						for (size_t l = 0; l < lines.size(); l++)
@@ -260,10 +372,15 @@ namespace spades {
 
 				int GetNumRows() override { return static_cast<int>(rows.size()); }
 
+				/** The first row of the proposal Tab picked, or -1. */
+				int GetPickedRow() const { return pickedRow; }
+
 				Handle<UIElement> CreateElement(int row) override {
 					const Row& r = rows[row];
-					return Handle<CommandFieldListRow>::New(manager, entries[r.entry], r.text,
-					                                        r.first, prefixLength, valueX)
+					return Handle<CommandFieldListRow>::New(
+					           manager, proposals.entries[r.entry],
+					           static_cast<int>(r.entry) == proposals.picked, r.text, r.first,
+					           proposals.prefixLength, valueX)
 					    .Cast<UIElement>();
 				}
 			};
@@ -272,22 +389,18 @@ namespace spades {
 		// -- CommandFieldConfigValueView --
 
 		CommandFieldConfigValueView::CommandFieldConfigValueView(UIManager* manager,
-		                                                         std::vector<CommandFieldEntry> list,
-		                                                         size_t prefixLength,
-		                                                         bool fillBounds,
-		                                                         size_t extraCount)
-		    : UIElement(manager),
-		      entries(std::move(list)),
-		      prefixLength(prefixLength),
-		      fillBounds(fillBounds),
-		      extraCount(extraCount) {}
+		                                                         CommandFieldProposals p,
+		                                                         bool fillBounds)
+		    : UIElement(manager), proposals(std::move(p)), fillBounds(fillBounds) {}
 
 		void CommandFieldConfigValueView::BuildRows(IFont& font, size_t maxRows) {
 			const float pad = 8.0F;
 			const float columnGap = 20.0F;
+			const std::vector<CommandFieldEntry>& entries = proposals.entries;
 
 			rows.clear();
 			moreText.clear();
+			aboveText.clear();
 			laidOut = true;
 
 			// The element is the widest the box may be: the field for the floating list, the history
@@ -323,51 +436,79 @@ namespace spades {
 			}
 			const float valueW = std::max(contentW - nameColumnW, 40.0F);
 
-			auto fill = [&](size_t limit) {
-				rows.clear();
-				for (size_t i = 0; i < entries.size(); i++) {
-					std::vector<std::string> lines =
-					    gui::ui::WrapText(font, entries[i].text, valueW);
-					// whole entries only, except that the first one is always shown
-					if (!rows.empty() && rows.size() + lines.size() > limit)
+			// Only the entries around the window are wrapped: there may be a thousand of them.
+			std::vector<std::vector<std::string>> wrapped(entries.size());
+			auto linesOf = [&](size_t i) -> const std::vector<std::string>& {
+				if (wrapped[i].empty())
+					wrapped[i] = gui::ui::WrapText(font, entries[i].text, valueW);
+				return wrapped[i];
+			};
+
+			// The entry after the last of those that fit, whole, in `limit` rows from `from`
+			// on. The first one always counts.
+			auto fit = [&](size_t from, size_t limit) {
+				size_t used = 0;
+				size_t i = from;
+				for (; i < entries.size(); i++) {
+					const size_t lines = linesOf(i).size();
+					if (i > from && used + lines > limit)
 						break;
-
-					for (size_t l = 0; l < lines.size(); l++) {
-						Row row;
-						row.entry = i;
-						row.text = lines[l];
-						row.first = (l == 0);
-						if (row.first) {
-							size_t split = std::min(prefixLength, entries[i].name.size());
-							row.head = entries[i].name.substr(0, split);
-							row.tail = entries[i].name.substr(split);
-							row.headW = std::ceil(font.Measure(row.head).x);
-						}
-						rows.push_back(std::move(row));
-					}
+					used += lines;
 				}
-				if (rows.size() > limit)
-					rows.resize(limit);
-			};
-			// the entries that are not shown, plus the matches that were never listed
-			auto countHidden = [&]() {
-				size_t shown = rows.empty() ? 0 : rows.back().entry + 1;
-				return entries.size() - shown + extraCount;
+				return i;
 			};
 
-			fill(maxRows);
-			size_t hidden = countHidden();
-			if (hidden > 0 && maxRows > 1) {
-				// the last row is kept for the "more" line
-				fill(maxRows - 1);
-				hidden = countHidden();
-				moreText = _Tr("Client", "+{0} more", hidden);
+			const bool hasPick = proposals.picked >= 0;
+			size_t limit = maxRows;
+			size_t start = 0;
+			size_t end = fit(start, limit);
+			if (end < entries.size()) {
+				// A row is kept to count what is hidden below and, once Tab has picked a
+				// proposal, another for what is hidden above, as far as there is room.
+				const size_t counters = std::min<size_t>(maxRows - 1, hasPick ? 2 : 1);
+				limit = maxRows - counters;
 
-				// the floating box must be wide enough for it
-				if (!fillBounds)
-					boxW = std::min(widestBoxW,
-					                std::max(boxW, std::ceil(font.Measure(moreText).x) + pad * 2.0F));
+				// The window moves down just far enough to show the picked proposal.
+				if (hasPick) {
+					start = static_cast<size_t>(proposals.picked);
+					size_t used = linesOf(start).size();
+					while (start > 0 && used + linesOf(start - 1).size() <= limit)
+						used += linesOf(--start).size();
+				}
+				end = fit(start, limit);
+
+				const size_t above = start;
+				const size_t below = entries.size() - end;
+				if (above > 0 && counters == 2)
+					aboveText = _Tr("Client", "+{0} more above", above);
+				if (below > 0 && counters > 0)
+					moreText = (above > 0 || hasPick) ? _Tr("Client", "+{0} more below", below)
+					                                  : _Tr("Client", "+{0} more", below);
 			}
+
+			for (size_t i = start; i < end; i++) {
+				const std::vector<std::string>& lines = linesOf(i);
+				for (size_t l = 0; l < lines.size() && rows.size() < limit; l++) {
+					Row row;
+					row.entry = i;
+					row.text = lines[l];
+					row.first = (l == 0);
+					if (row.first) {
+						size_t split = std::min(proposals.prefixLength, entries[i].name.size());
+						row.head = entries[i].name.substr(0, split);
+						row.tail = entries[i].name.substr(split);
+						row.headW = std::ceil(font.Measure(row.head).x);
+					}
+					rows.push_back(std::move(row));
+				}
+			}
+
+			// the floating box must be wide enough for them
+			if (!fillBounds)
+				for (const std::string& t : {aboveText, moreText})
+					if (!t.empty())
+						boxW = std::min(widestBoxW,
+						                std::max(boxW, std::ceil(font.Measure(t).x) + pad * 2.0F));
 		}
 
 		void CommandFieldConfigValueView::Render() {
@@ -385,13 +526,16 @@ namespace spades {
 				// The floating list grows upwards from the field, so only the rows that fit
 				// above it are kept.
 				float room = fillBounds ? size.y : pos.y - 1.0F - pad - 4.0F;
-				BuildRows(*font,
-				          static_cast<size_t>(std::max(1.0F, std::floor(room / rowHeight))));
+				size_t maxRows = static_cast<size_t>(std::max(1.0F, std::floor(room / rowHeight)));
+				if (!fillBounds)
+					maxRows = std::min(maxRows, kMaxFloatingRows);
+				BuildRows(*font, maxRows);
 			}
 
 			// the "no match" message takes one line
 			const float contentH =
-			    static_cast<float>(std::max<size_t>(rows.size(), 1) + (moreText.empty() ? 0 : 1)) *
+			    static_cast<float>(std::max<size_t>(rows.size(), 1) + (moreText.empty() ? 0 : 1) +
+			                       (aboveText.empty() ? 0 : 1)) *
 			    rowHeight;
 
 			float textX, textY;
@@ -414,39 +558,44 @@ namespace spades {
 				textY = top + pad * 0.5F;
 			}
 
-			const Vector4 matchColor = MakeVector4(1.0F, 1.0F, 1.0F, 1.0F);
-			const Vector4 nameColor = MakeVector4(1.0F, 1.0F, 1.0F, 0.5F);
-			const Vector4 valueColor = MakeVector4(0.75F, 0.75F, 1.0F, 1.0F);
-			const Vector4 cmdMatchColor = MakeVector4(1.0F, 0.72F, 0.3F, 1.0F);
-			const Vector4 cmdNameColor = MakeVector4(1.0F, 0.72F, 0.3F, 0.55F);
-			const Vector4 cmdTextColor = MakeVector4(0.85F, 0.75F, 0.6F, 1.0F);
-
-			if (entries.empty()) {
-				font->Draw(emptyText, MakeVector2(textX, textY), 1.0F, nameColor);
+			if (proposals.entries.empty()) {
+				font->Draw(emptyText, MakeVector2(textX, textY), 1.0F, kNameColor);
 				return;
 			}
 
 			const float valueX = textX + nameColumnW;
+			const Vector4 moreColor = MakeVector4(1.0F, 1.0F, 1.0F, 0.4F);
+
+			if (!aboveText.empty()) {
+				font->Draw(aboveText, MakeVector2(textX, textY), 1.0F, moreColor);
+				textY += rowHeight;
+			}
 
 			for (size_t i = 0; i < rows.size(); i++) {
 				const Row& row = rows[i];
-				const bool cmd = entries[row.entry].isServerCommand;
+				const bool cmd = proposals.entries[row.entry].isCommand;
+				const bool isPicked = (static_cast<int>(row.entry) == proposals.picked);
 				const float y = textY + static_cast<float>(i) * rowHeight;
+
+				if (isPicked) {
+					SetColorNP(r, kPickedRowColor);
+					const float x0 = fillBounds ? pos.x : pos.x + 1.0F;
+					r.DrawFilledRect(x0, y, x0 + boxW - (fillBounds ? 0.0F : 2.0F), y + rowHeight);
+				}
 
 				if (row.first) {
 					font->Draw(row.head, MakeVector2(textX, y), 1.0F,
-					                 cmd ? cmdMatchColor : matchColor);
+					                 cmd ? kCmdMatchColor : kMatchColor);
 					font->Draw(row.tail, MakeVector2(textX + row.headW, y), 1.0F,
-					                 cmd ? cmdNameColor : nameColor);
+					           TailColor(cmd ? kCmdNameColor : kNameColor, isPicked));
 				}
 				font->Draw(row.text, MakeVector2(valueX, y), 1.0F,
-				                 cmd ? cmdTextColor : valueColor);
+				                 cmd ? kCmdTextColor : kValueColor);
 			}
 
 			if (!moreText.empty()) {
 				const float y = textY + static_cast<float>(rows.size()) * rowHeight;
-				font->Draw(moreText, MakeVector2(textX, y), 1.0F,
-				           MakeVector4(1.0F, 1.0F, 1.0F, 0.4F));
+				font->Draw(moreText, MakeVector2(textX, y), 1.0F, moreColor);
 			}
 		}
 
@@ -455,77 +604,105 @@ namespace spades {
 		CommandField::CommandField(UIManager* manager, std::vector<CommandHistoryItem>* history)
 		    : gui::ui::FieldWithHistory(manager, history) {}
 
+		std::string CommandField::GetCycleText() const {
+			return cycle.prefix + Inserted(cycle.candidates[cycle.index], cycle.argument);
+		}
+
+		bool CommandField::IsCycling() const {
+			return !cycle.candidates.empty() && GetText() == GetCycleText();
+		}
+
 		void CommandField::OnChanged() {
+			// While Tab walks through the proposals, the list stays the one of what was typed.
+			const bool cycling = IsCycling();
+			if (!cycling)
+				cycle.candidates.clear();
+			CommandFieldProposals p = FindProposals(cycling ? cycle.base : GetText(), helper);
+
+			// The word Tab walks through is never a secret, so what was typed says as well
+			// where one starts.
+			maskFrom = p.secretStart;
+			canComplete = p.completable;
+
+			// By name: the list may have changed since Tab was first pressed.
+			if (cycling) {
+				for (size_t i = 0; i < p.entries.size(); i++)
+					if (p.entries[i].name == cycle.candidates[cycle.index]) {
+						p.picked = static_cast<int>(i);
+						break;
+					}
+			}
+
+			// the owner reads the state above
 			gui::ui::FieldWithHistory::OnChanged();
 
 			if (valueView)
 				valueView->SetParent(nullptr);
 
-			std::vector<CommandFieldEntry> entries;
-			size_t prefixLength = 0;
-			size_t extraCount = 0;
-			bool active = false;
-
-			const std::string& text = GetText();
-			if (text.substr(0, 1) == "/" && text.substr(1, 1) != " ") {
-				size_t wsPos = text.find(' ');
-				int whitespace = (wsPos == std::string::npos) ? static_cast<int>(text.size())
-				                                              : static_cast<int>(wsPos);
-
-				std::string candidates = text.substr(1, whitespace - 1);
-				if (candidates.size() > 0) {
-					prefixLength = candidates.size();
-					// an owner with a scrollable list shows every match, the floating list is limited
-					size_t totalMatches = 0;
-					entries = FindEntries(candidates, configListChanged ? 1000 : 16, &totalMatches);
-					extraCount = totalMatches - entries.size();
-					active = true;
-				}
-			}
-
 			// the owner draws the list in its own layout
 			if (configListChanged) {
-				configListChanged(entries, prefixLength, active);
+				configListChanged(p);
 				return;
 			}
 
-			if (active) {
-				valueView = Handle<CommandFieldConfigValueView>::New(
-				    &GetManager(), std::move(entries), prefixLength, false, extraCount);
+			if (p.active) {
+				valueView =
+				    Handle<CommandFieldConfigValueView>::New(&GetManager(), std::move(p), false);
 				valueView->SetBounds(AABB2(0.0F, 0.0F, size.x, 0.0F));
 				valueView->SetParent(this);
 			}
+		}
+
+		void CommandField::Complete() {
+			if (IsCycling()) {
+				// Tab again: the next proposal, back to the first after the last
+				cycle.index = (cycle.index + 1) % cycle.candidates.size();
+			} else {
+				cycle.candidates.clear();
+
+				const std::string text = GetText();
+				CommandFieldProposals p = FindProposals(text, helper);
+				if (!p.completable || p.entries.empty())
+					return;
+				std::vector<std::string> candidates;
+				for (const CommandFieldEntry& e : p.entries)
+					candidates.push_back(e.name);
+				const std::string prefix = text.substr(0, p.wordStart);
+				const std::string word = text.substr(p.wordStart);
+
+				// first as far as the proposals agree, and never into a part that needs quotes
+				std::string common = candidates[0];
+				for (const std::string& c : candidates)
+					common = common.substr(0, StringCommonPrefixLength(common, c));
+				if (p.argument)
+					common = common.substr(0, common.find(' '));
+
+				if (candidates.size() == 1) {
+					// the whole word; an argument is ready for the next one
+					SetText(prefix + Inserted(candidates[0], p.argument) + (p.argument ? " " : ""));
+				} else if (common.size() > word.size()) {
+					SetText(prefix + common);
+				} else {
+					// nothing more in common: walk through the proposals
+					const size_t first = (Inserted(candidates[0], p.argument) == word) ? 1 : 0;
+					cycle = Cycle{text, prefix, std::move(candidates), first, p.argument};
+				}
+			}
+
+			if (!cycle.candidates.empty())
+				SetText(GetCycleText());
+			Select(static_cast<int>(GetText().size()), 0);
+			OnChanged();
 		}
 
 		void CommandField::KeyDown(const std::string& key) {
 			if (key == "Tab") {
 				const std::string& text = GetText();
 				if (text.substr(0, 1) == "/") {
-					if (GetSelectionLength() == 0 &&
-					    GetSelectionStart() == static_cast<int>(text.size()) &&
-					    text.find(' ') == std::string::npos) {
-						// completion over the server commands and the settings
-						std::string input = text.substr(1);
-						std::vector<CommandFieldEntry> matches = FindEntries(input, 1000);
-						std::string commonPart;
-						bool foundOne = false;
-						for (const CommandFieldEntry& e : matches) {
-							if (!foundOne) {
-								commonPart = e.name;
-								foundOne = true;
-							}
-
-							size_t commonLen = StringCommonPrefixLength(commonPart, e.name);
-							commonPart = commonPart.substr(0, commonLen);
-						}
-
-						if (commonPart.size() > input.size()) {
-							SetText("/" + commonPart);
-							Select(static_cast<int>(GetText().size()), 0);
-							// refresh the list: the typed prefix is now the completed name
-							OnChanged();
-						}
-					}
+					const bool atEnd = GetSelectionLength() == 0 &&
+					                   GetSelectionStart() == static_cast<int>(text.size());
+					if (atEnd)
+						Complete();
 				} else if (tabPressed) {
 					// not a command: Tab switches the recipient
 					tabPressed();
@@ -760,13 +937,13 @@ namespace spades {
 			field->lineHeight = lineHeight;
 			field->changed = [this](UIElement& s) { OnFieldChanged(s); };
 			field->tabPressed = [this]() { SetIsTeamChat(!isTeamChat); };
+			field->helper = helper;
 
 			// Only a window with a history has a place for the list of matches, which takes the
 			// place of the history. Without one, the field shows its own list.
 			if (viewer) {
-				field->configListChanged = [this](const std::vector<CommandFieldEntry>& entries,
-				                                  size_t prefixLength, bool active) {
-					OnConfigListChanged(entries, prefixLength, active);
+				field->configListChanged = [this](const CommandFieldProposals& p) {
+					OnConfigListChanged(p);
 				};
 			}
 			AddChild(field);
@@ -816,8 +993,7 @@ namespace spades {
 				viewer->AddLine(text, true, HistoryColor(color));
 		}
 
-		void ClientChatWindow::OnConfigListChanged(const std::vector<CommandFieldEntry>& entries,
-		                                           size_t prefixLength, bool active) {
+		void ClientChatWindow::OnConfigListChanged(const CommandFieldProposals& p) {
 			if (configList)
 				configList->SetParent(nullptr);
 			if (configMessage)
@@ -828,14 +1004,13 @@ namespace spades {
 			client::IFont* font = GetFont();
 
 			// the list takes the place of the history while a "/" word is being typed
-			viewer->visible = !(active && font);
-			if (!active || !font)
+			viewer->visible = !(p.active && font);
+			if (!p.active || !font)
 				return;
 
-			if (entries.empty()) {
+			if (p.entries.empty()) {
 				// nothing matches: say so, in the place of the history
-				configMessage = Handle<CommandFieldConfigValueView>::New(&GetManager(), entries,
-				                                                         prefixLength, true);
+				configMessage = Handle<CommandFieldConfigValueView>::New(&GetManager(), p, true);
 				configMessage->SetBounds(viewer->GetBounds());
 				AddChild(configMessage.GetPointerOrNull());
 				return;
@@ -852,8 +1027,7 @@ namespace spades {
 			// Long values continue on the following rows. They are wrapped for the width left
 			// by the scroll bar, which is only removed afterwards, so a row is never too wide.
 			Handle<CommandFieldListModel> model = Handle<CommandFieldListModel>::New(
-			    &GetManager(), entries, prefixLength, *font, columnGap,
-			    viewer->size.x - configList->scrollBarWidth);
+			    &GetManager(), p, *font, columnGap, viewer->size.x - configList->scrollBarWidth);
 
 			// the scroll bar only takes room when some rows do not fit
 			const int fitting =
@@ -862,6 +1036,12 @@ namespace spades {
 				configList->scrollBarWidth = 0.0F;
 			configList->SetBounds(viewer->GetBounds());
 			configList->SetModel(model.GetPointerOrNull());
+
+			// keep the proposal Tab picked in the middle of the list
+			const int pickedRow = model->GetPickedRow();
+			if (pickedRow >= 0 && model->GetNumRows() > fitting)
+				configList->ScrollToRow(
+				    std::max(0, std::min(pickedRow - fitting / 2, model->GetNumRows() - fitting)));
 		}
 
 		void ClientChatWindow::ScrollBy(float delta) {
@@ -921,16 +1101,12 @@ namespace spades {
 			if (!field || !hintSwitch)
 				return;
 
-			// Same rule as `CommandField::KeyDown`: Tab completes the name of a "/" word, and does
-			// nothing once the value is being typed. Otherwise it switches the channel.
+			// Tab completes the name of a "/" word, then the arguments the server gave
+			// something to complete with, and does nothing otherwise. Outside a "/" word it
+			// switches the channel.
 			TabHint hint = TabHint::Switch;
-			const std::string& text = field->GetText();
-			if (!text.empty() && text[0] == '/') {
-				if (text.find(' ') == std::string::npos)
-					hint = TabHint::Autocomplete;
-				else
-					hint = TabHint::None;
-			}
+			if (field->GetText().substr(0, 1) == "/")
+				hint = field->CanComplete() ? TabHint::Autocomplete : TabHint::None;
 
 			if (hint == tabHint)
 				return;
@@ -1017,14 +1193,19 @@ namespace spades {
 		}
 
 		void ClientChatWindow::OnSay(UIElement&) {
-			field->CommandSent();
-			if (!CheckAndSetConfigVariable()) {
-				if (isTeamChat)
-					helper->SayTeam(field->GetText());
-				else
-					helper->SayGlobal(field->GetText());
+			if (CheckAndSetConfigVariable()) {
+				field->CommandSent();
+				Close();
+				return;
 			}
 
+			// A line that could not be sent stays in the composer: the player was told why.
+			const bool sent = isTeamChat ? helper->SayTeam(field->GetText())
+			                             : helper->SayGlobal(field->GetText());
+			if (!sent)
+				return;
+
+			field->CommandSent();
 			Close();
 		}
 

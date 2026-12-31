@@ -367,8 +367,7 @@ namespace spades {
 
 			// A menu aimed at this player would otherwise name whoever takes the slot
 			// next, so it closes without sending anything.
-			if (pieMenuView && pieMenuView->IsOpen() &&
-				pieMenuView->GetTargetPlayerId() == playerId) {
+			if (pieMenuView && pieMenuView->IsOpen() && pieMenuAim.playerId == playerId) {
 				pieMenuView->Close();
 			}
 

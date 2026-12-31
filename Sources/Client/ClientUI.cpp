@@ -64,10 +64,10 @@ namespace spades {
 			helper->ClientUIDestroyed();
 		}
 
-		void ClientUI::SendChat(const std::string& msg, bool isGlobal) {
+		bool ClientUI::SendChat(const std::string& msg, bool isGlobal) {
 			if (!client)
-				return;
-			client->activeNet->SendChat(msg, isGlobal);
+				return true;
+			return client->SendTypedChat(msg, isGlobal);
 		}
 
 		void ClientUI::AlertNotice(const std::string& msg) {

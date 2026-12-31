@@ -52,6 +52,11 @@ namespace spades {
 				void OverwriteItem();
 				void LoadItem();
 
+			protected:
+				/** Whether the line may be written to the history; a field says no for a
+				 * line that must leave no trace. */
+				virtual bool CanRemember() const { return true; }
+
 			public:
 				FieldWithHistory(UIManager* manager, std::vector<CommandHistoryItem>* history);
 

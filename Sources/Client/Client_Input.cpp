@@ -768,11 +768,10 @@ namespace spades {
 					} else if (!down && pieMenuView->IsOpen()) {
 						// Read while the menu still stands: closing it forgets the
 						// ring on show, and with it the slice.
-						int targetId = pieMenuView->GetTargetPlayerId();
 						const PieSlice* chosen = pieMenuView->GetSelectedSlice();
 						PieSlice slice = chosen ? *chosen : PieSlice();
 						pieMenuView->Close();
-						CommitPieSlice(slice, targetId);
+						CommitPieSlice(slice);
 						// The attack buttons were the menu's controls, so whatever is
 						// still held was held to browse rings, not to attack with. It
 						// takes a fresh press to mean that again: the menu can only
