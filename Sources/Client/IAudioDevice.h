@@ -63,21 +63,38 @@ namespace spades {
 			 * Tags every sound played from now on with `tag`, until it is set back to
 			 * `0`, so that they can be stopped together with `StopTagged`.
 			 */
-			virtual void SetPlayTag(int tag) { (void)tag; }
+			virtual int SetPlayTag(int tag) {
+				(void)tag;
+				return 0;
+			}
 
 			/** Fades out and stops every sound still playing with `tag`. */
 			virtual void StopTagged(int tag) { (void)tag; }
 
 			/**
 			 * Marks every sound played from now on as coming from `emitter` (`0`: none),
-			 * so that one source of sounds cannot take every voice. Set it through
-			 * `AudioEmitterScope`.
+			 * so that one source of sounds cannot take every voice. Returns the emitter
+			 * it replaces. Set it through `AudioEmitterScope`.
 			 */
-			virtual void SetPlayEmitter(int emitter) { (void)emitter; }
-			virtual int GetPlayEmitter() { return 0; }
+			virtual int SetPlayEmitter(int emitter) {
+				(void)emitter;
+				return 0;
+			}
 
 			virtual void Respatialize(const Vector3& eye, const Vector3& front,
 			                          const Vector3& up) = 0;
+		};
+
+		/** Sets the play tag for its lifetime, and restores the outer one after. */
+		class AudioTagScope {
+			IAudioDevice& dev;
+			int outer;
+
+		public:
+			AudioTagScope(IAudioDevice& dev, int tag) : dev(dev), outer(dev.SetPlayTag(tag)) {}
+			~AudioTagScope() { dev.SetPlayTag(outer); }
+			AudioTagScope(const AudioTagScope&) = delete;
+			AudioTagScope& operator=(const AudioTagScope&) = delete;
 		};
 
 		/** Sets the play emitter for its lifetime, and restores the outer one after. */
@@ -87,9 +104,7 @@ namespace spades {
 
 		public:
 			AudioEmitterScope(IAudioDevice& dev, int emitter)
-			    : dev(dev), outer(dev.GetPlayEmitter()) {
-				dev.SetPlayEmitter(emitter);
-			}
+			    : dev(dev), outer(dev.SetPlayEmitter(emitter)) {}
 			~AudioEmitterScope() { dev.SetPlayEmitter(outer); }
 			AudioEmitterScope(const AudioEmitterScope&) = delete;
 			AudioEmitterScope& operator=(const AudioEmitterScope&) = delete;

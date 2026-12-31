@@ -1893,11 +1893,7 @@ namespace spades {
 			// aborted reload can stop it.
 			{
 				IAudioDevice& audioDevice = client.GetAudioDevice();
-				struct TagScope {
-					IAudioDevice& dev;
-					~TagScope() { dev.SetPlayTag(0); }
-				} scope{audioDevice};
-				audioDevice.SetPlayTag(reloadSoundTag);
+				AudioTagScope tag(audioDevice, reloadSoundTag);
 				AudioEmitterScope emitter(audioDevice, AudioEmitterOf(player));
 
 				ScriptIWeaponSkin interface(skin);
