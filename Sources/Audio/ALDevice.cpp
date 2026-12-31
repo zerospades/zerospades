@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -257,9 +256,9 @@ namespace spades {
 				void Set3D(const Vector3& v, bool local = false) {
 					SPADES_MARK_FUNCTION();
 
-					ALfloat position[] = {v.x, v.y, v.z};
+					ALfloat pos[] = {v.x, v.y, v.z};
 					ALfloat vel[] = {0, 0, 0};
-					al::qalSourcefv(handle, AL_POSITION, position);
+					al::qalSourcefv(handle, AL_POSITION, pos);
 					ALCheckErrorPrecise();
 					al::qalSourcefv(handle, AL_VELOCITY, vel);
 					ALCheckErrorPrecise();
@@ -281,9 +280,9 @@ namespace spades {
 				void Set2D() {
 					SPADES_MARK_FUNCTION();
 
-					ALfloat position[] = {0, 0, 0};
+					ALfloat pos[] = {0, 0, 0};
 					ALfloat vel[] = {0, 0, 0};
-					al::qalSourcefv(handle, AL_POSITION, position);
+					al::qalSourcefv(handle, AL_POSITION, pos);
 					ALCheckErrorPrecise();
 					al::qalSourcefv(handle, AL_VELOCITY, vel);
 					ALCheckErrorPrecise();
@@ -304,15 +303,21 @@ namespace spades {
 					origin = MakeVector3(0, 0, 0);
 				}
 
-				// After Set2D/Set3D, must be called.
+				// after calling Set2D/Set3D, must be called
 				void ApplyFilter(bool obstructed) {
 					SPADES_MARK_FUNCTION();
 
 					if (!internal->useEAX)
 						return;
 
-					ALuint fx = eaxSource ? internal->reverbFXSlot : AL_EFFECTSLOT_NULL;
-					ALuint flt = obstructed ? internal->obstructionFilter : AL_FILTER_NULL;
+					ALuint fx = AL_EFFECTSLOT_NULL;
+					ALuint flt = AL_FILTER_NULL;
+
+					if (obstructed)
+						flt = internal->obstructionFilter;
+					if (eaxSource)
+						fx = internal->reverbFXSlot;
+
 					al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, fx, 0, flt);
 					ALCheckErrorPrecise();
 					al::qalSourcei(handle, AL_DIRECT_FILTER, flt);
@@ -354,9 +359,6 @@ namespace spades {
 			int playEmitter = 0;
 
 			using Clock = VoiceManager::Clock;
-			static float Seconds(Clock::duration d) {
-				return std::chrono::duration<float>(d).count();
-			}
 
 			// IVoiceOutput
 			void StartSource(int source, const VoiceRequest& request, float offset, float gain,
@@ -894,7 +896,7 @@ namespace spades {
 			d->PlayLocal(static_cast<ALAudioChunk*>(chunk), param);
 		}
 
-		int ALDevice::SetPlayTag(int tag) { return std::exchange(d->playTag, tag); }
+		void ALDevice::SetPlayTag(int tag) { d->playTag = tag; }
 
 		int ALDevice::SetPlayEmitter(int emitter) { return std::exchange(d->playEmitter, emitter); }
 

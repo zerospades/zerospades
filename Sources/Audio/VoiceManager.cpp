@@ -88,8 +88,6 @@ namespace spades {
 			// and a voice starting within `kRayReuseDistance` of it takes it as its own.
 			constexpr float kRayPeriod = 0.1F;
 			constexpr float kRayReuseDistance = 0.5F;
-
-			float Seconds(Clock::duration d) { return std::chrono::duration<float>(d).count(); }
 		} // namespace
 
 		SoundEnvelope::SoundEnvelope(const int16_t* samples, std::size_t frames, int channels,

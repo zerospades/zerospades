@@ -63,10 +63,7 @@ namespace spades {
 			 * Tags every sound played from now on with `tag`, until it is set back to
 			 * `0`, so that they can be stopped together with `StopTagged`.
 			 */
-			virtual int SetPlayTag(int tag) {
-				(void)tag;
-				return 0;
-			}
+			virtual void SetPlayTag(int tag) { (void)tag; }
 
 			/** Fades out and stops every sound still playing with `tag`. */
 			virtual void StopTagged(int tag) { (void)tag; }
@@ -83,18 +80,6 @@ namespace spades {
 
 			virtual void Respatialize(const Vector3& eye, const Vector3& front,
 			                          const Vector3& up) = 0;
-		};
-
-		/** Sets the play tag for its lifetime, and restores the outer one after. */
-		class AudioTagScope {
-			IAudioDevice& dev;
-			int outer;
-
-		public:
-			AudioTagScope(IAudioDevice& dev, int tag) : dev(dev), outer(dev.SetPlayTag(tag)) {}
-			~AudioTagScope() { dev.SetPlayTag(outer); }
-			AudioTagScope(const AudioTagScope&) = delete;
-			AudioTagScope& operator=(const AudioTagScope&) = delete;
 		};
 
 		/** Sets the play emitter for its lifetime, and restores the outer one after. */

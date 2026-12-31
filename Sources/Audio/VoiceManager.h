@@ -32,6 +32,10 @@
 
 namespace spades {
 	namespace audio {
+		inline float Seconds(std::chrono::steady_clock::duration d) {
+			return std::chrono::duration<float>(d).count();
+		}
+
 		/** How loud a sound is over its length, to rank the voices that play it. */
 		class SoundEnvelope {
 			float duration = 0.0F;
