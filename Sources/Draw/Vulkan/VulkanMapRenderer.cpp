@@ -146,24 +146,25 @@ namespace spades {
 			if (map != gameMap)
 				return;
 
-			int cx = x >> VulkanMapChunk::SizeBits;
-			int cy = y >> VulkanMapChunk::SizeBits;
-			int cz = z >> VulkanMapChunk::SizeBits;
-
+			// The chunks holding the block or one next to it, as in GLMapRenderer:
+			// a block's faces and ambient occlusion reach no further. That is one
+			// chunk unless the block lies on a chunk's boundary.
+			const int fz = z & (VulkanMapChunk::Size - 1);
+			const int startZ = (fz == 0) ? -1 : 0;
+			const int endZ = (fz == VulkanMapChunk::Size - 1) ? 1 : 0;
 			for (int dx = -1; dx <= 1; dx++) {
 				for (int dy = -1; dy <= 1; dy++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						int xx = (cx + dx) & (numChunkWidth - 1);
-						int yy = (cy + dy) & (numChunkHeight - 1);
-						int zz = cz + dz;
+					for (int dz = startZ; dz <= endZ; dz++) {
+						const int xx = ((x + dx) >> VulkanMapChunk::SizeBits) & (numChunkWidth - 1);
+						const int yy = ((y + dy) >> VulkanMapChunk::SizeBits) & (numChunkHeight - 1);
+						const int zz = (z + dz) >> VulkanMapChunk::SizeBits;
 
 						if (zz < 0 || zz >= numChunkDepth)
 							continue;
 
 						VulkanMapChunk* chunk = GetChunk(xx, yy, zz);
-						if (chunk) {
+						if (chunk)
 							chunk->SetNeedsUpdate();
-						}
 					}
 				}
 			}
