@@ -173,8 +173,7 @@ namespace spades {
 			CreateSkyPipeline();
 			CreateMultiplyColorPipeline();
 			CreateDebugLinePipeline();
-			glareRenderer = stmp::make_unique<VulkanGlareRenderer>(*this, renderPass,
-			                                                       device->GetMaxFramesInFlight());
+			glareRenderer = stmp::make_unique<VulkanGlareRenderer>(*this, renderPass);
 
 				mapRenderer = nullptr;
 				modelRenderer = stmp::make_unique<VulkanModelRenderer>(*this);
@@ -515,6 +514,8 @@ namespace spades {
 			DestroySkyPipeline();
 		DestroyMultiplyColorPipeline();
 		DestroyDebugLinePipeline();
+		for (VulkanGrowingBuffer& buffer : debugLineVertices)
+			buffer.Reset();
 		glareRenderer.reset();
 		modelOverlayRenderer.reset();
 		mapLighting.reset();
@@ -776,6 +777,10 @@ namespace spades {
 			return;
 	}
 	Handle<client::IImage> VulkanRenderer::CreateImage(Bitmap& bitmap) {
+		return CreateImage(bitmap, VK_FILTER_LINEAR);
+	}
+
+	Handle<client::IImage> VulkanRenderer::CreateImage(Bitmap& bitmap, VkFilter filter) {
 		SPADES_MARK_FUNCTION();
 		try {
 			uint32_t width = static_cast<uint32_t>(bitmap.GetWidth());
@@ -845,8 +850,7 @@ namespace spades {
 				vkQueueWaitIdle(device->GetGraphicsQueue());
 				vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &commandBuffer);
 
-				// Create sampler for the image
-				vkImage->CreateSampler();
+				vkImage->CreateSampler(filter, filter, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
 				// Wrap in IImage interface
 				return Handle<client::IImage>(
@@ -3334,7 +3338,7 @@ namespace spades {
 		// with the scene's depth still there to keep the first-person view on top.
 		if (glareRenderer) {
 			if (withScene)
-				glareRenderer->Render(commandBuffer, currentFrameSlot);
+				glareRenderer->Render(commandBuffer);
 			glareRenderer->Clear();
 		}
 
@@ -3697,13 +3701,12 @@ namespace spades {
 				vertices.push_back({line.v2.x, line.v2.y, line.v2.z, line.color.x, line.color.y, line.color.z, line.color.w});
 			}
 
-			Handle<VulkanBuffer> vertexBuffer = Handle<VulkanBuffer>::New(
-				device,
+			// Into the frame slot's buffer: what it last drew from it is done with
+			constexpr std::size_t kInitialLineCapacity = 256;
+			const VkBuffer vb = debugLineVertices[GetCurrentFrameIndex()].Fill(
+				device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices.data(),
 				vertices.size() * sizeof(LineVertex),
-				VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-			);
-			vertexBuffer->UpdateData(vertices.data(), vertices.size() * sizeof(LineVertex));
+				kInitialLineCapacity * 2 * sizeof(LineVertex));
 
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, debugLinePipeline);
 
@@ -3716,13 +3719,10 @@ namespace spades {
 			vkCmdPushConstants(commandBuffer, debugLinePipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
 			                   0, sizeof(Matrix4), &mvp);
 
-			VkBuffer vb = vertexBuffer->GetBuffer();
 			VkDeviceSize offset = 0;
 			vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vb, &offset);
 
 			vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0, 0);
-
-			QueueBufferForDeletion(vertexBuffer);
 		}
 
 	} // namespace draw

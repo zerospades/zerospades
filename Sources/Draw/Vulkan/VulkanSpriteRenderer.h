@@ -22,9 +22,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
+
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include <Client/IRenderer.h>
 #include <Core/Math.h>
 #include <Core/RefCountedObject.h>
@@ -92,11 +95,8 @@ namespace spades {
 				Handle<VulkanBuffer> instances;
 				std::size_t instanceCapacity = 0;
 				Handle<VulkanBuffer> view;
-				VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-				/** The image sets allocated this frame, and the images they hold */
-				std::unordered_map<VulkanImage*, VkDescriptorSet> imageSets;
+				/** The images this frame draws with and into */
 				std::vector<Handle<VulkanImage>> images;
-				std::vector<VkFramebuffer> framebuffers;
 
 				/** Whether this frame's sprites are uploaded, and lit as volumes */
 				bool prepared = false;
@@ -136,6 +136,13 @@ namespace spades {
 
 			std::vector<FrameResources> frames;
 
+			/** The layer's and its blur's framebuffers */
+			VulkanFramebufferCache framebuffers;
+			/** A set per frame in flight and image drawn, of `spriteSetLayout` */
+			std::unique_ptr<VulkanDescriptorSetCache> imageSets;
+			/** The full-screen passes' sets, of `textureSetLayout`: made with it */
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
+
 			/** Builds the sprites' pipeline with `layout` from the shaders given, for
 			 * `renderPass` at `samples`, drawing `layer` of soft sprites; with
 			 * `specializeRadiosity`, `USE_RADIOSITY` follows `r_radiosity`. */
@@ -158,9 +165,6 @@ namespace spades {
 			void DrawSprites(VkCommandBuffer, FrameResources&, std::size_t frameSlot,
 			                 VkPipeline pipeline);
 
-			/** A set holding `image` alone, for the full-screen passes */
-			VkDescriptorSet MakeTextureSet(FrameResources&, VulkanImage& image);
-			VkFramebuffer MakeFramebuffer(FrameResources&, VkRenderPass, VulkanImage& image);
 			void CreatePipeline();
 
 			/** Makes the lit pipeline the first time lit sprites are drawn */
@@ -168,9 +172,8 @@ namespace spades {
 			void CreateFrameResources(FrameResources&);
 			void ReserveInstances(FrameResources&, std::size_t count);
 
-			/** The set holding `image` for the frame, made the first time it is asked
-			 * for. */
-			VkDescriptorSet GetImageSet(FrameResources&, VulkanImage& image);
+			/** The set holding the frame's view and `image` */
+			VkDescriptorSet GetImageSet(const FrameResources&, VulkanImage& image);
 
 		public:
 			VulkanSpriteRenderer(VulkanRenderer&);

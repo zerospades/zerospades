@@ -32,6 +32,8 @@
 #include <Core/Math.h>
 
 #include "VulkanDynamicLight.h"
+#include "VulkanFramesInFlight.h"
+#include "VulkanGrowingBuffer.h"
 #include "VulkanSceneLights.h"
 #include "VulkanSceneView.h"
 #include "VulkanSettings.h"
@@ -332,6 +334,8 @@ namespace spades {
 			// Debug line rendering
 			VkPipeline debugLinePipeline;
 			VkPipelineLayout debugLinePipelineLayout;
+			// A frame's lines, one buffer per frame in flight
+			VulkanGrowingBuffer debugLineVertices[MaxFramesInFlight];
 			void CreateDebugLinePipeline();
 			void DestroyDebugLinePipeline();
 			void RenderDebugLines(VkCommandBuffer commandBuffer);
@@ -384,6 +388,9 @@ namespace spades {
 			Handle<client::IModel> RegisterModel(const char* filename) override;
 
 			Handle<client::IImage> CreateImage(Bitmap& bitmap) override;
+			/** An image of `bitmap` sampled with `filter`, clamped to its edges:
+			 * an image keeps the sampler it is made with */
+			Handle<client::IImage> CreateImage(Bitmap& bitmap, VkFilter filter);
 			Handle<client::IModel> CreateModel(VoxelModel& model) override;
 
 			void SetGameMap(stmp::optional<client::GameMap&>) override;

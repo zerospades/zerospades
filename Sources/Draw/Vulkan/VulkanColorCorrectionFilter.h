@@ -20,9 +20,10 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 #include <Core/Math.h>
 
@@ -63,18 +64,14 @@ namespace spades {
 			// little every frame as GL does; negative until the first frame
 			Vector3 smoothedFogColor{-1.0F, -1.0F, -1.0F};
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// One cache per set layout, made once the layouts are
+			std::unique_ptr<VulkanDescriptorSetCache> singleSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> dualSamplerSets;
 
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
-
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-			VkDescriptorSet BindTexture(int frameSlot, VkImageView view);
-			VkDescriptorSet BindTextures(int frameSlot, VkImageView view, VkImageView blurred);
 
 			/** A full-screen pipeline drawing `fragmentShader` with `pipelineLayout` */
 			VkPipeline BuildPipeline(const char* fragmentShader, VkPipelineLayout pipelineLayout);

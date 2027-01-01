@@ -34,6 +34,7 @@
 #include <Gui/SDLVulkanDevice.h>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 SPADES_SETTING(r_hdrAutoExposureMin);
 SPADES_SETTING(r_hdrAutoExposureMax);
@@ -79,19 +80,21 @@ namespace spades {
 		      downsamplePipeline(VK_NULL_HANDLE),
 		      computeGainPipeline(VK_NULL_HANDLE),
 		      applyPipeline(VK_NULL_HANDLE),
+		      framebuffers(device),
 		      exposureInitialized(false) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPasses();
 			InitDescriptorSetLayouts();
 			InitPipelines();
-			InitDescriptorPools();
 			InitExposureImage();
+
+			singleSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			dualSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
 		}
 
 		VulkanAutoExposureFilter::~VulkanAutoExposureFilter() {
@@ -99,17 +102,14 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			singleSamplerSets.reset();
+			dualSamplerSets.reset();
 
 			if (exposureFramebuffer != VK_NULL_HANDLE)
 				vkDestroyFramebuffer(dev, exposureFramebuffer, nullptr);
 			if (exposureImageView != VK_NULL_HANDLE)
-				vkDestroyImageView(dev, exposureImageView, nullptr);
+				device->DestroyImageView(exposureImageView);
 			if (exposureImage != VK_NULL_HANDLE)
 				vmaDestroyImage(device->GetAllocator(), exposureImage, exposureAlloc);
 
@@ -308,24 +308,6 @@ namespace spades {
 			applyPipeline       = MakePipeline(applyFS,       applyLayout,       ppRenderPass,        noBlend,  "auto exposure apply");
 		}
 
-		void VulkanAutoExposureFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// Each frame slot needs enough sets for the full downsample chain
-			// (~14 levels for 1920×1080) plus the apply pass.
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes    = &size;
-			info.maxSets       = 32;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create descriptor pool");
-			}
-		}
-
 		void VulkanAutoExposureFilter::InitExposureImage() {
 			VkDevice dev     = device->GetDevice();
 			VmaAllocator vma = device->GetAllocator();
@@ -395,80 +377,6 @@ namespace spades {
 		//  Per-frame helpers
 		// ─────────────────────────────────────────────────────────────
 
-		VkFramebuffer VulkanAutoExposureFilter::MakeFramebuffer(VkRenderPass rp,
-		                                                         VulkanImage* image,
-		                                                         int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass      = rp;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments    = &view;
-			fbInfo.width           = image->GetWidth();
-			fbInfo.height          = image->GetHeight();
-			fbInfo.layers          = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create post-process framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanAutoExposureFilter::BindTexture(int frameSlot,
-		                                                       VkDescriptorSetLayout dsl,
-		                                                       VkImageView view) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &dsl;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate descriptor set");
-
-			VkDescriptorImageInfo img{linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet  w{};
-			w.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet          = set;
-			w.dstBinding      = 0;
-			w.descriptorCount = 1;
-			w.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo      = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanAutoExposureFilter::BindTextures(int frameSlot,
-		                                                        VkDescriptorSetLayout dsl,
-		                                                        VkImageView view0,
-		                                                        VkImageView view1) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &dsl;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate descriptor set");
-
-			VkDescriptorImageInfo imgs[2]{
-			    {linearSampler, view0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			    {linearSampler, view1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			};
-			VkWriteDescriptorSet writes[2]{};
-			for (int i = 0; i < 2; ++i) {
-				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
-				writes[i].dstBinding      = static_cast<uint32_t>(i);
-				writes[i].descriptorCount = 1;
-				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				writes[i].pImageInfo      = &imgs[i];
-			}
-			vkUpdateDescriptorSets(device->GetDevice(), 2, writes, 0, nullptr);
-			return set;
-		}
-
 		void VulkanAutoExposureFilter::DrawFullscreen(VkCommandBuffer cmd,
 		                                               VkRenderPass rp,
 		                                               VkFramebuffer fb,
@@ -512,17 +420,6 @@ namespace spades {
 		                                       float dt) {
 			SPADES_MARK_FUNCTION();
 
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			// Reclaim per-frame resources from the previous use of this slot.
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
-
 			// ── 1. Downsample + preprocess ────────────────────────────────
 			// First level: brightness extraction.  Subsequent levels: passthrough
 			// (bilinear average via linear filtering on the smaller target).
@@ -540,8 +437,8 @@ namespace spades {
 				uint32_t nh = (h + 1) / 2;
 
 				Handle<VulkanImage> dst = pool->Acquire(nw, nh, colorFormat);
-				VkFramebuffer fb = MakeFramebuffer(ppRenderPass, dst.GetPointerOrNull(), frameSlot);
-				VkDescriptorSet ds = BindTexture(frameSlot, singleSamplerDSL, srcView);
+				VkFramebuffer fb = framebuffers.Get(ppRenderPass, *dst);
+				VkDescriptorSet ds = singleSamplerSets->Get(srcView, linearSampler);
 
 				DrawFullscreen(cmd, ppRenderPass, fb, nw, nh,
 				               first ? preprocessPipeline : downsamplePipeline,
@@ -567,7 +464,7 @@ namespace spades {
 			    rate
 			};
 
-			VkDescriptorSet gainDS = BindTexture(frameSlot, singleSamplerDSL, srcView);
+			VkDescriptorSet gainDS = singleSamplerSets->Get(srcView, linearSampler);
 
 			if (!exposureInitialized) {
 				// First frame: use gainFirstRenderPass (CLEAR to white, UNDEFINED initial).
@@ -650,10 +547,22 @@ namespace spades {
 			uint32_t rw = static_cast<uint32_t>(renderer.GetRenderWidth());
 			uint32_t rh = static_cast<uint32_t>(renderer.GetRenderHeight());
 
-			VkFramebuffer applyFB = MakeFramebuffer(ppRenderPass, output, frameSlot);
-			VkDescriptorSet applyDS = BindTextures(frameSlot, dualSamplerDSL,
-			                                       input->GetImageView(),
-			                                       exposureImageView);
+			VkFramebuffer applyFB = framebuffers.Get(ppRenderPass, *output);
+
+			// Binding 0: the scene, binding 1: the accumulated gain.
+			const VkDescriptorImageInfo applyImages[2]{
+			    {linearSampler, input->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {linearSampler, exposureImageView,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			};
+			VkWriteDescriptorSet applyWrites[2]{};
+			for (uint32_t i = 0; i < 2; ++i) {
+				applyWrites[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				applyWrites[i].dstBinding      = i;
+				applyWrites[i].descriptorCount = 1;
+				applyWrites[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				applyWrites[i].pImageInfo      = &applyImages[i];
+			}
+			VkDescriptorSet applyDS = dualSamplerSets->Get(applyWrites, 2);
 
 			// Inline apply draw so we can push the invGamma constant between
 			// pipeline-bind and draw. invGamma = 1.0 / r_hdrGamma, clamped

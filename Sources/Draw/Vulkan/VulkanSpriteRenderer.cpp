@@ -71,9 +71,6 @@ namespace spades {
 			/** The fewest sprites a frame's instance buffer is made for */
 			constexpr std::size_t kInitialInstanceCapacity = 1024;
 
-			/** The most images a frame's sprites use, a descriptor set each */
-			constexpr std::uint32_t kMaxImagesPerFrame = 1024;
-
 			/** The vertices of a sprite's quad, as a triangle strip */
 			constexpr std::uint32_t kQuadVertices = 4;
 
@@ -100,7 +97,8 @@ namespace spades {
 		    : renderer(r),
 		      device(r.GetDevice()),
 		      softParticles((int)renderer.GetSettings().r_softParticles != 0),
-		      litParticles((int)renderer.GetSettings().r_softParticles >= 2) {
+		      litParticles((int)renderer.GetSettings().r_softParticles >= 2),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
 
 			VkDevice vkDevice = device->GetDevice();
@@ -120,6 +118,10 @@ namespace spades {
 			if (vkCreateDescriptorSetLayout(vkDevice, &layoutInfo, nullptr, &spriteSetLayout) !=
 			    VK_SUCCESS)
 				SPRaise("Failed to create the sprite descriptor set layout");
+			imageSets.reset(new VulkanDescriptorSetCache(
+			  device, spriteSetLayout,
+			  {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+			   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, softParticles ? 2u : 1u}}));
 
 			frames.resize(device->GetMaxFramesInFlight());
 			for (FrameResources& frame : frames)
@@ -130,12 +132,9 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			VkDevice vkDevice = device->GetDevice();
-			for (FrameResources& frame : frames) {
-				for (VkFramebuffer framebuffer : frame.framebuffers)
-					vkDestroyFramebuffer(vkDevice, framebuffer, nullptr);
-				if (frame.descriptorPool != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(vkDevice, frame.descriptorPool, nullptr);
-			}
+			framebuffers.Clear();
+			imageSets.reset();
+			textureSets.reset();
 			for (VkPipeline built :
 			     {pipeline, litPipeline, lowPipeline, litLowPipeline, blurPipeline, compositePipeline})
 				if (built != VK_NULL_HANDLE)
@@ -162,19 +161,6 @@ namespace spades {
 			                                       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, hostVisible);
 			frame.view->Map();
 			ReserveInstances(frame, kInitialInstanceCapacity);
-
-			std::array<VkDescriptorPoolSize, 2> poolSizes{{
-			  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxImagesPerFrame},
-			  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxImagesPerFrame * 2},
-			}};
-			VkDescriptorPoolCreateInfo poolInfo{};
-			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.maxSets = kMaxImagesPerFrame;
-			poolInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
-			poolInfo.pPoolSizes = poolSizes.data();
-			if (vkCreateDescriptorPool(device->GetDevice(), &poolInfo, nullptr,
-			                           &frame.descriptorPool) != VK_SUCCESS)
-				SPRaise("Failed to create a sprite descriptor pool");
 		}
 
 		void VulkanSpriteRenderer::ReserveInstances(FrameResources& frame, std::size_t count) {
@@ -346,6 +332,8 @@ namespace spades {
 			if (vkCreateDescriptorSetLayout(vkDevice, &layoutInfo, nullptr, &textureSetLayout) !=
 			    VK_SUCCESS)
 				SPRaise("Failed to create the sprite layer descriptor set layout");
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, textureSetLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
 
 			// The blur takes the step between its taps, along one axis or the other.
 			const VkPushConstantRange blurPush =
@@ -455,24 +443,8 @@ namespace spades {
 			sprites.clear();
 		}
 
-		VkDescriptorSet VulkanSpriteRenderer::GetImageSet(FrameResources& frame,
+		VkDescriptorSet VulkanSpriteRenderer::GetImageSet(const FrameResources& frame,
 		                                                  VulkanImage& image) {
-			auto found = frame.imageSets.find(&image);
-			if (found != frame.imageSets.end())
-				return found->second;
-
-			VkDevice vkDevice = device->GetDevice();
-
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = frame.descriptorPool;
-			allocInfo.descriptorSetCount = 1;
-			allocInfo.pSetLayouts = &spriteSetLayout;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(vkDevice, &allocInfo, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate a sprite descriptor set: more than %u images",
-				        kMaxImagesPerFrame);
-
 			const VkDescriptorBufferInfo viewInfo{frame.view->GetBuffer(), 0, VK_WHOLE_SIZE};
 			std::array<VkDescriptorImageInfo, 2> imageInfos{{
 			  {image.GetSampler(), image.GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -481,7 +453,6 @@ namespace spades {
 			std::array<VkWriteDescriptorSet, 3> writes{};
 			for (VkWriteDescriptorSet& write : writes) {
 				write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				write.dstSet = set;
 				write.descriptorCount = 1;
 			}
 			writes[0].dstBinding = 0;
@@ -494,63 +465,15 @@ namespace spades {
 			if (softParticles) {
 				// The scene's depth as a single-sample R32F image, whatever the
 				// attachment's sample count
-				Handle<VulkanImage> depth = renderer.GetFramebufferManager()->GetResolvedDepthImage();
-				imageInfos[1] = {depth->GetSampler(), depth->GetImageView(),
+				VulkanImage& depth = *renderer.GetFramebufferManager()->GetResolvedDepthImage();
+				imageInfos[1] = {depth.GetSampler(), depth.GetImageView(),
 				                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 				writes[2].dstBinding = 2;
 				writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[2].pImageInfo = &imageInfos[1];
 				writeCount = 3;
-				frame.images.push_back(depth);
 			}
-			vkUpdateDescriptorSets(vkDevice, writeCount, writes.data(), 0, nullptr);
-
-			frame.imageSets.emplace(&image, set);
-			frame.images.push_back(Handle<VulkanImage>(&image));
-			return set;
-		}
-
-		VkDescriptorSet VulkanSpriteRenderer::MakeTextureSet(FrameResources& frame,
-		                                                     VulkanImage& image) {
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = frame.descriptorPool;
-			allocInfo.descriptorSetCount = 1;
-			allocInfo.pSetLayouts = &textureSetLayout;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &allocInfo, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate a sprite layer descriptor set");
-
-			const VkDescriptorImageInfo imageInfo{linearSampler, image.GetImageView(),
-			                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet write{};
-			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			write.dstSet = set;
-			write.dstBinding = 0;
-			write.descriptorCount = 1;
-			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			write.pImageInfo = &imageInfo;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &write, 0, nullptr);
-			return set;
-		}
-
-		VkFramebuffer VulkanSpriteRenderer::MakeFramebuffer(FrameResources& frame,
-		                                                    VkRenderPass renderPass,
-		                                                    VulkanImage& image) {
-			const VkImageView view = image.GetImageView();
-			VkFramebufferCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			info.renderPass = renderPass;
-			info.attachmentCount = 1;
-			info.pAttachments = &view;
-			info.width = image.GetWidth();
-			info.height = image.GetHeight();
-			info.layers = 1;
-			VkFramebuffer framebuffer;
-			if (vkCreateFramebuffer(device->GetDevice(), &info, nullptr, &framebuffer) != VK_SUCCESS)
-				SPRaise("Failed to create a sprite layer framebuffer");
-			frame.framebuffers.push_back(framebuffer);
-			return framebuffer;
+			return imageSets->Get(writes.data(), writeCount);
 		}
 
 		void VulkanSpriteRenderer::Upload(FrameResources& frame, std::size_t frameSlot) {
@@ -559,13 +482,7 @@ namespace spades {
 			frame.prepared = true;
 
 			// What the frame drew with last time is done with: its fence was waited for.
-			VkDevice vkDevice = device->GetDevice();
-			vkResetDescriptorPool(vkDevice, frame.descriptorPool, 0);
-			frame.imageSets.clear();
 			frame.images.clear();
-			for (VkFramebuffer framebuffer : frame.framebuffers)
-				vkDestroyFramebuffer(vkDevice, framebuffer, nullptr);
-			frame.framebuffers.clear();
 			frame.lowResolution = Handle<VulkanImage>();
 
 			if (sprites.empty())
@@ -600,11 +517,19 @@ namespace spades {
 			if (frame.lit)
 				PrepareLitPipeline();
 
-			// The sprites, in the order they were added
+			// The scene's depth, which soft sprites fade into, for as long as the
+			// frame reads it
+			if (softParticles)
+				frame.images.push_back(renderer.GetFramebufferManager()->GetResolvedDepthImage());
+
+			// The sprites, in the order they were added, and the image of each run
+			// of them for as long as the frame draws with it
 			ReserveInstances(frame, sprites.size());
 			auto* instances = static_cast<Instance*>(frame.instances->Map());
 			for (std::size_t i = 0; i < sprites.size(); i++) {
 				const Sprite& sprite = sprites[i];
+				if (i == 0 || sprite.image != sprites[i - 1].image)
+					frame.images.push_back(Handle<VulkanImage>(sprite.image));
 				Instance& out = instances[i];
 				Store(out.centerRadius, sprite.center, sprite.radius);
 				// The shaders light a scattering sprite: by the daylight and the dynamic
@@ -699,7 +624,7 @@ namespace spades {
 				VkRenderPassBeginInfo begin{};
 				begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 				begin.renderPass = renderPass;
-				begin.framebuffer = MakeFramebuffer(frame, renderPass, target);
+				begin.framebuffer = framebuffers.Get(renderPass, target);
 				begin.renderArea = area;
 				begin.clearValueCount = clear ? 1 : 0;
 				begin.pClearValues = clear ? &clearValue : nullptr;
@@ -722,7 +647,7 @@ namespace spades {
 				beginPass(blurRenderPass, target, false);
 				vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, blurPipeline);
-				const VkDescriptorSet set = MakeTextureSet(frame, source);
+				const VkDescriptorSet set = textureSets->Get(source.GetImageView(), linearSampler);
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, blurLayout, 0,
 				                        1, &set, 0, nullptr);
 				PushConstants(commandBuffer, blurLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -752,7 +677,8 @@ namespace spades {
 				                          (float)renderer.GetRenderHeight(), 0.0F, 1.0F};
 				vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
 				vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, compositePipeline);
-				const VkDescriptorSet set = MakeTextureSet(frame, *frame.lowResolution);
+				const VkDescriptorSet set =
+				  textureSets->Get(frame.lowResolution->GetImageView(), linearSampler);
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 				                        compositeLayout, 0, 1, &set, 0, nullptr);
 				vkCmdDraw(commandBuffer, 3, 1, 0, 0);

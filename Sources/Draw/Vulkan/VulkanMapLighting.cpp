@@ -136,7 +136,7 @@ namespace spades {
 			volumeSampler = VK_NULL_HANDLE;
 			for (Volume* volume : {&openSky, &noRadiosity}) {
 				if (volume->view != VK_NULL_HANDLE)
-					vkDestroyImageView(vkDevice, volume->view, nullptr);
+					device->DestroyImageView(volume->view);
 				if (volume->image != VK_NULL_HANDLE)
 					vmaDestroyImage(device->GetAllocator(), volume->image, volume->allocation);
 				*volume = Volume{};

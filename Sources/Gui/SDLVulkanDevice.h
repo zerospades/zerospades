@@ -63,9 +63,41 @@ namespace spades {
 				void operator=(const Resource&) = delete;
 			};
 
+			/**
+			 * Base of what is kept for as long as an image view lasts: a
+			 * framebuffer on it, a descriptor set that names it. It is told of
+			 * every view about to be destroyed (`DestroyImageView`), so that it
+			 * lets go of what it made from that view before the handle can name
+			 * another.
+			 */
+			class ImageViewObserver {
+				friend class SDLVulkanDevice;
+				SDLVulkanDevice& owner;
+
+			protected:
+				explicit ImageViewObserver(SDLVulkanDevice& device);
+				~ImageViewObserver();
+
+				/** `view` is about to be destroyed: nothing in flight uses it any
+				 * more. Must not destroy a view itself. */
+				virtual void ImageViewDestroyed(VkImageView view) = 0;
+
+			public:
+				ImageViewObserver(const ImageViewObserver&) = delete;
+				void operator=(const ImageViewObserver&) = delete;
+			};
+
+			/** Destroys `view`, which nothing in flight may use any more, once
+			 * every `ImageViewObserver` was told. Every image view made from this
+			 * device ends here. */
+			void DestroyImageView(VkImageView view);
+
 		private:
 			std::mutex resourcesMutex;
 			std::unordered_set<Resource*> resources;
+
+			std::mutex imageViewObserversMutex;
+			std::unordered_set<ImageViewObserver*> imageViewObservers;
 
 			SDL_Window* window;
 			int w, h;

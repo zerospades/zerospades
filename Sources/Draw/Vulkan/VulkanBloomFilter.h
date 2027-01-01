@@ -21,10 +21,12 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
 #include <Client/IImage.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -70,9 +72,11 @@ namespace spades {
 			VkPipeline upsamplePipeline;
 			VkPipeline compositePipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// One cache per set layout, made once the layouts are.
+			std::unique_ptr<VulkanDescriptorSetCache> singleSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> dualSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> quadSamplerSets;
 
 			// LensDust composite inputs
 			Handle<client::IImage> dustImage;      // Textures/LensDustTexture.jpg
@@ -87,16 +91,6 @@ namespace spades {
 			void InitRenderPass();
 			void InitDescriptorSetLayouts();
 			void InitPipelines();
-			void InitDescriptorPools();
-
-			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* image, int frameSlot);
-
-			VkDescriptorSet BindTexture(int frameSlot, VkDescriptorSetLayout dsl,
-			                            VkImageView view);
-			VkDescriptorSet BindTextures(int frameSlot, VkDescriptorSetLayout dsl,
-			                             VkImageView view0, VkImageView view1);
-			VkDescriptorSet BindTextures4(int frameSlot, const VkImageView* views,
-			                              const VkSampler* samplers);
 
 			void DrawFullscreen(VkCommandBuffer cmd, VkRenderPass rp, VkFramebuffer fb,
 			                    uint32_t width, uint32_t height,

@@ -73,18 +73,20 @@ namespace spades {
 		      layout(VK_NULL_HANDLE),
 		      pipeline(VK_NULL_HANDLE),
 		      blurLayout(VK_NULL_HANDLE),
-		      blurPipeline(VK_NULL_HANDLE) {
+		      blurPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPass();
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			singleSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			dualSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
 		}
 
 		VulkanColorCorrectionFilter::~VulkanColorCorrectionFilter() {
@@ -92,12 +94,9 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			singleSamplerSets.reset();
+			dualSamplerSets.reset();
 
 			if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, pipeline, nullptr);
 			if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, layout, nullptr);
@@ -207,102 +206,10 @@ namespace spades {
 			  BuildPipeline("Shaders/Vulkan/PostFilters/ColorCorrectionBlur.vk.fs.spv", blurLayout);
 		}
 
-		void VulkanColorCorrectionFilter::InitDescriptorPools() {
-			// A frame's sets: the blur's input, and the input with its blur
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes = &size;
-			info.maxSets = 4;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(device->GetDevice(), &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create ColorCorrection descriptor pool");
-			}
-		}
-
-		VkFramebuffer VulkanColorCorrectionFilter::MakeFramebuffer(VulkanImage* image, int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass = ppRenderPass;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments = &view;
-			fbInfo.width = image->GetWidth();
-			fbInfo.height = image->GetHeight();
-			fbInfo.layers = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create ColorCorrection framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanColorCorrectionFilter::BindTexture(int frameSlot, VkImageView view) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &singleSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate ColorCorrection descriptor set");
-
-			VkDescriptorImageInfo img{linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet w{};
-			w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet = set;
-			w.dstBinding = 0;
-			w.descriptorCount = 1;
-			w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanColorCorrectionFilter::BindTextures(int frameSlot, VkImageView view,
-		                                                          VkImageView blurred) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &dualSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate ColorCorrection descriptor set");
-
-			const VkDescriptorImageInfo images[2] = {
-			  {linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			  {linearSampler, blurred, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-			VkWriteDescriptorSet writes[2]{};
-			for (uint32_t i = 0; i < 2; ++i) {
-				writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet = set;
-				writes[i].dstBinding = i;
-				writes[i].descriptorCount = 1;
-				writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				writes[i].pImageInfo = &images[i];
-			}
-			vkUpdateDescriptorSets(device->GetDevice(), 2, writes, 0, nullptr);
-			return set;
-		}
-
 		void VulkanColorCorrectionFilter::Filter(VkCommandBuffer cmd,
 		                                         VulkanImage* input,
 		                                         VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
-
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
 
 			// Compute tint and saturation per-frame to track live fog colour.
 			// Mirrors GLRenderer.cpp:1040-1059.
@@ -403,7 +310,7 @@ namespace spades {
 				VkRenderPassBeginInfo blurBegin{};
 				blurBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 				blurBegin.renderPass = ppRenderPass;
-				blurBegin.framebuffer = MakeFramebuffer(blurred.GetPointerOrNull(), frameSlot);
+				blurBegin.framebuffer = framebuffers.Get(ppRenderPass, *blurred);
 				blurBegin.renderArea.extent = {blurred->GetWidth(), blurred->GetHeight()};
 				vkCmdBeginRenderPass(cmd, &blurBegin, VK_SUBPASS_CONTENTS_INLINE);
 
@@ -414,7 +321,8 @@ namespace spades {
 				vkCmdSetScissor(cmd, 0, 1, &blurScissor);
 
 				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blurPipeline);
-				const VkDescriptorSet blurSet = BindTexture(frameSlot, input->GetImageView());
+				const VkDescriptorSet blurSet =
+				  singleSamplerSets->Get(input->GetImageView(), linearSampler);
 				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blurLayout, 0, 1,
 				                        &blurSet, 0, nullptr);
 				PushConstants(cmd, blurLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -426,10 +334,22 @@ namespace spades {
 				pc.sharpeningFinalGain = 0.0F;
 			}
 
-			VkFramebuffer fb = MakeFramebuffer(output, frameSlot);
-			VkDescriptorSet dsSet =
-			  BindTextures(frameSlot, input->GetImageView(),
-			               blurred ? blurred->GetImageView() : input->GetImageView());
+			VkFramebuffer fb = framebuffers.Get(ppRenderPass, *output);
+
+			// Binding 0: the input, binding 1: its blur, or the input again without one
+			const VkDescriptorImageInfo images[2] = {
+			  {linearSampler, input->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			  {linearSampler, blurred ? blurred->GetImageView() : input->GetImageView(),
+			   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+			VkWriteDescriptorSet writes[2]{};
+			for (uint32_t i = 0; i < 2; ++i) {
+				writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[i].dstBinding = i;
+				writes[i].descriptorCount = 1;
+				writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[i].pImageInfo = &images[i];
+			}
+			VkDescriptorSet dsSet = dualSamplerSets->Get(writes, 2);
 
 			VkRenderPassBeginInfo rpBegin{};
 			rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;

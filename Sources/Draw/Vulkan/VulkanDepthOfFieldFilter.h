@@ -20,9 +20,11 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -80,22 +82,20 @@ namespace spades {
 			VkPipelineLayout passthroughLayout;
 			VkPipeline passthroughPipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// One cache per set layout, made once the layouts are.
+			std::unique_ptr<VulkanDescriptorSetCache> singleSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> dualSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> quadSamplerSets;
 
 			void InitRenderPasses();
 			void InitDescriptorSetLayouts();
 			void InitPipelines();
-			void InitDescriptorPools();
 
-			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* img, int frameSlot);
-
-			// Allocate a descriptor set and write N combined-image-sampler bindings.
-			// views and samplers must be arrays of length count.
-			VkDescriptorSet BindImages(int frameSlot, VkDescriptorSetLayout dsl,
-			                           const VkImageView* views, const VkSampler* samplers,
-			                           uint32_t count);
+			// The set of `sets` holding `views` at bindings 0 to count - 1, each
+			// read through linearSampler.
+			VkDescriptorSet BindImages(VulkanDescriptorSetCache& sets,
+			                           const VkImageView* views, uint32_t count);
 
 			void DrawFullscreen(VkCommandBuffer cmd, VkRenderPass rp, VkFramebuffer fb,
 			                    uint32_t w, uint32_t h,
@@ -104,8 +104,7 @@ namespace spades {
 
 			// Separable Gaussian blur on a R8 CoC image.
 			// Returns a new CoC image; caller must add to deferred.
-			Handle<VulkanImage> BlurCoC(VkCommandBuffer cmd, VulkanImage* coc,
-			                            float spread, int frameSlot,
+			Handle<VulkanImage> BlurCoC(VkCommandBuffer cmd, VulkanImage* coc, float spread,
 			                            std::vector<Handle<VulkanImage>>& deferred);
 
 			// Scatter-blur along one direction.
@@ -113,8 +112,7 @@ namespace spades {
 			// Returns a new colour image; caller must add inputs to deferred when done.
 			Handle<VulkanImage> DoBlur(VkCommandBuffer cmd, VulkanImage* buffer,
 			                           VulkanImage* coc,
-			                           float offsetPixX, float offsetPixY,
-			                           int frameSlot, bool highQuality,
+			                           float offsetPixX, float offsetPixY, bool highQuality,
 			                           std::vector<Handle<VulkanImage>>& deferred);
 
 			bool HighQuality() const;

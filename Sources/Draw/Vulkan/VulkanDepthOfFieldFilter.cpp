@@ -35,6 +35,7 @@
 #include <Gui/SDLVulkanDevice.h>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 SPADES_SETTING(r_depthOfField);
 SPADES_SETTING(r_depthOfFieldMaxCoc);
@@ -92,30 +93,32 @@ namespace spades {
 		      addMixPipeline(VK_NULL_HANDLE),
 		      doFMixPipeline(VK_NULL_HANDLE),
 		      passthroughLayout(VK_NULL_HANDLE),
-		      passthroughPipeline(VK_NULL_HANDLE) {
+		      passthroughPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPasses();
 			InitDescriptorSetLayouts();
 			InitPipelines();
-			InitDescriptorPools();
+
+			singleSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			dualSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
+			quadSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, quadSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}}));
 		}
 
 		VulkanDepthOfFieldFilter::~VulkanDepthOfFieldFilter() {
 			SPADES_MARK_FUNCTION();
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			singleSamplerSets.reset();
+			dualSamplerSets.reset();
+			quadSamplerSets.reset();
 
 			auto DestroyPipeline = [&](VkPipeline& p) {
 				if (p != VK_NULL_HANDLE) { vkDestroyPipeline(dev, p, nullptr); p = VK_NULL_HANDLE; }
@@ -324,75 +327,25 @@ namespace spades {
 			passthroughPipeline = MakePipeline(passthroughFS, passthroughLayout, colorRenderPass, "DoF passthrough");
 		}
 
-		void VulkanDepthOfFieldFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// Generous per-frame budget: up to 64 descriptor sets,
-			// up to 256 combined-image-sampler bindings.
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes    = &size;
-			info.maxSets       = 64;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create DoF descriptor pool");
-			}
-		}
-
 		// ─────────────────────────────────────────────────────────────────────
 		//  Per-frame helpers
 		// ─────────────────────────────────────────────────────────────────────
 
-		VkFramebuffer VulkanDepthOfFieldFilter::MakeFramebuffer(VkRenderPass rp, VulkanImage* img,
-		                                                         int frameSlot) {
-			VkImageView view = img->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass      = rp;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments    = &view;
-			fbInfo.width           = img->GetWidth();
-			fbInfo.height          = img->GetHeight();
-			fbInfo.layers          = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create DoF framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanDepthOfFieldFilter::BindImages(int frameSlot,
-		                                                      VkDescriptorSetLayout dsl,
+		VkDescriptorSet VulkanDepthOfFieldFilter::BindImages(VulkanDescriptorSetCache& sets,
 		                                                      const VkImageView* views,
-		                                                      const VkSampler* samplers,
 		                                                      uint32_t count) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &dsl;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate DoF descriptor set");
-
 			std::vector<VkDescriptorImageInfo> imgInfos(count);
 			std::vector<VkWriteDescriptorSet>  writes(count);
 			for (uint32_t i = 0; i < count; ++i) {
-				imgInfos[i] = {samplers[i], views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+				imgInfos[i] = {linearSampler, views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 				writes[i]   = {};
 				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
 				writes[i].dstBinding      = i;
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[i].pImageInfo      = &imgInfos[i];
 			}
-			vkUpdateDescriptorSets(device->GetDevice(), count, writes.data(), 0, nullptr);
-			return set;
+			return sets.Get(writes.data(), count);
 		}
 
 		void VulkanDepthOfFieldFilter::DrawFullscreen(VkCommandBuffer cmd, VkRenderPass rp,
@@ -436,7 +389,7 @@ namespace spades {
 
 		Handle<VulkanImage> VulkanDepthOfFieldFilter::BlurCoC(
 		    VkCommandBuffer cmd, VulkanImage* coc, float spread,
-		    int frameSlot, std::vector<Handle<VulkanImage>>& deferred) {
+		    std::vector<Handle<VulkanImage>>& deferred) {
 			auto* pool = renderer.GetTemporaryImagePool();
 			uint32_t w = coc->GetWidth();
 			uint32_t h = coc->GetHeight();
@@ -444,10 +397,8 @@ namespace spades {
 			// X-direction pass.
 			Handle<VulkanImage> tempX = pool->Acquire(w, h, VK_FORMAT_R8_UNORM);
 			{
-				VkImageView  v = coc->GetImageView();
-				VkSampler    s = linearSampler;
-				VkDescriptorSet ds = BindImages(frameSlot, singleSamplerDSL, &v, &s, 1);
-				VkFramebuffer   fb = MakeFramebuffer(cocRenderPass, tempX.GetPointerOrNull(), frameSlot);
+				VkDescriptorSet ds = singleSamplerSets->Get(coc->GetImageView(), linearSampler);
+				VkFramebuffer   fb = framebuffers.Get(cocRenderPass, *tempX);
 				PushConstants(cmd, gauss1DLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
 				              Gauss1DPushConstants{{spread / (float)w, 0.0f}});
 				DrawFullscreen(cmd, cocRenderPass, fb, w, h, gauss1DPipeline, gauss1DLayout, ds);
@@ -456,10 +407,8 @@ namespace spades {
 			// Y-direction pass.
 			Handle<VulkanImage> result = pool->Acquire(w, h, VK_FORMAT_R8_UNORM);
 			{
-				VkImageView  v = tempX->GetImageView();
-				VkSampler    s = linearSampler;
-				VkDescriptorSet ds = BindImages(frameSlot, singleSamplerDSL, &v, &s, 1);
-				VkFramebuffer   fb = MakeFramebuffer(cocRenderPass, result.GetPointerOrNull(), frameSlot);
+				VkDescriptorSet ds = singleSamplerSets->Get(tempX->GetImageView(), linearSampler);
+				VkFramebuffer   fb = framebuffers.Get(cocRenderPass, *result);
 				PushConstants(cmd, gauss1DLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
 				              Gauss1DPushConstants{{0.0f, spread / (float)h}});
 				DrawFullscreen(cmd, cocRenderPass, fb, w, h, gauss1DPipeline, gauss1DLayout, ds);
@@ -471,8 +420,7 @@ namespace spades {
 
 		Handle<VulkanImage> VulkanDepthOfFieldFilter::DoBlur(
 		    VkCommandBuffer cmd, VulkanImage* buffer, VulkanImage* coc,
-		    float offsetPixX, float offsetPixY,
-		    int frameSlot, bool highQuality,
+		    float offsetPixX, float offsetPixY, bool highQuality,
 		    std::vector<Handle<VulkanImage>>& deferred) {
 			auto* pool = renderer.GetTemporaryImagePool();
 			uint32_t w = buffer->GetWidth();
@@ -489,9 +437,8 @@ namespace spades {
 				Handle<VulkanImage> dst = pool->Acquire(w, h, colorFormat);
 
 				VkImageView  views[2]   = {src->GetImageView(), coc->GetImageView()};
-				VkSampler    smpls[2]   = {linearSampler, linearSampler};
-				VkDescriptorSet ds      = BindImages(frameSlot, dualSamplerDSL, views, smpls, 2);
-				VkFramebuffer   fb      = MakeFramebuffer(colorRenderPass, dst.GetPointerOrNull(), frameSlot);
+				VkDescriptorSet ds      = BindImages(*dualSamplerSets, views, 2);
+				VkFramebuffer   fb      = framebuffers.Get(colorRenderPass, *dst);
 
 				PushConstants(cmd, blurLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
 				              BlurPushConstants{{offsetPixX / (float)w, offsetPixY / (float)h}});
@@ -511,10 +458,8 @@ namespace spades {
 			if (!current) {
 				// Passthrough: copy buffer to a new temp image so the caller gets ownership.
 				Handle<VulkanImage> dst = pool->Acquire(w, h, colorFormat);
-				VkImageView  v = buffer->GetImageView();
-				VkSampler    s = linearSampler;
-				VkDescriptorSet ds = BindImages(frameSlot, singleSamplerDSL, &v, &s, 1);
-				VkFramebuffer   fb = MakeFramebuffer(colorRenderPass, dst.GetPointerOrNull(), frameSlot);
+				VkDescriptorSet ds = singleSamplerSets->Get(buffer->GetImageView(), linearSampler);
+				VkFramebuffer   fb = framebuffers.Get(colorRenderPass, *dst);
 				DrawFullscreen(cmd, colorRenderPass, fb, w, h, passthroughPipeline, passthroughLayout, ds);
 				return dst;
 			}
@@ -529,17 +474,6 @@ namespace spades {
 		void VulkanDepthOfFieldFilter::Filter(VkCommandBuffer cmd,
 		                                       VulkanImage* input, VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
-
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			// Reclaim per-frame resources.
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
 
 			const client::SceneDefinition& def = renderer.GetSceneDef();
 			float blurDepthRange = def.depthOfFieldFocalLength;
@@ -582,10 +516,8 @@ namespace spades {
 
 			Handle<VulkanImage> coc = pool->Acquire(w2, h2, VK_FORMAT_R8_UNORM);
 			{
-				VkImageView  v = depthImg->GetImageView();
-				VkSampler    s = depthImg->GetSampler();
-				VkDescriptorSet ds = BindImages(frameSlot, singleSamplerDSL, &v, &s, 1);
-				VkFramebuffer   fb = MakeFramebuffer(cocRenderPass, coc.GetPointerOrNull(), frameSlot);
+				VkDescriptorSet ds = singleSamplerSets->Get(depthImg->GetImageView(), depthImg->GetSampler());
+				VkFramebuffer   fb = framebuffers.Get(cocRenderPass, *coc);
 				vkCmdPushConstants(cmd, cocGenLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
 				                   0, sizeof(cp), &cp);
 				DrawFullscreen(cmd, cocRenderPass, fb, w2, h2, cocGenPipeline, cocGenLayout, ds);
@@ -599,24 +531,21 @@ namespace spades {
 				finalCoc = std::move(coc);
 			} else {
 				// BlurCoC with spread = 1.0.
-				Handle<VulkanImage> cocBlur = BlurCoC(cmd, coc.GetPointerOrNull(), 1.0f,
-				                                       frameSlot, deferred);
+				Handle<VulkanImage> cocBlur = BlurCoC(cmd, coc.GetPointerOrNull(), 1.0f, deferred);
 
 				// CoCMix: blend coc + cocBlur → coc2.
 				Handle<VulkanImage> coc2 = pool->Acquire(w2, h2, VK_FORMAT_R8_UNORM);
 				{
 					VkImageView  views[2]  = {coc->GetImageView(), cocBlur->GetImageView()};
-					VkSampler    smpls[2]  = {linearSampler, linearSampler};
-					VkDescriptorSet ds     = BindImages(frameSlot, dualSamplerDSL, views, smpls, 2);
-					VkFramebuffer   fb     = MakeFramebuffer(cocRenderPass, coc2.GetPointerOrNull(),
-					                                         frameSlot);
+					VkDescriptorSet ds     = BindImages(*dualSamplerSets, views, 2);
+					VkFramebuffer   fb     = framebuffers.Get(cocRenderPass, *coc2);
 					DrawFullscreen(cmd, cocRenderPass, fb, w2, h2, cocMixPipeline, dualLayout, ds);
 				}
 				deferred.push_back(std::move(cocBlur));
 				deferred.push_back(std::move(coc));
 
 				// BlurCoC with spread = 0.5 → finalCoc.
-				finalCoc = BlurCoC(cmd, coc2.GetPointerOrNull(), 0.5f, frameSlot, deferred);
+				finalCoc = BlurCoC(cmd, coc2.GetPointerOrNull(), 0.5f, deferred);
 				deferred.push_back(std::move(coc2));
 			}
 
@@ -635,11 +564,8 @@ namespace spades {
 					uint32_t nh = lowbuf->GetHeight() / 2;
 					Handle<VulkanImage> next = pool->Acquire(nw, nh, colorFormat);
 					{
-						VkImageView  v = lowbuf->GetImageView();
-						VkSampler    s = linearSampler;
-						VkDescriptorSet ds = BindImages(frameSlot, singleSamplerDSL, &v, &s, 1);
-						VkFramebuffer   fb = MakeFramebuffer(colorRenderPass, next.GetPointerOrNull(),
-						                                      frameSlot);
+						VkDescriptorSet ds = singleSamplerSets->Get(lowbuf->GetImageView(), linearSampler);
+						VkFramebuffer   fb = framebuffers.Get(colorRenderPass, *next);
 						DrawFullscreen(cmd, colorRenderPass, fb, nw, nh,
 						               passthroughPipeline, passthroughLayout, ds);
 					}
@@ -663,11 +589,9 @@ namespace spades {
 			VulkanImage* cocPtr = finalCoc.GetPointerOrNull();
 
 			Handle<VulkanImage> buf1 = DoBlur(cmd, lowbuf, cocPtr,
-			                                   0.0f, -maxCocPx,
-			                                   frameSlot, highQ, deferred);
+			                                   0.0f, -maxCocPx, highQ, deferred);
 			Handle<VulkanImage> buf2 = DoBlur(cmd, lowbuf, cocPtr,
-			                                   -sin60 * maxCocPx, cos60 * maxCocPx,
-			                                   frameSlot, highQ, deferred);
+			                                   -sin60 * maxCocPx, cos60 * maxCocPx, highQ, deferred);
 
 			// AddMix(buf1, buf2) → mixBuf.
 			uint32_t lowW = lowbuf->GetWidth();
@@ -675,22 +599,18 @@ namespace spades {
 			Handle<VulkanImage> mixBuf = pool->Acquire(lowW, lowH, colorFormat);
 			{
 				VkImageView  views[2]  = {buf1->GetImageView(), buf2->GetImageView()};
-				VkSampler    smpls[2]  = {linearSampler, linearSampler};
-				VkDescriptorSet ds     = BindImages(frameSlot, dualSamplerDSL, views, smpls, 2);
-				VkFramebuffer   fb     = MakeFramebuffer(colorRenderPass, mixBuf.GetPointerOrNull(),
-				                                          frameSlot);
+				VkDescriptorSet ds     = BindImages(*dualSamplerSets, views, 2);
+				VkFramebuffer   fb     = framebuffers.Get(colorRenderPass, *mixBuf);
 				DrawFullscreen(cmd, colorRenderPass, fb, lowW, lowH, addMixPipeline, dualLayout, ds);
 			}
 			deferred.push_back(std::move(buf2));
 
 			Handle<VulkanImage> buf1b = DoBlur(cmd, buf1.GetPointerOrNull(), cocPtr,
-			                                    -sin60 * maxCocPx, cos60 * maxCocPx,
-			                                    frameSlot, highQ, deferred);
+			                                    -sin60 * maxCocPx, cos60 * maxCocPx, highQ, deferred);
 			deferred.push_back(std::move(buf1));
 
 			Handle<VulkanImage> buf2b = DoBlur(cmd, mixBuf.GetPointerOrNull(), cocPtr,
-			                                    sin60 * maxCocPx, cos60 * maxCocPx,
-			                                    frameSlot, highQ, deferred);
+			                                    sin60 * maxCocPx, cos60 * maxCocPx, highQ, deferred);
 			deferred.push_back(std::move(mixBuf));
 
 			// ── 5. Final composite → output ────────────────────────────────────
@@ -704,9 +624,8 @@ namespace spades {
 				    buf1b->GetImageView(),
 				    input->GetImageView(),
 				};
-				VkSampler    smpls[4]  = {linearSampler, linearSampler, linearSampler, linearSampler};
-				VkDescriptorSet ds     = BindImages(frameSlot, quadSamplerDSL, views, smpls, 4);
-				VkFramebuffer   fb     = MakeFramebuffer(colorRenderPass, output, frameSlot);
+				VkDescriptorSet ds     = BindImages(*quadSamplerSets, views, 4);
+				VkFramebuffer   fb     = framebuffers.Get(colorRenderPass, *output);
 
 				PushConstants(cmd, doFMixLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
 				              MixPushConstants{highQ ? 1 : 0});

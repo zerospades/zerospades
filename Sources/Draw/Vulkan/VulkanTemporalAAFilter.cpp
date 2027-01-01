@@ -71,29 +71,25 @@ namespace spades {
 		      setLayout(VK_NULL_HANDLE),
 		      resolveLayout(VK_NULL_HANDLE),
 		      resolvePipeline(VK_NULL_HANDLE),
+		      framebuffers(device),
 		      prevMatrix(Matrix4::Identity()),
 		      prevViewOrigin(MakeVector3(0.0F, 0.0F, 0.0F)) {
 			SPADES_MARK_FUNCTION();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
-
 			InitRenderPass();
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, setLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3}}));
 		}
 
 		VulkanTemporalAAFilter::~VulkanTemporalAAFilter() {
 			SPADES_MARK_FUNCTION();
 
 			VkDevice dev = device->GetDevice();
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			textureSets.reset();
 			if (resolvePipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, resolvePipeline, nullptr);
 			if (resolveLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, resolveLayout, nullptr);
 			if (setLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, setLayout, nullptr);
@@ -237,19 +233,6 @@ namespace spades {
 			resolvePipeline = desc.Create(dev, renderer.GetPipelineCache(), "temporal AA");
 		}
 
-		void VulkanTemporalAAFilter::InitDescriptorPools() {
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes = &size;
-			info.maxSets = 1;
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				if (vkCreateDescriptorPool(device->GetDevice(), &info, nullptr,
-				                           &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create the temporal AA descriptor pool");
-		}
-
 		void VulkanTemporalAAFilter::PrepareHistory(VkCommandBuffer cmd, uint32_t width,
 		                                            uint32_t height) {
 			if (history[0] && history[0]->GetWidth() == width &&
@@ -276,13 +259,6 @@ namespace spades {
 		void VulkanTemporalAAFilter::Filter(VkCommandBuffer cmd, VulkanImage* input,
 		                                    VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
-
-			const int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-			VkDevice dev = device->GetDevice();
-			for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-				vkDestroyFramebuffer(dev, fb, nullptr);
-			perFrameFramebuffers[frameSlot].clear();
-			vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
 
 			const uint32_t w = static_cast<uint32_t>(output->GetWidth());
 			const uint32_t h = static_cast<uint32_t>(output->GetHeight());
@@ -321,27 +297,7 @@ namespace spades {
 			historyWritten = written;
 
 			VkImageView attachmentViews[2] = {output->GetImageView(), target.GetImageView()};
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass = resolvePass;
-			fbInfo.attachmentCount = 2;
-			fbInfo.pAttachments = attachmentViews;
-			fbInfo.width = w;
-			fbInfo.height = h;
-			fbInfo.layers = 1;
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(dev, &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create the temporal AA framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &setLayout;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(dev, &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate the temporal AA descriptor set");
+			const VkFramebuffer fb = framebuffers.Get(resolvePass, attachmentViews, 2, w, h);
 
 			Handle<VulkanImage> depth = renderer.GetFramebufferManager()->GetResolvedDepthImage();
 			VkDescriptorImageInfo images[3] = {
@@ -351,13 +307,12 @@ namespace spades {
 			VkWriteDescriptorSet writes[3]{};
 			for (uint32_t i = 0; i < 3; i++) {
 				writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet = set;
 				writes[i].dstBinding = i;
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[i].pImageInfo = &images[i];
 			}
-			vkUpdateDescriptorSets(dev, 3, writes, 0, nullptr);
+			const VkDescriptorSet set = textureSets->Get(writes, 3);
 
 			TemporalAAPushConstants pc{};
 			StoreRows(pc.reprojection, reprojection);

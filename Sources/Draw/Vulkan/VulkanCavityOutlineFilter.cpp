@@ -63,12 +63,11 @@ namespace spades {
 		    : renderer(r), device(r.GetDevice()) {
 			SPADES_MARK_FUNCTION();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
-
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, texturesDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kNumBindings}}));
 
 			noWaves = Handle<VulkanImage>(
 			  new VulkanImage(device, 1, 1, 2, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL,
@@ -92,10 +91,7 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			textureSets.reset();
 
 			if (cavityPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, cavityPipeline, nullptr);
 			if (cavityLayout   != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, cavityLayout, nullptr);
@@ -159,32 +155,9 @@ namespace spades {
 			cavityPipeline  = desc.Create(dev, cache, "cavity outline");
 		}
 
-		void VulkanCavityOutlineFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// A set a frame slot, of every binding
-			constexpr uint32_t kMaxSets = 1;
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-			                          kMaxSets * kNumBindings};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes    = &size;
-			info.maxSets       = kMaxSets;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create cavity outline descriptor pool");
-			}
-		}
-
 		void VulkanCavityOutlineFilter::Draw(VkCommandBuffer cmd, VulkanImage* waves,
 		                                     int waveLevel) {
 			SPADES_MARK_FUNCTION();
-
-			const int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-			VkDevice dev = device->GetDevice();
-			vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
 
 			const client::SceneDefinition& def = renderer.GetSceneDef();
 			const uint32_t rw = static_cast<uint32_t>(renderer.GetRenderWidth());
@@ -225,15 +198,6 @@ namespace spades {
 			Handle<VulkanImage> depthImg = fbm.GetResolvedDepthImage();
 			Handle<VulkanImage> stencilImg = fbm.GetResolvedStencilImage();
 
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &texturesDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(dev, &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate cavity outline descriptor set");
-
 			VkDescriptorImageInfo imgs[kNumBindings]{
 			    {depthImg->GetSampler(), depthImg->GetImageView(),
 			     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -245,13 +209,12 @@ namespace spades {
 			VkWriteDescriptorSet writes[kNumBindings]{};
 			for (uint32_t i = 0; i < kNumBindings; ++i) {
 				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
 				writes[i].dstBinding      = i;
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[i].pImageInfo      = &imgs[i];
 			}
-			vkUpdateDescriptorSets(dev, kNumBindings, writes, 0, nullptr);
+			const VkDescriptorSet set = textureSets->Get(writes, kNumBindings);
 
 			// The taps are found from the fragment's own position, so the way
 			// up of the viewport does not matter

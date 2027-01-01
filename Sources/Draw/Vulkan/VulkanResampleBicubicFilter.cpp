@@ -46,18 +46,18 @@ namespace spades {
 		      ppRenderPass(VK_NULL_HANDLE),
 		      singleSamplerDSL(VK_NULL_HANDLE),
 		      resampleLayout(VK_NULL_HANDLE),
-		      resamplePipeline(VK_NULL_HANDLE) {
+		      resamplePipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPass();
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
 		}
 
 		VulkanResampleBicubicFilter::~VulkanResampleBicubicFilter() {
@@ -65,12 +65,8 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			textureSets.reset();
 
 			if (resamplePipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, resamplePipeline, nullptr);
 			if (resampleLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, resampleLayout, nullptr);
@@ -157,80 +153,16 @@ namespace spades {
 			resamplePipeline = desc.Create(dev, renderer.GetPipelineCache(), "resample");
 		}
 
-		void VulkanResampleBicubicFilter::InitDescriptorPools() {
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes = &size;
-			info.maxSets = 4;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(device->GetDevice(), &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create resample descriptor pool");
-			}
-		}
-
-		VkFramebuffer VulkanResampleBicubicFilter::MakeFramebuffer(VulkanImage* image, int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass = ppRenderPass;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments = &view;
-			fbInfo.width = image->GetWidth();
-			fbInfo.height = image->GetHeight();
-			fbInfo.layers = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create resample framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanResampleBicubicFilter::BindTexture(int frameSlot, VkImageView view) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &singleSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate resample descriptor set");
-
-			VkDescriptorImageInfo img{linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet w{};
-			w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet = set;
-			w.dstBinding = 0;
-			w.descriptorCount = 1;
-			w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
 		void VulkanResampleBicubicFilter::Filter(VkCommandBuffer cmd,
 		                               VulkanImage* input,
 		                               VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
 
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
-
 			uint32_t w = static_cast<uint32_t>(output->GetWidth());
 			uint32_t h = static_cast<uint32_t>(output->GetHeight());
 
-			VkFramebuffer fb = MakeFramebuffer(output, frameSlot);
-			VkDescriptorSet ds = BindTexture(frameSlot, input->GetImageView());
+			VkFramebuffer fb = framebuffers.Get(ppRenderPass, *output);
+			VkDescriptorSet ds = textureSets->Get(input->GetImageView(), linearSampler);
 
 			VkRenderPassBeginInfo rpBegin{};
 			rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;

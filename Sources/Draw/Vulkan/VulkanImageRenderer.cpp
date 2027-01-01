@@ -44,6 +44,8 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			CreatePipeline();
+			imageSets.reset(new VulkanDescriptorSetCache(
+			  device, descriptorSetLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
 			CreatePerImageResources();
 		}
 
@@ -54,6 +56,7 @@ namespace spades {
 
 			Discard();
 			DestroyPerImageResources();
+			imageSets.reset();
 			if (pipeline != VK_NULL_HANDLE) {
 				vkDestroyPipeline(vkDevice, pipeline, nullptr);
 			}
@@ -85,12 +88,7 @@ namespace spades {
 					img->Release();
 			}
 			perFrameImages.clear();
-			perFrameBuffers.clear();
-			for (VkDescriptorPool pool : perFrameDescriptorPools) {
-				if (pool != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(device->GetDevice(), pool, nullptr);
-			}
-			perFrameDescriptorPools.clear();
+			perFrameGeometry.clear();
 		}
 
 		void VulkanImageRenderer::SwapchainRecreated() {
@@ -170,35 +168,11 @@ namespace spades {
 		void VulkanImageRenderer::CreatePerImageResources() {
 			SPADES_MARK_FUNCTION();
 
-			VkDevice vkDevice = device->GetDevice();
-
 			// One set of each per swapchain image: a frame's are reused only once
 			// the image comes round again, by then done with on the GPU
 			const std::size_t imageCount = device->GetSwapchainImageViews().size();
-			perFrameBuffers.resize(imageCount);
+			perFrameGeometry.resize(imageCount);
 			perFrameImages.resize(imageCount);
-			perFrameDescriptorPools.assign(imageCount, VK_NULL_HANDLE);
-
-			VkDescriptorPoolSize poolSize{};
-			poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			poolSize.descriptorCount = 1000; // Support up to 1000 image batches per frame (increased from 100)
-
-			VkDescriptorPoolCreateInfo poolInfo{};
-			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.poolSizeCount = 1;
-			poolInfo.pPoolSizes = &poolSize;
-			poolInfo.maxSets = 1000; // Match descriptor count (increased from 100)
-			poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT; // Allow freeing individual sets
-
-			// Create one descriptor pool per swapchain image
-			for (size_t i = 0; i < perFrameDescriptorPools.size(); i++) {
-				VkResult result = vkCreateDescriptorPool(vkDevice, &poolInfo, nullptr, &perFrameDescriptorPools[i]);
-				if (result != VK_SUCCESS) {
-					SPRaise("Failed to create descriptor pool for frame %zu (error code: %d)", i, result);
-				}
-			}
-
-			SPLog("Created %zu descriptor pools (one per swapchain image)", perFrameDescriptorPools.size());
 		}
 
 		VkRect2D VulkanImageRenderer::FullScissor() const {
@@ -520,21 +494,11 @@ namespace spades {
 		}
 
 
-		VkDevice vkDevice = device->GetDevice();
-
-		// Clear resources from this specific frame (safe now that GPU has finished with them)
-		// Each frame has its own resource set to avoid use-after-free with in-flight command buffers
-		perFrameBuffers[frameIndex].clear();
-
 		// Release images from the previous use of this frame
 		for (auto* img : perFrameImages[frameIndex]) {
 			img->Release();
 		}
 		perFrameImages[frameIndex].clear();
-
-		// Reset descriptor pool for THIS frame to free descriptor sets
-		// Each frame has its own pool to avoid freeing descriptors that are still in use by other frames
-		vkResetDescriptorPool(vkDevice, perFrameDescriptorPools[frameIndex], 0);
 
 		// Consolidate all vertices and indices into single buffers to reduce memory allocations
 		size_t totalVertexCount = 0;
@@ -596,25 +560,15 @@ namespace spades {
 			drawInfos.push_back(info);
 		}
 
-		// Create single vertex buffer for all batches
-		VkDeviceSize totalVertexBufferSize = sizeof(ImageVertex) * allVertices.size();
-		Handle<VulkanBuffer> consolidatedVertexBuffer(
-			new VulkanBuffer(device, totalVertexBufferSize,
-			                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-			                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-			false);
-		consolidatedVertexBuffer->UpdateData(allVertices.data(), totalVertexBufferSize);
-		perFrameBuffers[frameIndex].push_back(consolidatedVertexBuffer);
-
-		// Create single index buffer for all batches
-		VkDeviceSize totalIndexBufferSize = sizeof(uint32_t) * allIndices.size();
-		Handle<VulkanBuffer> consolidatedIndexBuffer(
-			new VulkanBuffer(device, totalIndexBufferSize,
-			                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-			                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-			false);
-		consolidatedIndexBuffer->UpdateData(allIndices.data(), totalIndexBufferSize);
-		perFrameBuffers[frameIndex].push_back(consolidatedIndexBuffer);
+		// Both into this swapchain image's buffers: what was drawn from them when
+		// the image last came round is done with
+		FrameGeometry& geometry = perFrameGeometry[frameIndex];
+		const VkBuffer vertexBuffer = geometry.vertices.Fill(
+		  device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, allVertices.data(),
+		  sizeof(ImageVertex) * allVertices.size(), sizeof(ImageVertex) * kInitialVertexCapacity);
+		const VkBuffer indexBuffer = geometry.indices.Fill(
+		  device, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, allIndices.data(),
+		  sizeof(uint32_t) * allIndices.size(), sizeof(uint32_t) * kInitialIndexCapacity);
 
 		// Bind pipeline once (all batches use the same pipeline)
 		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -643,10 +597,10 @@ namespace spades {
 		vkCmdSetScissor(commandBuffer, 0, 1, &fullScissor);
 
 		// Bind the consolidated buffers once
-		VkBuffer vertexBuffers[] = {consolidatedVertexBuffer->GetBuffer()};
+		VkBuffer vertexBuffers[] = {vertexBuffer};
 		VkDeviceSize offsets[] = {0};
 		vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
-		vkCmdBindIndexBuffer(commandBuffer, consolidatedIndexBuffer->GetBuffer(), 0, VK_INDEX_TYPE_UINT32);
+		vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
 		// Keep track of images used in this frame so we can release them later
 		// Images must stay alive until GPU finishes executing the command buffer
@@ -666,23 +620,7 @@ namespace spades {
 			// Don't AddRef - we're just tracking the pointer, batch already holds the reference
 			frameImages.push_back(info.image);
 
-			// Allocate descriptor set for this batch from this frame's pool
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = perFrameDescriptorPools[frameIndex];
-			allocInfo.descriptorSetCount = 1;
-			allocInfo.pSetLayouts = &descriptorSetLayout;
-
-			VkDescriptorSet batchDescriptorSet;
-			VkResult result = vkAllocateDescriptorSets(vkDevice, &allocInfo, &batchDescriptorSet);
-			if (result != VK_SUCCESS) {
-				SPLog("Failed to allocate descriptor set for batch %zu/%zu (error code: %d). Consider increasing descriptor pool size.",
-					i + 1, drawInfos.size(), result);
-				// Skip this batch - better to render partial UI than crash
-				continue;
-			}
-
-			// Update descriptor set with batch image
+			// The set of this image, made when the image is first drawn
 			VkImageView imageView = info.image->GetImageView();
 			VkSampler sampler = info.image->GetSampler();
 
@@ -692,21 +630,7 @@ namespace spades {
 				continue;
 			}
 
-			VkDescriptorImageInfo imageInfo{};
-			imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			imageInfo.imageView = imageView;
-			imageInfo.sampler = sampler;
-
-			VkWriteDescriptorSet descriptorWrite{};
-			descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			descriptorWrite.dstSet = batchDescriptorSet;
-			descriptorWrite.dstBinding = 0;
-			descriptorWrite.dstArrayElement = 0;
-			descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			descriptorWrite.descriptorCount = 1;
-			descriptorWrite.pImageInfo = &imageInfo;
-
-			vkUpdateDescriptorSets(vkDevice, 1, &descriptorWrite, 0, nullptr);
+			const VkDescriptorSet batchDescriptorSet = imageSets->Get(imageView, sampler);
 
 			// Rectangular clip. Scissor is dynamic state, so this costs nothing
 			// but a command and cannot invalidate the pipeline.

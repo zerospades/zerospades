@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "VulkanCameraBlurFilter.h"
 #include "VulkanGraphicsPipeline.h"
@@ -69,11 +70,9 @@ namespace spades {
 		      ppRenderPass(VK_NULL_HANDLE),
 		      dualSamplerDSL(VK_NULL_HANDLE),
 		      blurLayout(VK_NULL_HANDLE),
-		      blurPipeline(VK_NULL_HANDLE) {
+		      blurPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			prevMatrix = Matrix4::Identity();
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
@@ -81,7 +80,9 @@ namespace spades {
 			InitRenderPass();
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
 		}
 
 		VulkanCameraBlurFilter::~VulkanCameraBlurFilter() {
@@ -89,12 +90,8 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			textureSets.reset();
 
 			if (blurPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, blurPipeline, nullptr);
 			if (blurLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, blurLayout, nullptr);
@@ -184,68 +181,6 @@ namespace spades {
 			blurPipeline = desc.Create(dev, cache, "camera blur");
 		}
 
-		void VulkanCameraBlurFilter::InitDescriptorPools() {
-			// Up to ~8 blur iterations per frame; 2 samplers per set.
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes = &size;
-			info.maxSets = 16;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(device->GetDevice(), &info, nullptr,
-				                           &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create camera blur descriptor pool");
-			}
-		}
-
-		VkFramebuffer VulkanCameraBlurFilter::MakeFramebuffer(VulkanImage* image, int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass = ppRenderPass;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments = &view;
-			fbInfo.width = image->GetWidth();
-			fbInfo.height = image->GetHeight();
-			fbInfo.layers = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create camera blur framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanCameraBlurFilter::BindTextures(int frameSlot, VkImageView color,
-		                                                     VkImageView depth,
-		                                                     VkSampler depthSampler) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &dualSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate camera blur descriptor set");
-
-			VkDescriptorImageInfo imgs[2] = {
-			    {linearSampler, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			    {depthSampler, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-			VkWriteDescriptorSet w[2]{};
-			for (int i = 0; i < 2; ++i) {
-				w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				w[i].dstSet = set;
-				w[i].dstBinding = (uint32_t)i;
-				w[i].descriptorCount = 1;
-				w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				w[i].pImageInfo = &imgs[i];
-			}
-			vkUpdateDescriptorSets(device->GetDevice(), 2, w, 0, nullptr);
-			return set;
-		}
-
 		bool VulkanCameraBlurFilter::Apply(VkCommandBuffer cmd, VulkanImage* input,
 		                                   VulkanImage* output, float intensity,
 		                                   float radialBlur) {
@@ -309,16 +244,6 @@ namespace spades {
 				radialBlur *= radialBlur;
 			reverseMatrix = Matrix4::Scale(radialBlur, radialBlur, 1.0f) * reverseMatrix;
 
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
-
 			Handle<VulkanImage> depthImg =
 			    renderer.GetFramebufferManager()->GetResolvedDepthImage();
 			auto* pool = renderer.GetTemporaryImagePool();
@@ -343,10 +268,22 @@ namespace spades {
 					keepAlive.push_back(std::move(tmp));
 				}
 
-				VkFramebuffer fb = MakeFramebuffer(dst, frameSlot);
-				VkDescriptorSet ds = BindTextures(frameSlot, src->GetImageView(),
-				                                  depthImg->GetImageView(),
-				                                  depthImg->GetSampler());
+				VkFramebuffer fb = framebuffers.Get(ppRenderPass, *dst);
+
+				// Binding 0: the colour to smear, binding 1: the scene depth.
+				const VkDescriptorImageInfo imgs[2] = {
+				    {linearSampler, src->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+				    {depthImg->GetSampler(), depthImg->GetImageView(),
+				     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+				VkWriteDescriptorSet writes[2]{};
+				for (uint32_t b = 0; b < 2; ++b) {
+					writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writes[b].dstBinding = b;
+					writes[b].descriptorCount = 1;
+					writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					writes[b].pImageInfo = &imgs[b];
+				}
+				VkDescriptorSet ds = textureSets->Get(writes, 2);
 
 				VkRenderPassBeginInfo rpBegin{};
 				rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;

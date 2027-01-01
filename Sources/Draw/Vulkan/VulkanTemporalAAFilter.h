@@ -21,10 +21,11 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
 
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 #include <Core/Math.h>
 #include <Core/RefCountedObject.h>
@@ -61,9 +62,9 @@ namespace spades {
 			VkPipelineLayout resolveLayout;
 			VkPipeline resolvePipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// Made once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
 
 			Handle<VulkanImage> history[2];
 			int historyWritten = 0; // the image the last frame wrote
@@ -81,7 +82,6 @@ namespace spades {
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
 			void PrepareHistory(VkCommandBuffer cmd, uint32_t width, uint32_t height);
 
 		public:

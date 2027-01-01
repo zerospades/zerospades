@@ -173,7 +173,7 @@ namespace spades {
 
 			for (Slot& slot : slots) {
 				if (slot.occlusionAtlasView != VK_NULL_HANDLE)
-					vkDestroyImageView(device, slot.occlusionAtlasView, nullptr);
+					renderer.GetDevice()->DestroyImageView(slot.occlusionAtlasView);
 				if (slot.occlusionAtlas != VK_NULL_HANDLE)
 					vmaDestroyImage(renderer.GetDevice()->GetAllocator(), slot.occlusionAtlas,
 					                slot.occlusionAtlasAllocation);

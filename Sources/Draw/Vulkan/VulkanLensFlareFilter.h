@@ -20,10 +20,11 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
 #include <Client/IImage.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -68,9 +69,11 @@ namespace spades {
 			VkPipeline passthroughPipeline;
 			VkPipeline flareDrawPipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// One per layout, made once the layouts are
+			std::unique_ptr<VulkanDescriptorSetCache> depthSets;
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
+			std::unique_ptr<VulkanDescriptorSetCache> flareSets;
 
 			// Lazy-loaded sprite textures (registered in ctor).
 			Handle<client::IImage> flare1, flare2, flare3, flare4;
@@ -80,23 +83,16 @@ namespace spades {
 			void InitRenderPasses();
 			void InitDescriptorSetLayouts();
 			void InitPipelines();
-			void InitDescriptorPools();
 			void InitSamplers();
 			void LoadSpriteTextures();
 
-			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* image, int frameSlot);
-
-			VkDescriptorSet BindShadowDepth(int frameSlot, VkImageView depthView,
-			                                VkSampler depthSampler);
-			VkDescriptorSet BindSingleTexture(int frameSlot, VkImageView view);
-			VkDescriptorSet BindFlareTextures(int frameSlot,
-			                                   VkImageView visibility,
+			VkDescriptorSet BindFlareTextures(VkImageView visibility,
 			                                   VkImageView modulation,
 			                                   VkImageView flare);
 
 			// Emit a six-vertex flare quad with the given draw range, tint
 			// and three texture bindings (visibility / modulation / flare).
-			void DrawFlareQuad(VkCommandBuffer cmd, int frameSlot,
+			void DrawFlareQuad(VkCommandBuffer cmd,
 			                    VkImageView visibility,
 			                    const Handle<client::IImage>& modulation,
 			                    const Handle<client::IImage>& flare,

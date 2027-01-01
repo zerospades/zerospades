@@ -66,18 +66,22 @@ namespace spades {
 		      downsamplePipeline(VK_NULL_HANDLE),
 		      gaussPipeline(VK_NULL_HANDLE),
 		      upsamplePipeline(VK_NULL_HANDLE),
-		      compositePipeline(VK_NULL_HANDLE) {
+		      compositePipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPass();
 			InitDescriptorSetLayouts();
 			InitPipelines();
-			InitDescriptorPools();
+
+			singleSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			dualSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
+			quadSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, quadSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}}));
 
 			// LensDust composite inputs (see GLLensDustFilter).
 			dustImage = r.RegisterImage("Textures/LensDustTexture.jpg");
@@ -100,12 +104,10 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			singleSamplerSets.reset();
+			dualSamplerSets.reset();
+			quadSamplerSets.reset();
 
 			if (compositePipeline  != VK_NULL_HANDLE) vkDestroyPipeline(dev, compositePipeline,  nullptr);
 			if (upsamplePipeline   != VK_NULL_HANDLE) vkDestroyPipeline(dev, upsamplePipeline,   nullptr);
@@ -263,130 +265,9 @@ namespace spades {
 			compositePipeline  = MakePipeline(compositeFS,   compositeLayout,  "bloom composite");
 		}
 
-		void VulkanBloomFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// 11 downsamples (the half-size source and up to 10 levels) of 3 sets
-			// each, 9 upsamples of 2 samplers and the composite of 4: 43 sets and
-			// 55 samplers per frame at most.
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes    = &size;
-			info.maxSets       = 48;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create bloom descriptor pool");
-			}
-		}
-
 		// ─────────────────────────────────────────────────────────────
 		//  Per-frame helpers
 		// ─────────────────────────────────────────────────────────────
-
-		VkFramebuffer VulkanBloomFilter::MakeFramebuffer(VkRenderPass rp,
-		                                                  VulkanImage* image,
-		                                                  int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass      = rp;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments    = &view;
-			fbInfo.width           = image->GetWidth();
-			fbInfo.height          = image->GetHeight();
-			fbInfo.layers          = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create bloom framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanBloomFilter::BindTexture(int frameSlot,
-		                                                VkDescriptorSetLayout dsl,
-		                                                VkImageView view) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &dsl;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate bloom descriptor set");
-
-			VkDescriptorImageInfo img{linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet  w{};
-			w.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet          = set;
-			w.dstBinding      = 0;
-			w.descriptorCount = 1;
-			w.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo      = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanBloomFilter::BindTextures(int frameSlot,
-		                                                 VkDescriptorSetLayout dsl,
-		                                                 VkImageView view0,
-		                                                 VkImageView view1) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &dsl;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate bloom descriptor set");
-
-			VkDescriptorImageInfo imgs[2]{
-			    {linearSampler, view0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			    {linearSampler, view1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-			};
-			VkWriteDescriptorSet writes[2]{};
-			for (int i = 0; i < 2; ++i) {
-				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
-				writes[i].dstBinding      = static_cast<uint32_t>(i);
-				writes[i].descriptorCount = 1;
-				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				writes[i].pImageInfo      = &imgs[i];
-			}
-			vkUpdateDescriptorSets(device->GetDevice(), 2, writes, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanBloomFilter::BindTextures4(int frameSlot,
-		                                                  const VkImageView* views,
-		                                                  const VkSampler* samplers) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &quadSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate bloom descriptor set");
-
-			VkDescriptorImageInfo imgs[4];
-			VkWriteDescriptorSet  writes[4]{};
-			for (int i = 0; i < 4; ++i) {
-				imgs[i] = {samplers[i] != VK_NULL_HANDLE ? samplers[i] : linearSampler,
-				           views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
-				writes[i].dstBinding      = static_cast<uint32_t>(i);
-				writes[i].descriptorCount = 1;
-				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				writes[i].pImageInfo      = &imgs[i];
-			}
-			vkUpdateDescriptorSets(device->GetDevice(), 4, writes, 0, nullptr);
-			return set;
-		}
 
 		void VulkanBloomFilter::UpdateNoise(VkCommandBuffer cmd, std::size_t frameSlot) {
 			// Fresh 128x128 random grain every frame, like GL's UpdateNoise.
@@ -445,18 +326,7 @@ namespace spades {
 		                                VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
 
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			// Reclaim per-frame resources from the previous use of this slot.
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
-
-			UpdateNoise(cmd, frameSlot);
+			UpdateNoise(cmd, renderer.GetCurrentFrameIndex());
 
 			VulkanTemporaryImagePool* pool = renderer.GetTemporaryImagePool();
 
@@ -477,8 +347,8 @@ namespace spades {
 			// Gauss1D H+V pass, as GL does for the source and every level
 			auto downsampleBlurred = [&](VkImageView src, uint32_t nw, uint32_t nh) {
 				Handle<VulkanImage> dst = pool->Acquire(nw, nh, colorFormat);
-				VkFramebuffer fb        = MakeFramebuffer(ppRenderPass, dst.GetPointerOrNull(), frameSlot);
-				VkDescriptorSet ds      = BindTexture(frameSlot, singleSamplerDSL, src);
+				VkFramebuffer fb        = framebuffers.Get(ppRenderPass, *dst);
+				VkDescriptorSet ds      = singleSamplerSets->Get(src, linearSampler);
 
 				DrawFullscreen(cmd, ppRenderPass, fb, nw, nh,
 				               downsamplePipeline, downsampleLayout, ds);
@@ -489,10 +359,9 @@ namespace spades {
 					PushConstants(cmd, gaussLayout, VK_SHADER_STAGE_FRAGMENT_BIT, gauss);
 
 					Handle<VulkanImage> blurred = pool->Acquire(nw, nh, colorFormat);
-					VkFramebuffer bfb   = MakeFramebuffer(ppRenderPass,
-					                                      blurred.GetPointerOrNull(), frameSlot);
-					VkDescriptorSet bds = BindTexture(frameSlot, singleSamplerDSL,
-					                                  dst->GetImageView());
+					VkFramebuffer bfb   = framebuffers.Get(ppRenderPass, *blurred);
+					VkDescriptorSet bds = singleSamplerSets->Get(dst->GetImageView(),
+					                                             linearSampler);
 					DrawFullscreen(cmd, ppRenderPass, bfb, nw, nh,
 					               gaussPipeline, gaussLayout, bds);
 
@@ -553,10 +422,22 @@ namespace spades {
 				              UpsamplePushConstants{alpha});
 
 				Handle<VulkanImage> blended = pool->Acquire(nw, nh, colorFormat);
-				VkFramebuffer fb   = MakeFramebuffer(ppRenderPass, blended.GetPointerOrNull(), frameSlot);
-				VkDescriptorSet ds = BindTextures(frameSlot, dualSamplerDSL,
-				                                  large->GetImageView(),
-				                                  small->GetImageView());
+				VkFramebuffer fb = framebuffers.Get(ppRenderPass, *blended);
+
+				// Binding 0: the larger level, binding 1: the smaller one.
+				const VkDescriptorImageInfo imgs[2]{
+				    {linearSampler, large->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+				    {linearSampler, small->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+				};
+				VkWriteDescriptorSet writes[2]{};
+				for (uint32_t b = 0; b < 2; ++b) {
+					writes[b].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writes[b].dstBinding      = b;
+					writes[b].descriptorCount = 1;
+					writes[b].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					writes[b].pImageInfo      = &imgs[b];
+				}
+				VkDescriptorSet ds = dualSamplerSets->Get(writes, 2);
 
 				DrawFullscreen(cmd, ppRenderPass, fb, nw, nh,
 				               upsamplePipeline, upsampleLayout, ds);
@@ -585,8 +466,20 @@ namespace spades {
 			                         dust ? dust->GetSampler() : linearSampler,
 			                         noiseImage->GetSampler()};
 
-			VkFramebuffer fb   = MakeFramebuffer(ppRenderPass, output, frameSlot);
-			VkDescriptorSet ds = BindTextures4(frameSlot, views, samplers);
+			VkFramebuffer fb = framebuffers.Get(ppRenderPass, *output);
+
+			VkDescriptorImageInfo imgs[4];
+			VkWriteDescriptorSet  writes[4]{};
+			for (uint32_t b = 0; b < 4; ++b) {
+				imgs[b] = {samplers[b] != VK_NULL_HANDLE ? samplers[b] : linearSampler,
+				           views[b], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+				writes[b].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[b].dstBinding      = b;
+				writes[b].descriptorCount = 1;
+				writes[b].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[b].pImageInfo      = &imgs[b];
+			}
+			VkDescriptorSet ds = quadSamplerSets->Get(writes, 4);
 
 			// noiseTexCoordFactor, exactly as GLLensDustFilter computes it.
 			float facX = renderer.GetRenderWidth() / 128.0f;

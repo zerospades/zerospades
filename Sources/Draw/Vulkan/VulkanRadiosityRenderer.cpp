@@ -312,7 +312,7 @@ namespace spades {
 			VkImage imgs[4] = {imageFlat, imageX, imageY, imageZ};
 			VmaAllocation allocs[4] = {allocFlat, allocX, allocY, allocZ};
 			for (int i = 0; i < 4; i++) {
-				if (views[i]) vkDestroyImageView(dev, views[i], nullptr);
+				device->DestroyImageView(views[i]);
 				if (imgs[i]) vmaDestroyImage(alloc, imgs[i], allocs[i]);
 			}
 			if (stagingBuffer) vmaDestroyBuffer(alloc, stagingBuffer, stagingAllocation);

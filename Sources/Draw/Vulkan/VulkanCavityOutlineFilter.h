@@ -21,9 +21,10 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
-#include "VulkanFramesInFlight.h"
+
+#include "VulkanDescriptorSetCache.h"
 #include <Core/RefCountedObject.h>
 
 namespace spades {
@@ -76,12 +77,11 @@ namespace spades {
 			VkPipelineLayout cavityLayout = VK_NULL_HANDLE;
 			VkPipeline       cavityPipeline = VK_NULL_HANDLE;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
+			// Made once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
 
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
 
 		public:
 			VulkanCavityOutlineFilter(VulkanRenderer& renderer);

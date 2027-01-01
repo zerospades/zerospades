@@ -20,12 +20,14 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
 
 #include <Client/IRenderer.h>
 #include <Core/RefCountedObject.h>
 
+#include "VulkanDescriptorSetCache.h"
 #include "VulkanImage.h"
 
 namespace spades {
@@ -51,8 +53,8 @@ namespace spades {
 			VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 			VkPipeline pipeline = VK_NULL_HANDLE;
 
-			/** One pool per frame in flight, reset when its frame is recorded again. */
-			std::vector<VkDescriptorPool> pools;
+			/** A set per glare image, with the scene's depth: made once the layout is */
+			std::unique_ptr<VulkanDescriptorSetCache> sets;
 
 			std::vector<Glare> glares;
 
@@ -60,8 +62,7 @@ namespace spades {
 
 		public:
 			/** `swapchainRenderPass` is the one the 2D drawing records into. */
-			VulkanGlareRenderer(VulkanRenderer&, VkRenderPass swapchainRenderPass,
-			                    std::size_t framesInFlight);
+			VulkanGlareRenderer(VulkanRenderer&, VkRenderPass swapchainRenderPass);
 			~VulkanGlareRenderer();
 
 			VulkanGlareRenderer(const VulkanGlareRenderer&) = delete;
@@ -74,7 +75,7 @@ namespace spades {
 			 * Records the glares into the swapchain render pass under way, while the
 			 * scene's resolved depth still holds the scene they were added to.
 			 */
-			void Render(VkCommandBuffer, std::size_t frameSlot);
+			void Render(VkCommandBuffer);
 		};
 	} // namespace draw
 } // namespace spades

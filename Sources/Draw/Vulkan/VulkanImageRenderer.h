@@ -20,9 +20,12 @@
 
 #pragma once
 
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanGrowingBuffer.h"
 #include "VulkanPushConstants.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
 #include <Core/Math.h>
@@ -36,7 +39,6 @@ namespace spades {
 	namespace draw {
 		class VulkanRenderer;
 		class VulkanImage;
-		class VulkanBuffer;
 
 		class VulkanImageRenderer : public RefCountedObject {
 			struct ImageVertex {
@@ -88,17 +90,25 @@ namespace spades {
 			std::vector<uint32_t> indices;
 			std::vector<Batch> batches;
 
-			Handle<VulkanBuffer> vertexBuffer;
-			Handle<VulkanBuffer> indexBuffer;
-
 			// Per-frame resources (one per swapchain image to avoid use-after-free)
-			std::vector<std::vector<Handle<VulkanBuffer>>> perFrameBuffers;
+			// What the buffers of a frame's quads are first made to hold
+			static constexpr std::size_t kInitialVertexCapacity = 4096;
+			static constexpr std::size_t kInitialIndexCapacity = 6144;
+
+			// A frame's quads, in buffers kept from one frame to the next
+			struct FrameGeometry {
+				VulkanGrowingBuffer vertices;
+				VulkanGrowingBuffer indices;
+			};
+			std::vector<FrameGeometry> perFrameGeometry;
 			std::vector<std::vector<VulkanImage*>> perFrameImages; // Images to release after frame completes
 
 			VkPipeline pipeline;
 			VkPipelineLayout pipelineLayout;
 			VkDescriptorSetLayout descriptorSetLayout;
-			std::vector<VkDescriptorPool> perFrameDescriptorPools; // One pool per swapchain image
+			// One set per image drawn, kept for as long as the image; made once
+			// the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> imageSets;
 
 			// Clip state applied to batches opened from now on.
 			BatchClip currentClip;

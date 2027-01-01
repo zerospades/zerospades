@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "VulkanFramebufferManager.h"
 #include "VulkanImage.h"
@@ -50,8 +51,7 @@ namespace spades {
 			constexpr uint32_t kVisibilityDim = 64;
 			// Max flare requests per frame: the sun plus up to eight dynamic
 			// lights. Counted as a total (not "dynamic only") so the cap holds
-			// whether or not the sun flare was added, and bounds the per-frame
-			// descriptor-pool allocation in InitDescriptorPools().
+			// whether or not the sun flare was added.
 			constexpr size_t kMaxFlares = 9;
 
 			// Push-constant blocks (must match the GLSL layout).
@@ -103,11 +103,9 @@ namespace spades {
 		      scannerPipeline(VK_NULL_HANDLE),
 		      blurPipeline(VK_NULL_HANDLE),
 		      passthroughPipeline(VK_NULL_HANDLE),
-		      flareDrawPipeline(VK_NULL_HANDLE) {
+		      flareDrawPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
@@ -115,7 +113,14 @@ namespace spades {
 			InitRenderPasses();
 			InitDescriptorSetLayouts();
 			InitPipelines();
-			InitDescriptorPools();
+
+			depthSets.reset(new VulkanDescriptorSetCache(
+			  device, shadowSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			flareSets.reset(new VulkanDescriptorSetCache(
+			  device, tripleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3}}));
+
 			LoadSpriteTextures();
 		}
 
@@ -124,12 +129,10 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			depthSets.reset();
+			textureSets.reset();
+			flareSets.reset();
 
 			if (flareDrawPipeline    != VK_NULL_HANDLE) vkDestroyPipeline(dev, flareDrawPipeline,    nullptr);
 			if (passthroughPipeline  != VK_NULL_HANDLE) vkDestroyPipeline(dev, passthroughPipeline,  nullptr);
@@ -340,24 +343,6 @@ namespace spades {
 			                                    flareDrawLayout, finalRenderPass, addBlend);
 		}
 
-		void VulkanLensFlareFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// ~23 sets per flare (scanner + 6 blurs + ≤15 quads); up to
-			// kMaxFlares flares + passthrough. 256 sets leaves headroom.
-			VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 768};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 1;
-			info.pPoolSizes    = &size;
-			info.maxSets       = 256;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create lens flare descriptor pool");
-			}
-		}
-
 		void VulkanLensFlareFilter::LoadSpriteTextures() {
 			flare1 = renderer.RegisterImage("Gfx/LensFlare/1.png");
 			flare2 = renderer.RegisterImage("Gfx/LensFlare/2.png");
@@ -373,84 +358,9 @@ namespace spades {
 		//  Per-frame helpers
 		// ─────────────────────────────────────────────────────────────
 
-		VkFramebuffer VulkanLensFlareFilter::MakeFramebuffer(VkRenderPass rp,
-		                                                     VulkanImage* image,
-		                                                     int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass      = rp;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments    = &view;
-			fbInfo.width           = image->GetWidth();
-			fbInfo.height          = image->GetHeight();
-			fbInfo.layers          = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create lens flare framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanLensFlareFilter::BindShadowDepth(int frameSlot, VkImageView depthView,
-		                                                        VkSampler depthSampler) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &shadowSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate lens flare shadow descriptor set");
-
-			VkDescriptorImageInfo img{depthSampler, depthView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet w{};
-			w.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet          = set;
-			w.dstBinding      = 0;
-			w.descriptorCount = 1;
-			w.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo      = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanLensFlareFilter::BindSingleTexture(int frameSlot, VkImageView view) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &singleSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate lens flare single descriptor set");
-
-			VkDescriptorImageInfo img{linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-			VkWriteDescriptorSet w{};
-			w.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			w.dstSet          = set;
-			w.dstBinding      = 0;
-			w.descriptorCount = 1;
-			w.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			w.pImageInfo      = &img;
-			vkUpdateDescriptorSets(device->GetDevice(), 1, &w, 0, nullptr);
-			return set;
-		}
-
-		VkDescriptorSet VulkanLensFlareFilter::BindFlareTextures(int frameSlot,
-		                                                          VkImageView visibility,
+		VkDescriptorSet VulkanLensFlareFilter::BindFlareTextures(VkImageView visibility,
 		                                                          VkImageView modulation,
 		                                                          VkImageView flare) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &tripleSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate lens flare triple descriptor set");
-
 			VkDescriptorImageInfo imgs[3]{
 			    {linearSampler, visibility,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 			    {linearSampler, modulation,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -459,17 +369,15 @@ namespace spades {
 			VkWriteDescriptorSet writes[3]{};
 			for (int i = 0; i < 3; ++i) {
 				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
 				writes[i].dstBinding      = static_cast<uint32_t>(i);
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[i].pImageInfo      = &imgs[i];
 			}
-			vkUpdateDescriptorSets(device->GetDevice(), 3, writes, 0, nullptr);
-			return set;
+			return flareSets->Get(writes, 3);
 		}
 
-		void VulkanLensFlareFilter::DrawFlareQuad(VkCommandBuffer cmd, int frameSlot,
+		void VulkanLensFlareFilter::DrawFlareQuad(VkCommandBuffer cmd,
 		                                           VkImageView visibility,
 		                                           const Handle<client::IImage>& modulation,
 		                                           const Handle<client::IImage>& flare,
@@ -480,7 +388,7 @@ namespace spades {
 			if (!modImg || !flrImg)
 				return; // texture failed to load; silently skip this quad
 
-			VkDescriptorSet ds = BindFlareTextures(frameSlot, visibility,
+			VkDescriptorSet ds = BindFlareTextures(visibility,
 			                                       modImg->GetImageView(),
 			                                       flrImg->GetImageView());
 
@@ -510,16 +418,6 @@ namespace spades {
 		                                    VulkanImage* input,
 		                                    VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
-
-			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
 
 			const client::SceneDefinition& def = renderer.GetSceneDef();
 			const float outW = static_cast<float>(output->GetWidth());
@@ -652,8 +550,8 @@ namespace spades {
 				    renderer.GetFramebufferManager()->GetResolvedDepthImage();
 
 				auto BlurPass = [&](VulkanImage* src, VulkanImage* dst, float shiftX, float shiftY) {
-					VkFramebuffer fb2 = MakeFramebuffer(blurRenderPass, dst, frameSlot);
-					VkDescriptorSet srcDS = BindSingleTexture(frameSlot, src->GetImageView());
+					VkFramebuffer fb2 = framebuffers.Get(blurRenderPass, *dst);
+					VkDescriptorSet srcDS = textureSets->Get(src->GetImageView(), linearSampler);
 
 					VkRenderPassBeginInfo rb{};
 					rb.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -682,11 +580,10 @@ namespace spades {
 
 				for (FlareRequest& rq : requests) {
 					rq.visibility = pool->Acquire(kVisibilityDim, kVisibilityDim, colorFormat);
-					VkFramebuffer fb = MakeFramebuffer(scannerRenderPass,
-					                                    rq.visibility.GetPointerOrNull(), frameSlot);
+					VkFramebuffer fb = framebuffers.Get(scannerRenderPass, *rq.visibility);
 
-					VkDescriptorSet depthDS = BindShadowDepth(frameSlot, depthImg->GetImageView(),
-					                                          depthImg->GetSampler());
+					VkDescriptorSet depthDS =
+					    depthSets->Get(depthImg->GetImageView(), depthImg->GetSampler());
 
 					VkClearValue cv{};
 					cv.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
@@ -744,7 +641,7 @@ namespace spades {
 
 			// ── Final pass: passthrough(input → output) + additive flares
 			{
-				VkFramebuffer fb = MakeFramebuffer(finalRenderPass, output, frameSlot);
+				VkFramebuffer fb = framebuffers.Get(finalRenderPass, *output);
 
 				VkRenderPassBeginInfo rb{};
 				rb.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -760,7 +657,7 @@ namespace spades {
 
 				// passthrough scene → output (no blend)
 				{
-					VkDescriptorSet inputDS = BindSingleTexture(frameSlot, input->GetImageView());
+					VkDescriptorSet inputDS = textureSets->Get(input->GetImageView(), linearSampler);
 					vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, passthroughPipeline);
 					vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					                        passthroughLayout, 0, 1, &inputDS, 0, nullptr);
@@ -814,38 +711,38 @@ namespace spades {
 					color[0] = sunCol.x * 0.04F;
 					color[1] = sunCol.y * 0.03F;
 					color[2] = sunCol.z * 0.04F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, flare4, dr, color);
+					DrawFlareQuad(cmd, visView, white, flare4, dr, color);
 
 					// concentric white glows
 					CenteredRange(sx, sy, szx * 64.0F, szy * 64.0F, dr);
 					color[0] = sunCol.x * 0.3F; color[1] = sunCol.y * 0.3F; color[2] = sunCol.z * 0.3F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, white, dr, color);
+					DrawFlareQuad(cmd, visView, white, white, dr, color);
 
 					CenteredRange(sx, sy, szx * 32.0F, szy * 32.0F, dr);
 					color[0] = sunCol.x * 0.5F; color[1] = sunCol.y * 0.5F; color[2] = sunCol.z * 0.5F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, white, dr, color);
+					DrawFlareQuad(cmd, visView, white, white, dr, color);
 
 					CenteredRange(sx, sy, szx * 16.0F, szy * 16.0F, dr);
 					color[0] = sunCol.x * 0.8F; color[1] = sunCol.y * 0.8F; color[2] = sunCol.z * 0.8F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, white, dr, color);
+					DrawFlareQuad(cmd, visView, white, white, dr, color);
 
 					CenteredRange(sx, sy, szx * 4.0F, szy * 4.0F, dr);
 					color[0] = sunCol.x * 1.0F; color[1] = sunCol.y * 1.0F; color[2] = sunCol.z * 1.0F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, white, dr, color);
+					DrawFlareQuad(cmd, visView, white, white, dr, color);
 
 					// horizontal stripe (256×8 in NDC)
 					CenteredRange(sx, sy, szx * 256.0F, szy * 8.0F, dr);
 					color[0] = sunCol.x * 0.1F;
 					color[1] = sunCol.y * 0.05F;
 					color[2] = sunCol.z * 0.1F;
-					DrawFlareQuad(cmd, frameSlot, visView, white, white, dr, color);
+					DrawFlareQuad(cmd, visView, white, white, dr, color);
 
 					// dust ring (mask3 + white), modulated by aroundness
 					CenteredRange(sx, sy, szx * 188.0F, szy * 188.0F, dr);
 					color[0] = sunCol.x * 0.4F * aroundness;
 					color[1] = sunCol.y * 0.4F * aroundness;
 					color[2] = sunCol.z * 0.4F * aroundness;
-					DrawFlareQuad(cmd, frameSlot, visView, mask3, white, dr, color);
+					DrawFlareQuad(cmd, visView, mask3, white, dr, color);
 
 					if (rq.reflections) {
 						MakeRange(-(sx - szx * 18.0F) * 0.4F,
@@ -853,28 +750,28 @@ namespace spades {
 						           -(sx + szx * 18.0F) * 0.4F,
 						           -(sy + szy * 18.0F) * 0.4F, dr);
 						color[0] = sunCol.x; color[1] = sunCol.y; color[2] = sunCol.z;
-						DrawFlareQuad(cmd, frameSlot, visView, white, flare2, dr, color);
+						DrawFlareQuad(cmd, visView, white, flare2, dr, color);
 
 						MakeRange(-(sx - szx * 6.0F) * 0.39F,
 						           -(sy - szy * 6.0F) * 0.39F,
 						           -(sx + szx * 6.0F) * 0.39F,
 						           -(sy + szy * 6.0F) * 0.39F, dr);
 						color[0] = sunCol.x * 0.3F; color[1] = sunCol.y * 0.3F; color[2] = sunCol.z * 0.3F;
-						DrawFlareQuad(cmd, frameSlot, visView, white, flare2, dr, color);
+						DrawFlareQuad(cmd, visView, white, flare2, dr, color);
 
 						MakeRange(-(sx - szx * 6.0F) * 0.3F,
 						           -(sy - szy * 6.0F) * 0.3F,
 						           -(sx + szx * 6.0F) * 0.3F,
 						           -(sy + szy * 6.0F) * 0.3F, dr);
 						color[0] = sunCol.x; color[1] = sunCol.y; color[2] = sunCol.z;
-						DrawFlareQuad(cmd, frameSlot, visView, white, flare2, dr, color);
+						DrawFlareQuad(cmd, visView, white, flare2, dr, color);
 
 						MakeRange((sx - szx * 12.0F) * 0.6F,
 						           (sy - szy * 12.0F) * 0.6F,
 						           (sx + szx * 12.0F) * 0.6F,
 						           (sy + szy * 12.0F) * 0.6F, dr);
 						color[0] = sunCol.x * 0.3F; color[1] = sunCol.y * 0.3F; color[2] = sunCol.z * 0.3F;
-						DrawFlareQuad(cmd, frameSlot, visView, white, flare2, dr, color);
+						DrawFlareQuad(cmd, visView, white, flare2, dr, color);
 
 						MakeRange((sx - szx * 96.0F) * 2.3F,
 						           (sy - szy * 96.0F) * 2.3F,
@@ -883,7 +780,7 @@ namespace spades {
 						color[0] = sunCol.x * 0.5F;
 						color[1] = sunCol.y * 0.4F;
 						color[2] = sunCol.z * 0.3F;
-						DrawFlareQuad(cmd, frameSlot, visView, mask2, flare1, dr, color);
+						DrawFlareQuad(cmd, visView, mask2, flare1, dr, color);
 
 						MakeRange((sx - szx * 128.0F) * 0.8F,
 						           (sy - szy * 128.0F) * 0.8F,
@@ -892,14 +789,14 @@ namespace spades {
 						color[0] = sunCol.x * 0.3F;
 						color[1] = sunCol.y * 0.2F;
 						color[2] = sunCol.z * 0.1F;
-						DrawFlareQuad(cmd, frameSlot, visView, mask2, flare1, dr, color);
+						DrawFlareQuad(cmd, visView, mask2, flare1, dr, color);
 
 						MakeRange((sx - szx * 18.0F) * 0.5F,
 						           (sy - szy * 18.0F) * 0.5F,
 						           (sx + szx * 18.0F) * 0.5F,
 						           (sy + szy * 18.0F) * 0.5F, dr);
 						color[0] = sunCol.x * 0.3F; color[1] = sunCol.y * 0.3F; color[2] = sunCol.z * 0.3F;
-						DrawFlareQuad(cmd, frameSlot, visView, mask2, flare3, dr, color);
+						DrawFlareQuad(cmd, visView, mask2, flare3, dr, color);
 
 						const float reflSize = 50.0F + aroundness2 * 60.0F;
 						MakeRange((sx - szx * reflSize) * -2.0F,
@@ -909,7 +806,7 @@ namespace spades {
 						color[0] = sunCol.x * 0.8F * aroundness2;
 						color[1] = sunCol.y * 0.5F * aroundness2;
 						color[2] = sunCol.z * 0.3F * aroundness2;
-						DrawFlareQuad(cmd, frameSlot, visView, mask1, flare3, dr, color);
+						DrawFlareQuad(cmd, visView, mask1, flare3, dr, color);
 					}
 				}
 

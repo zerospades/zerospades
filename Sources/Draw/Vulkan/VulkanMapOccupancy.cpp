@@ -130,7 +130,7 @@ namespace spades {
 			if (sampler != VK_NULL_HANDLE)
 				vkDestroySampler(vkDevice, sampler, nullptr);
 			if (imageView != VK_NULL_HANDLE)
-				vkDestroyImageView(vkDevice, imageView, nullptr);
+				device->DestroyImageView(imageView);
 			if (image != VK_NULL_HANDLE)
 				vmaDestroyImage(device->GetAllocator(), image, allocation);
 		}

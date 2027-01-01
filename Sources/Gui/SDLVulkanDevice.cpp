@@ -204,6 +204,28 @@ namespace spades {
 			owner.resources.insert(this);
 		}
 
+		SDLVulkanDevice::ImageViewObserver::ImageViewObserver(SDLVulkanDevice& device)
+		    : owner(device) {
+			std::lock_guard<std::mutex> lock(owner.imageViewObserversMutex);
+			owner.imageViewObservers.insert(this);
+		}
+
+		SDLVulkanDevice::ImageViewObserver::~ImageViewObserver() {
+			std::lock_guard<std::mutex> lock(owner.imageViewObserversMutex);
+			owner.imageViewObservers.erase(this);
+		}
+
+		void SDLVulkanDevice::DestroyImageView(VkImageView view) {
+			if (view == VK_NULL_HANDLE)
+				return;
+			{
+				std::lock_guard<std::mutex> lock(imageViewObserversMutex);
+				for (ImageViewObserver* observer : imageViewObservers)
+					observer->ImageViewDestroyed(view);
+			}
+			vkDestroyImageView(device, view, nullptr);
+		}
+
 		SDLVulkanDevice::Resource::~Resource() {
 			std::lock_guard<std::mutex> lock(owner.resourcesMutex);
 			owner.resources.erase(this);
@@ -969,7 +991,7 @@ namespace spades {
 			renderFinishedSemaphores.clear();
 
 			for (auto imageView : swapchainImageViews) {
-				vkDestroyImageView(device, imageView, nullptr);
+				DestroyImageView(imageView);
 			}
 			swapchainImageViews.clear();
 

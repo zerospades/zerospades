@@ -185,7 +185,7 @@ namespace spades {
 
 			for (VkImageView* view : {&imageView, &attachmentView, &stencilView}) {
 				if (*view != VK_NULL_HANDLE)
-					vkDestroyImageView(vkDevice, *view, nullptr);
+					device->DestroyImageView(*view);
 				*view = VK_NULL_HANDLE;
 			}
 
@@ -221,7 +221,7 @@ namespace spades {
 			// image; depth images hit this every time, because the constructor
 			// makes a view and the caller immediately makes another.
 			if (imageView != VK_NULL_HANDLE) {
-				vkDestroyImageView(device->GetDevice(), imageView, nullptr);
+				device->DestroyImageView(imageView);
 				imageView = VK_NULL_HANDLE;
 			}
 
@@ -258,7 +258,7 @@ namespace spades {
 			}
 
 			if (attachmentView != VK_NULL_HANDLE) {
-				vkDestroyImageView(device->GetDevice(), attachmentView, nullptr);
+				device->DestroyImageView(attachmentView);
 				attachmentView = VK_NULL_HANDLE;
 			}
 
@@ -291,7 +291,7 @@ namespace spades {
 			}
 
 			if (stencilView != VK_NULL_HANDLE) {
-				vkDestroyImageView(device->GetDevice(), stencilView, nullptr);
+				device->DestroyImageView(stencilView);
 				stencilView = VK_NULL_HANDLE;
 			}
 
@@ -317,14 +317,10 @@ namespace spades {
 
 		void VulkanImage::CreateSampler(VkFilter magFilter, VkFilter minFilter,
 		                                VkSamplerAddressMode addressMode, float maxAnisotropy) {
-			// Recreates the sampler: any existing one is destroyed first. The caller
-			// must ensure the old sampler is not in flight (not referenced by a
-			// command buffer still executing), otherwise this is a use-after-free.
-			// Present callers only (re)create at image setup, before first use.
-			if (sampler != VK_NULL_HANDLE) {
-				vkDestroySampler(device->GetDevice(), sampler, nullptr);
-				sampler = VK_NULL_HANDLE;
-			}
+			// An image keeps the sampler it was given: descriptor sets that name
+			// it are kept for as long as the image's view (VulkanDescriptorSetCache)
+			if (sampler != VK_NULL_HANDLE)
+				SPRaise("The image already has a sampler");
 			VkSamplerCreateInfo samplerInfo{};
 			samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
 			samplerInfo.magFilter = magFilter;

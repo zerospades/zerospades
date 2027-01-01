@@ -22,7 +22,10 @@
 
 #include <vector>
 #include <vulkan/vulkan.h>
-#include "VulkanFramesInFlight.h"
+#include <memory>
+
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -48,17 +51,13 @@ namespace spades {
 			VkPipelineLayout fxaaLayout;
 			VkPipeline fxaaPipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// Made once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
 
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
-
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-			VkDescriptorSet BindTexture(int frameSlot, VkImageView view);
 
 		public:
 			VulkanFXAAFilter(VulkanRenderer& renderer);

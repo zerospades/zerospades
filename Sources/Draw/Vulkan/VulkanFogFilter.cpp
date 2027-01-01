@@ -88,18 +88,28 @@ namespace spades {
 		      fogLayout(VK_NULL_HANDLE),
 		      fogPipeline(VK_NULL_HANDLE),
 		      fogClassicLayout(VK_NULL_HANDLE),
-		      fogClassicPipeline(VK_NULL_HANDLE) {
+		      fogClassicPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
 			SPADES_MARK_FUNCTION();
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i)
-				perFrameDescPool[i] = VK_NULL_HANDLE;
 
 			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
 
 			InitRenderPass();
 			InitDescriptorSetLayout();
 			InitPipeline();
-			InitDescriptorPools();
+
+			fogClassicSets.reset(new VulkanDescriptorSetCache(
+			  device, triSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}}));
+			fog2Sets.reset(new VulkanDescriptorSetCache(
+			  device, fog2DSL,
+			  {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}}));
+
+			for (Handle<VulkanBuffer>& parameters : fog2Parameters) {
+				parameters = Handle<VulkanBuffer>::New(
+				  device, sizeof(Fog2Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+				  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+				parameters->Map();
+			}
 		}
 
 		VulkanFogFilter::~VulkanFogFilter() {
@@ -107,12 +117,9 @@ namespace spades {
 
 			VkDevice dev = device->GetDevice();
 
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				for (VkFramebuffer fb : perFrameFramebuffers[i])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				if (perFrameDescPool[i] != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(dev, perFrameDescPool[i], nullptr);
-			}
+			framebuffers.Clear();
+			fogClassicSets.reset();
+			fog2Sets.reset();
 
 			if (fogClassicPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, fogClassicPipeline, nullptr);
 			if (fogClassicLayout   != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, fogClassicLayout, nullptr);
@@ -266,69 +273,17 @@ namespace spades {
 			             &fogClassicLayout, &fogClassicPipeline, "fog");
 		}
 
-		void VulkanFogFilter::InitDescriptorPools() {
-			VkDevice dev = device->GetDevice();
-
-			// Up to one set per frame slot; Fog2 needs 8 samplers and its parameters,
-			// Fog1 needs 3. Budget 16 samplers (2× Fog2 worst case) per pool and 4
-			// sets total.
-			VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16},
-			                                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}};
-			VkDescriptorPoolCreateInfo info{};
-			info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			info.poolSizeCount = 2;
-			info.pPoolSizes    = sizes;
-			info.maxSets       = 4;
-
-			for (int i = 0; i < MAX_FRAME_SLOTS; ++i) {
-				fog2Parameters[i] = Handle<VulkanBuffer>::New(
-				  device, sizeof(Fog2Parameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-				  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-				fog2Parameters[i]->Map();
-				if (vkCreateDescriptorPool(dev, &info, nullptr, &perFrameDescPool[i]) != VK_SUCCESS)
-					SPRaise("Failed to create fog descriptor pool");
-			}
-		}
-
 		// ─────────────────────────────────────────────────────────────────────────
 		//  Per-frame helpers
 		// ─────────────────────────────────────────────────────────────────────────
 
-		VkFramebuffer VulkanFogFilter::MakeFramebuffer(VulkanImage* image, int frameSlot) {
-			VkImageView view = image->GetImageView();
-			VkFramebufferCreateInfo fbInfo{};
-			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-			fbInfo.renderPass      = ppRenderPass;
-			fbInfo.attachmentCount = 1;
-			fbInfo.pAttachments    = &view;
-			fbInfo.width           = image->GetWidth();
-			fbInfo.height          = image->GetHeight();
-			fbInfo.layers          = 1;
-
-			VkFramebuffer fb;
-			if (vkCreateFramebuffer(device->GetDevice(), &fbInfo, nullptr, &fb) != VK_SUCCESS)
-				SPRaise("Failed to create fog framebuffer");
-			perFrameFramebuffers[frameSlot].push_back(fb);
-			return fb;
-		}
-
-		VkDescriptorSet VulkanFogFilter::BindTextures(int           frameSlot,
-		                                               VkImageView   colorView,
+		VkDescriptorSet VulkanFogFilter::BindTextures(VkImageView   colorView,
 		                                               VkImageView   depthView,
 		                                               VkSampler     depthSampler,
 		                                               VkImageView   shadowView,
 		                                               VkSampler     shadowSampler,
 		                                               VkImageView   coarseShadowView,
 		                                               VkSampler     coarseShadowSampler) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &triSamplerDSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate fog descriptor set");
-
 			VkDescriptorImageInfo imgs[4]{
 			    {colorSampler,         colorView,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 			    {depthSampler,         depthView,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -338,14 +293,12 @@ namespace spades {
 			VkWriteDescriptorSet writes[4]{};
 			for (int i = 0; i < 4; ++i) {
 				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
 				writes[i].dstBinding      = static_cast<uint32_t>(i);
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 				writes[i].pImageInfo      = &imgs[i];
 			}
-			vkUpdateDescriptorSets(device->GetDevice(), 4, writes, 0, nullptr);
-			return set;
+			return fogClassicSets->Get(writes, 4);
 		}
 
 		VkDescriptorSet VulkanFogFilter::BindTexturesFog2(int           frameSlot,
@@ -361,15 +314,6 @@ namespace spades {
 		                                                  VkImageView   radY,
 		                                                  VkImageView   radZ,
 		                                                  VkSampler     radSampler) {
-			VkDescriptorSetAllocateInfo ai{};
-			ai.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			ai.descriptorPool     = perFrameDescPool[frameSlot];
-			ai.descriptorSetCount = 1;
-			ai.pSetLayouts        = &fog2DSL;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate fog2 descriptor set");
-
 			VkDescriptorImageInfo imgs[8]{
 			    {colorSampler,  colorView,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
 			    {depthSampler,  depthView,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -385,7 +329,6 @@ namespace spades {
 			VkWriteDescriptorSet writes[9]{};
 			for (int i = 0; i < 9; ++i) {
 				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet          = set;
 				writes[i].dstBinding      = static_cast<uint32_t>(i);
 				writes[i].descriptorCount = 1;
 				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -394,8 +337,7 @@ namespace spades {
 			writes[8].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			writes[8].pImageInfo     = nullptr;
 			writes[8].pBufferInfo    = &parameters;
-			vkUpdateDescriptorSets(device->GetDevice(), 9, writes, 0, nullptr);
-			return set;
+			return fog2Sets->Get(writes, 9);
 		}
 
 		// ─────────────────────────────────────────────────────────────────────────
@@ -408,15 +350,6 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			int frameSlot = static_cast<int>(renderer.GetCurrentFrameIndex());
-
-			// Reclaim per-frame resources from the previous use of this slot.
-			{
-				VkDevice dev = device->GetDevice();
-				for (VkFramebuffer fb : perFrameFramebuffers[frameSlot])
-					vkDestroyFramebuffer(dev, fb, nullptr);
-				perFrameFramebuffers[frameSlot].clear();
-				vkResetDescriptorPool(dev, perFrameDescPool[frameSlot], 0);
-			}
 
 			// ── Pick variant ──────────────────────────────────────────────────────
 			// Matches GLSettings::ShouldUseFogFilter2():
@@ -578,7 +511,7 @@ namespace spades {
 
 			VkDescriptorSet ds;
 			if (useClassic) {
-				ds = BindTextures(frameSlot,
+				ds = BindTextures(
 				    input->GetImageView(),
 				    depthImg->GetImageView(), depthImg->GetSampler(),
 				    shadowImg->GetImageView(), shadowImg->GetSampler(),
@@ -615,7 +548,7 @@ namespace spades {
 			uint32_t rw = static_cast<uint32_t>(output->GetWidth());
 			uint32_t rh = static_cast<uint32_t>(output->GetHeight());
 
-			VkFramebuffer fb = MakeFramebuffer(output, frameSlot);
+			VkFramebuffer fb = framebuffers.Get(ppRenderPass, *output);
 
 			VkClearValue cv{};
 			cv.color = {{0.0f, 0.0f, 0.0f, 0.0f}};

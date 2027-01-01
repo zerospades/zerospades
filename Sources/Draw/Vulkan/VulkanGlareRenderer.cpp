@@ -61,9 +61,6 @@ namespace spades {
 			 * blocks: the headlamp it shines from is drawn about as far as it. */
 			constexpr float kSourceOcclusionMargin = 0.25F;
 
-			/** The most glares a frame draws; a pool holds a set for each. */
-			constexpr std::uint32_t kMaxGlaresPerFrame = 256;
-
 			bool IsSrgbFormat(VkFormat format) {
 				switch (format) {
 					case VK_FORMAT_B8G8R8A8_SRGB:
@@ -75,8 +72,7 @@ namespace spades {
 		} // namespace
 
 		VulkanGlareRenderer::VulkanGlareRenderer(VulkanRenderer& renderer,
-		                                         VkRenderPass swapchainRenderPass,
-		                                         std::size_t framesInFlight)
+		                                         VkRenderPass swapchainRenderPass)
 		    : renderer(renderer), device(renderer.GetDevice()->GetDevice()) {
 			SPADES_MARK_FUNCTION();
 
@@ -97,17 +93,8 @@ namespace spades {
 			if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &setLayout) != VK_SUCCESS)
 				SPRaise("Failed to create the glare descriptor set layout");
 
-			VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-			                              kMaxGlaresPerFrame * 2};
-			VkDescriptorPoolCreateInfo poolInfo{};
-			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.maxSets = kMaxGlaresPerFrame;
-			poolInfo.poolSizeCount = 1;
-			poolInfo.pPoolSizes = &poolSize;
-			pools.resize(framesInFlight, VK_NULL_HANDLE);
-			for (VkDescriptorPool& pool : pools)
-				if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS)
-					SPRaise("Failed to create a glare descriptor pool");
+			sets.reset(new VulkanDescriptorSetCache(
+			  renderer.GetDevice(), setLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
 
 			CreatePipeline(swapchainRenderPass);
 		}
@@ -115,13 +102,11 @@ namespace spades {
 		VulkanGlareRenderer::~VulkanGlareRenderer() {
 			SPADES_MARK_FUNCTION();
 
+			sets.reset();
 			if (pipeline != VK_NULL_HANDLE)
 				vkDestroyPipeline(device, pipeline, nullptr);
 			if (pipelineLayout != VK_NULL_HANDLE)
 				vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
-			for (VkDescriptorPool pool : pools)
-				if (pool != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(device, pool, nullptr);
 			if (setLayout != VK_NULL_HANDLE)
 				vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
 		}
@@ -163,11 +148,8 @@ namespace spades {
 			glares.push_back(std::move(glare));
 		}
 
-		void VulkanGlareRenderer::Render(VkCommandBuffer commandBuffer, std::size_t frameSlot) {
+		void VulkanGlareRenderer::Render(VkCommandBuffer commandBuffer) {
 			SPADES_MARK_FUNCTION();
-
-			VkDescriptorPool pool = pools[frameSlot];
-			vkResetDescriptorPool(device, pool, 0);
 
 			if (glares.empty())
 				return;
@@ -205,11 +187,7 @@ namespace spades {
 			push.outputIsLinear =
 			  IsSrgbFormat(renderer.GetDevice()->GetSwapchainImageFormat()) ? 1.0F : 0.0F;
 
-			std::uint32_t numDrawn = 0;
 			for (const Glare& glare : glares) {
-				if (numDrawn == kMaxGlaresPerFrame)
-					break;
-
 				const client::GlareParam& param = glare.param;
 
 				// `w` is how far ahead of the camera the light is.
@@ -221,15 +199,6 @@ namespace spades {
 
 				VulkanImage* image = glare.image.GetPointerOrNull();
 
-				VkDescriptorSetAllocateInfo allocInfo{};
-				allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-				allocInfo.descriptorPool = pool;
-				allocInfo.descriptorSetCount = 1;
-				allocInfo.pSetLayouts = &setLayout;
-				VkDescriptorSet set;
-				if (vkAllocateDescriptorSets(device, &allocInfo, &set) != VK_SUCCESS)
-					SPRaise("Failed to allocate a glare descriptor set");
-
 				const std::array<VkDescriptorImageInfo, 2> images{
 				  VkDescriptorImageInfo{image->GetSampler(), image->GetImageView(),
 				                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -238,14 +207,13 @@ namespace spades {
 				std::array<VkWriteDescriptorSet, 2> writes{};
 				for (std::uint32_t i = 0; i < writes.size(); i++) {
 					writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-					writes[i].dstSet = set;
 					writes[i].dstBinding = i;
 					writes[i].descriptorCount = 1;
 					writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 					writes[i].pImageInfo = &images[i];
 				}
-				vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()),
-				                       writes.data(), 0, nullptr);
+				const VkDescriptorSet set =
+				  sets->Get(writes.data(), static_cast<std::uint32_t>(writes.size()));
 
 				const float halfWidth = param.radius * ndcPerUnitX;
 				const float halfHeight = param.radius * ndcPerUnitY;
@@ -271,7 +239,6 @@ namespace spades {
 				                   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
 				                   sizeof(push), &push);
 				vkCmdDraw(commandBuffer, 4, 1, 0, 0);
-				numDrawn++;
 			}
 		}
 	} // namespace draw

@@ -20,7 +20,6 @@
 
 #include "VulkanLongSpriteRenderer.h"
 
-#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -57,9 +56,6 @@ namespace spades {
 			constexpr std::size_t kInitialVertexCapacity = 1024;
 			constexpr std::size_t kInitialIndexCapacity = 1536;
 
-			/** The most images a frame's long sprites use, a descriptor set each */
-			constexpr std::uint32_t kMaxImagesPerFrame = 256;
-
 			void Store(float (&out)[4], const Vector3& v, float w) {
 				out[0] = v.x;
 				out[1] = v.y;
@@ -75,15 +71,6 @@ namespace spades {
 				  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 				buffer->Map();
 				return buffer;
-			}
-
-			/** Twice as many as asked for once `current` is too few, not to grow again
-			 * for every few more */
-			std::size_t GrownCapacity(std::size_t current, std::size_t initial, std::size_t needed) {
-				std::size_t capacity = std::max(current, initial);
-				while (capacity < needed)
-					capacity *= 2;
-				return capacity;
 			}
 		} // namespace
 
@@ -104,6 +91,10 @@ namespace spades {
 			if (vkCreateDescriptorSetLayout(device->GetDevice(), &layoutInfo, nullptr,
 			                                &spriteSetLayout) != VK_SUCCESS)
 				SPRaise("Failed to create the long sprite descriptor set layout");
+			imageSets.reset(new VulkanDescriptorSetCache(
+			  device, spriteSetLayout,
+			  {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1},
+			   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
 
 			frames.resize(device->GetMaxFramesInFlight());
 			for (FrameResources& frame : frames)
@@ -114,9 +105,7 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			VkDevice vkDevice = device->GetDevice();
-			for (FrameResources& frame : frames)
-				if (frame.descriptorPool != VK_NULL_HANDLE)
-					vkDestroyDescriptorPool(vkDevice, frame.descriptorPool, nullptr);
+			imageSets.reset();
 			if (pipeline != VK_NULL_HANDLE)
 				vkDestroyPipeline(vkDevice, pipeline, nullptr);
 			if (pipelineLayout != VK_NULL_HANDLE)
@@ -127,19 +116,6 @@ namespace spades {
 
 		void VulkanLongSpriteRenderer::CreateFrameResources(FrameResources& frame) {
 			frame.view = MakeHostBuffer(device, sizeof(GpuView), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-
-			const std::array<VkDescriptorPoolSize, 2> poolSizes{{
-			  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxImagesPerFrame},
-			  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxImagesPerFrame},
-			}};
-			VkDescriptorPoolCreateInfo poolInfo{};
-			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.maxSets = kMaxImagesPerFrame;
-			poolInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
-			poolInfo.pPoolSizes = poolSizes.data();
-			if (vkCreateDescriptorPool(device->GetDevice(), &poolInfo, nullptr,
-			                           &frame.descriptorPool) != VK_SUCCESS)
-				SPRaise("Failed to create a long sprite descriptor pool");
 		}
 
 		void VulkanLongSpriteRenderer::CreatePipeline() {
@@ -241,31 +217,14 @@ namespace spades {
 			planes.clear();
 		}
 
-		VkDescriptorSet VulkanLongSpriteRenderer::GetImageSet(FrameResources& frame,
+		VkDescriptorSet VulkanLongSpriteRenderer::GetImageSet(const FrameResources& frame,
 		                                                      VulkanImage& image) {
-			auto found = frame.imageSets.find(&image);
-			if (found != frame.imageSets.end())
-				return found->second;
-
-			VkDevice vkDevice = device->GetDevice();
-
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = frame.descriptorPool;
-			allocInfo.descriptorSetCount = 1;
-			allocInfo.pSetLayouts = &spriteSetLayout;
-			VkDescriptorSet set;
-			if (vkAllocateDescriptorSets(vkDevice, &allocInfo, &set) != VK_SUCCESS)
-				SPRaise("Failed to allocate a long sprite descriptor set: more than %u images",
-				        kMaxImagesPerFrame);
-
 			const VkDescriptorBufferInfo viewInfo{frame.view->GetBuffer(), 0, VK_WHOLE_SIZE};
 			const VkDescriptorImageInfo imageInfo{image.GetSampler(), image.GetImageView(),
 			                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			std::array<VkWriteDescriptorSet, 2> writes{};
 			for (VkWriteDescriptorSet& write : writes) {
 				write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				write.dstSet = set;
 				write.descriptorCount = 1;
 			}
 			writes[0].dstBinding = 0;
@@ -274,12 +233,7 @@ namespace spades {
 			writes[1].dstBinding = 1;
 			writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			writes[1].pImageInfo = &imageInfo;
-			vkUpdateDescriptorSets(vkDevice, static_cast<std::uint32_t>(writes.size()), writes.data(),
-			                       0, nullptr);
-
-			frame.imageSets.emplace(&image, set);
-			frame.images.push_back(Handle<VulkanImage>(&image));
-			return set;
+			return imageSets->Get(writes.data(), static_cast<std::uint32_t>(writes.size()));
 		}
 
 		void VulkanLongSpriteRenderer::BuildGeometry() {
@@ -522,8 +476,6 @@ namespace spades {
 			FrameResources& frame = frames[frameSlot];
 
 			// What the frame drew with last time is done with: its fence was waited for.
-			vkResetDescriptorPool(device->GetDevice(), frame.descriptorPool, 0);
-			frame.imageSets.clear();
 			frame.images.clear();
 
 			BuildGeometry();
@@ -551,34 +503,24 @@ namespace spades {
 			Store(view.sunDirection, renderer.GetSunDirection(), 0.0F);
 			std::memcpy(frame.view->Map(), &view, sizeof(view));
 
-			// The geometry, into the frame's buffers, grown when too small
-			if (vertices.size() > frame.vertexCapacity) {
-				frame.vertexCapacity =
-				  GrownCapacity(frame.vertexCapacity, kInitialVertexCapacity, vertices.size());
-				frame.vertexBuffer = MakeHostBuffer(device, sizeof(Vertex) * frame.vertexCapacity,
-				                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-			}
-			if (indices.size() > frame.indexCapacity) {
-				frame.indexCapacity =
-				  GrownCapacity(frame.indexCapacity, kInitialIndexCapacity, indices.size());
-				frame.indexBuffer =
-				  MakeHostBuffer(device, sizeof(std::uint32_t) * frame.indexCapacity,
-				                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-			}
-			std::memcpy(frame.vertexBuffer->Map(), vertices.data(), sizeof(Vertex) * vertices.size());
-			std::memcpy(frame.indexBuffer->Map(), indices.data(),
-			            sizeof(std::uint32_t) * indices.size());
+			// The geometry, into the frame's buffers
+			const VkBuffer vertexBuffer = frame.vertices.Fill(
+			  device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices.data(),
+			  sizeof(Vertex) * vertices.size(), sizeof(Vertex) * kInitialVertexCapacity);
+			const VkBuffer indexBuffer = frame.indices.Fill(
+			  device, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indices.data(),
+			  sizeof(std::uint32_t) * indices.size(), sizeof(std::uint32_t) * kInitialIndexCapacity);
 
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-			const VkBuffer vertexBuffer = frame.vertexBuffer->GetBuffer();
 			const VkDeviceSize offset = 0;
 			vkCmdBindVertexBuffers(commandBuffer, 0, 1, &vertexBuffer, &offset);
-			vkCmdBindIndexBuffer(commandBuffer, frame.indexBuffer->GetBuffer(), 0,
-			                     VK_INDEX_TYPE_UINT32);
+			vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
 			for (const Batch& batch : batches) {
 				if (batch.indexCount == 0)
 					continue;
+				// The image, for as long as the frame draws with it
+				frame.images.push_back(Handle<VulkanImage>(batch.image));
 				const VkDescriptorSet set = GetImageSet(frame, *batch.image);
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 				                        pipelineLayout, VulkanSpriteRenderer::SpriteSet, 1, &set, 0,

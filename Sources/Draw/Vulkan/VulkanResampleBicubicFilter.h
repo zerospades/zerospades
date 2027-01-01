@@ -20,9 +20,11 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
-#include "VulkanFramesInFlight.h"
+
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -42,17 +44,13 @@ namespace spades {
 			VkPipelineLayout resampleLayout;
 			VkPipeline resamplePipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// Made once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
 
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
-
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-			VkDescriptorSet BindTexture(int frameSlot, VkImageView view);
 
 		public:
 			VulkanResampleBicubicFilter(VulkanRenderer& renderer);

@@ -21,8 +21,11 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
+
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanFramesInFlight.h"
 #include "VulkanPostProcessFilter.h"
 #include <Core/RefCountedObject.h>
@@ -71,23 +74,21 @@ namespace spades {
 			VkPipelineLayout fogClassicLayout;
 			VkPipeline       fogClassicPipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
-			// Fog2's parameters of the frame, written once the GPU is done with them
-			Handle<VulkanBuffer> fog2Parameters[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// Made once the layouts are
+			std::unique_ptr<VulkanDescriptorSetCache> fogClassicSets;
+			std::unique_ptr<VulkanDescriptorSetCache> fog2Sets;
+			// Fog2's parameters of the frame, written once the GPU is done with them.
+			// Each lasts as long as the filter: a set names the buffer of its frame.
+			Handle<VulkanBuffer> fog2Parameters[MaxFramesInFlight];
 
 			std::uint32_t frameCounter = 0;
 
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
 
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-
-			VkDescriptorSet BindTextures(int frameSlot,
-			                             VkImageView colorView,
+			VkDescriptorSet BindTextures(VkImageView colorView,
 			                             VkImageView depthView,
 			                             VkSampler   depthSampler,
 			                             VkImageView shadowView,

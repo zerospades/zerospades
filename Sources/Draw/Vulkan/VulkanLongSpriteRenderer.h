@@ -22,9 +22,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
+
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanGrowingBuffer.h"
 #include <Core/Math.h>
 #include <Core/RefCountedObject.h>
 
@@ -36,7 +39,6 @@ namespace spades {
 	namespace draw {
 		class VulkanRenderer;
 		class VulkanImage;
-		class VulkanBuffer;
 
 		/**
 		 * Draws the scene's long sprites (`IRenderer::AddLongSprite`): tracers and the
@@ -80,14 +82,10 @@ namespace spades {
 			/** What a frame in flight draws with, written only once the GPU is done
 			 * with its previous frame */
 			struct FrameResources {
-				Handle<VulkanBuffer> vertexBuffer;
-				std::size_t vertexCapacity = 0;
-				Handle<VulkanBuffer> indexBuffer;
-				std::size_t indexCapacity = 0;
+				VulkanGrowingBuffer vertices;
+				VulkanGrowingBuffer indices;
 				Handle<VulkanBuffer> view;
-				VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-				/** The image sets allocated this frame, and the images they hold */
-				std::unordered_map<VulkanImage*, VkDescriptorSet> imageSets;
+				/** The images this frame draws with */
 				std::vector<Handle<VulkanImage>> images;
 			};
 
@@ -115,6 +113,8 @@ namespace spades {
 			VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 			/** The sprite's set: its view and its image */
 			VkDescriptorSetLayout spriteSetLayout = VK_NULL_HANDLE;
+			/** A set per frame in flight and image drawn, made once the layout is */
+			std::unique_ptr<VulkanDescriptorSetCache> imageSets;
 
 			std::vector<FrameResources> frames;
 
@@ -125,9 +125,8 @@ namespace spades {
 			 * `indices` and `batches`. */
 			void BuildGeometry();
 
-			/** The set holding `image` for the frame, made the first time it is asked
-			 * for. */
-			VkDescriptorSet GetImageSet(FrameResources&, VulkanImage& image);
+			/** The set holding the frame's view and `image` */
+			VkDescriptorSet GetImageSet(const FrameResources&, VulkanImage& image);
 
 		public:
 			VulkanLongSpriteRenderer(VulkanRenderer&);

@@ -277,7 +277,7 @@ namespace spades {
 			vkDeviceWaitIdle(dev);
 
 			if (sampler) vkDestroySampler(dev, sampler, nullptr);
-			if (imageView) vkDestroyImageView(dev, imageView, nullptr);
+			device->DestroyImageView(imageView);
 			if (image) vmaDestroyImage(alloc, image, imageAllocation);
 			if (stagingBuffer) vmaDestroyBuffer(alloc, stagingBuffer, stagingAllocation);
 		}

@@ -20,10 +20,11 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
 #include <Core/Math.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -49,20 +50,15 @@ namespace spades {
 			VkPipelineLayout blurLayout;
 			VkPipeline blurPipeline;
 
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			VulkanFramebufferCache framebuffers;
+			// Made once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> textureSets;
 
 			Matrix4 prevMatrix;
 
 			void InitRenderPass();
 			void InitDescriptorSetLayout();
 			void InitPipeline();
-			void InitDescriptorPools();
-
-			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
-			VkDescriptorSet BindTextures(int frameSlot, VkImageView color, VkImageView depth,
-			                             VkSampler depthSampler);
 
 		public:
 			VulkanCameraBlurFilter(VulkanRenderer& renderer);

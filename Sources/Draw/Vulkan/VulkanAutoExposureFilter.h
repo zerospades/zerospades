@@ -20,10 +20,11 @@
 
 #pragma once
 
-#include <vector>
+#include <memory>
 #include <vulkan/vulkan.h>
 #include <Draw/Vulkan/VulkanMemoryAllocator.h>
-#include "VulkanFramesInFlight.h"
+#include "VulkanDescriptorSetCache.h"
+#include "VulkanFramebufferCache.h"
 #include "VulkanPostProcessFilter.h"
 
 namespace spades {
@@ -83,13 +84,12 @@ namespace spades {
 			VkPipeline computeGainPipeline; // gain with SRC_ALPHA blend
 			VkPipeline applyPipeline;       // multiply scene by gain
 
-			// ---------- Per-frame-slot resources ----------
-			// Descriptor sets and dynamic framebuffers are created each frame and
-			// must not be freed until the GPU has finished with them.  We keep two
-			// slots (matching maxFramesInFlight=2) and recycle them on next use.
-			static constexpr int MAX_FRAME_SLOTS = MaxFramesInFlight;
-			VkDescriptorPool perFrameDescPool[MAX_FRAME_SLOTS];
-			std::vector<VkFramebuffer> perFrameFramebuffers[MAX_FRAME_SLOTS];
+			// ---------- Framebuffers and descriptor sets ----------
+			// The framebuffers of the downsample chain and of the output.
+			VulkanFramebufferCache framebuffers;
+			// One cache per set layout, made once the layouts are.
+			std::unique_ptr<VulkanDescriptorSetCache> singleSamplerSets;
+			std::unique_ptr<VulkanDescriptorSetCache> dualSamplerSets;
 
 			// Whether the exposure accumulator has been initialised.
 			bool exposureInitialized;
@@ -98,22 +98,7 @@ namespace spades {
 			void InitRenderPasses();
 			void InitDescriptorSetLayouts();
 			void InitPipelines();
-			void InitDescriptorPools();
 			void InitExposureImage();
-
-			// Creates a framebuffer for `image` in `renderPass` and registers it
-			// for deferred destruction in the given frame slot.
-			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* image,
-			                              int frameSlot);
-
-			// Allocates a descriptor set from the per-frame pool and writes a
-			// single combined-image-sampler at binding 0.
-			VkDescriptorSet BindTexture(int frameSlot, VkDescriptorSetLayout dsl,
-			                            VkImageView view);
-
-			// Allocates a descriptor set with two combined-image-samplers.
-			VkDescriptorSet BindTextures(int frameSlot, VkDescriptorSetLayout dsl,
-			                             VkImageView view0, VkImageView view1);
 
 			// Records a single fullscreen draw into `fb` using `pipeline`.
 			void DrawFullscreen(VkCommandBuffer cmd, VkRenderPass rp,
