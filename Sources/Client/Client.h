@@ -23,12 +23,14 @@
 
 #include <list>
 #include <array>
+#include <map>
 #include <memory>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 
 #include "ClientCameraMode.h"
+#include "GameResources.h"
 #include "DemoNetClient.h"
 #include "FlashlightBudget.h"
 #include "INetClient.h"
@@ -148,6 +150,11 @@ namespace spades {
 			std::unique_ptr<World> world;
 			Handle<GameMap> map;
 			std::unique_ptr<GameMapWrapper> mapWrapper;
+			// The software's renderer and audio device: the menus, the loading screen.
+			Handle<IRenderer> shellRenderer;
+			Handle<IAudioDevice> shellAudioDevice;
+			// The game's assets, and the renderer and audio device that load them.
+			Handle<GameResources> gameResources;
 			Handle<IRenderer> renderer;
 			Handle<IAudioDevice> audioDevice;
 			float time;
@@ -820,6 +827,7 @@ namespace spades {
 			IRenderer& GetRenderer() { return *renderer; }
 			SceneDefinition GetLastSceneDef() { return lastSceneDef; }
 			IAudioDevice& GetAudioDevice() { return *audioDevice; }
+
 			gui::SoftwareCursor* GetCursor() { return cursor.get(); }
 
 			float GetTime() { return time; }

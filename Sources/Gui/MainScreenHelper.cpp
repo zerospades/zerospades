@@ -41,6 +41,7 @@
 #include <Core/IStream.h>
 #include <Core/Settings.h>
 #include <Core/TMPUtils.h>
+#include <Core/Strings.h>
 #include <Core/Thread.h>
 #include <Gui/ServerListFetch.h>
 #include <Gui/ServerListMerge.h>
@@ -563,6 +564,16 @@ namespace spades {
 		bool MainScreenHelper::ShouldOpenModsTab() { return spades::g_openModsTab; }
 		bool MainScreenHelper::IsTryingMod() { return spades::g_tryMod; }
 		void MainScreenHelper::RelaunchForMods() { spades::RelaunchForMods(); }
+
+		ModApplyResult MainScreenHelper::ApplyMods(std::vector<ModFailure>& failures,
+		                                           std::string& error) {
+			if (mainScreen == NULL) {
+				error = _Tr("MainScreen", "The main screen is gone.");
+				return ModApplyResult::Refused;
+			}
+			return ModOverlay::GetInstance().Apply(*mainScreen->GetRenderer(),
+			                                       *mainScreen->GetAudioDevice(), failures, error);
+		}
 
 		std::string MainScreenHelper::GetPendingErrorMessage() {
 			std::string s = errorMessage;
