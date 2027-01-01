@@ -101,6 +101,8 @@ namespace spades {
 			VmaAllocation stagingAllocation;
 			void* stagingMapped;
 			std::size_t stagingSlotSize;
+			/** The volume holds 16-bit floats: the device does not filter 32-bit ones */
+			bool halfFloat = false;
 
 			UpdateDispatch* dispatch;
 			/** Set before the worker is joined for good: it stops at the next chunk

@@ -19,6 +19,7 @@
  */
 
 #include "VulkanModelOverlayRenderer.h"
+#include "VulkanFormatSupport.h"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +45,6 @@ namespace spades {
 			constexpr float kOverlayDepthRange = 2048.0F;
 
 			constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
-			constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
 			// Targets come in steps of this many pixels, so that a model turning
 			// from frame to frame finds one again instead of making one
@@ -93,6 +93,8 @@ namespace spades {
 
 		VulkanModelOverlayRenderer::VulkanModelOverlayRenderer(VulkanRenderer& r)
 		    : renderer(r), device(r.GetDevice()) {
+			depthFormat = ChooseDepthFormat(device->GetPhysicalDevice(),
+			                                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
 			CreatePipeline();
 		}
 
@@ -132,7 +134,7 @@ namespace spades {
 			attachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 			attachments[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			attachments[1] = attachments[0];
-			attachments[1].format = kDepthFormat;
+			attachments[1].format = depthFormat;
 			attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 			attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
@@ -382,7 +384,7 @@ namespace spades {
 			target->color->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 			                             VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 			target->depth = Handle<VulkanImage>(
-			  new VulkanImage(device, width, height, kDepthFormat, VK_IMAGE_TILING_OPTIMAL,
+			  new VulkanImage(device, width, height, depthFormat, VK_IMAGE_TILING_OPTIMAL,
 			                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
 			                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
 			  false);

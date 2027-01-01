@@ -45,6 +45,8 @@ namespace spades {
 			Handle<gui::SDLVulkanDevice> device;
 
 			int textureSize;
+			/** The cascades' depth format: 32-bit float where the device has it */
+			VkFormat depthFormat;
 
 			Handle<VulkanImage> shadowMapImages[NumSlices];
 			VkFramebuffer framebuffers[NumSlices];

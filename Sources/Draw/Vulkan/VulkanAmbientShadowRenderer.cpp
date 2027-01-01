@@ -19,6 +19,7 @@
  */
 
 #include "VulkanAmbientShadowRenderer.h"
+#include "VulkanFormatSupport.h"
 #include "VulkanRenderer.h"
 #include <Client/GameMap.h>
 #include <Core/ConcurrentDispatch.h>
@@ -30,6 +31,22 @@
 
 namespace spades {
 	namespace draw {
+
+		namespace {
+			/** A float as a 16-bit one: too small becomes zero, too large the largest. */
+			std::uint16_t FloatToHalf(float value) {
+				std::uint32_t bits;
+				std::memcpy(&bits, &value, sizeof(bits));
+				const std::uint32_t sign = (bits >> 16) & 0x8000;
+				const int exponent = static_cast<int>((bits >> 23) & 0xff) - 127 + 15;
+				if (exponent <= 0)
+					return static_cast<std::uint16_t>(sign);
+				if (exponent >= 31)
+					return static_cast<std::uint16_t>(sign | 0x7bff);
+				return static_cast<std::uint16_t>(sign | (exponent << 10) |
+				                                  ((bits & 0x7fffff) >> 13));
+			}
+		} // namespace
 
 		class VulkanAmbientShadowRenderer::UpdateDispatch : public ConcurrentDispatch {
 			VulkanAmbientShadowRenderer& owner;
@@ -95,11 +112,19 @@ namespace spades {
 			VkDevice dev = device->GetDevice();
 			VmaAllocator alloc = device->GetAllocator();
 
-			// 3D image: w * h * (d + 1), RG float
+			// 3D image: w * h * (d + 1), RG float. Filtering 32-bit floats is not
+			// something every device does; filtering 16-bit ones is, and they hold
+			// these [0, 1] values well beyond the 8 bits GL keeps them in.
+			halfFloat = !FormatSupports(device->GetPhysicalDevice(), VK_FORMAT_R32G32_SFLOAT,
+			                            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+			                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+			const VkFormat format = halfFloat ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R32G32_SFLOAT;
+			if (halfFloat)
+				SPLog("R32G32_SFLOAT not filterable, using R16G16_SFLOAT for the ambient shadows");
 			VkImageCreateInfo imageInfo{};
 			imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
 			imageInfo.imageType = VK_IMAGE_TYPE_3D;
-			imageInfo.format = VK_FORMAT_R32G32_SFLOAT;
+			imageInfo.format = format;
 			imageInfo.extent = active ? VkExtent3D{(uint32_t)w, (uint32_t)h, (uint32_t)(d + 1)}
 			                          : VkExtent3D{1, 1, 1};
 			imageInfo.mipLevels = 1;
@@ -121,7 +146,7 @@ namespace spades {
 			viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 			viewInfo.image = image;
 			viewInfo.viewType = VK_IMAGE_VIEW_TYPE_3D;
-			viewInfo.format = VK_FORMAT_R32G32_SFLOAT;
+			viewInfo.format = format;
 			viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 			viewInfo.subresourceRange.levelCount = 1;
 			viewInfo.subresourceRange.layerCount = 1;
@@ -379,8 +404,16 @@ namespace spades {
 					// Copy this chunk's data into the next staging slot.
 					const std::size_t slot = frameSlot * kStagingSlotsPerFrame + slotsUsed++;
 					std::size_t offset = slot * stagingSlotSize;
-					std::memcpy(static_cast<std::uint8_t*>(stagingMapped) + offset,
-					            c.data, stagingSlotSize);
+					std::uint8_t* staged = static_cast<std::uint8_t*>(stagingMapped) + offset;
+					if (halfFloat) {
+						const float* values = reinterpret_cast<const float*>(c.data);
+						std::uint16_t* halves = reinterpret_cast<std::uint16_t*>(staged);
+						const std::size_t count = stagingSlotSize / sizeof(float);
+						for (std::size_t i = 0; i < count; i++)
+							halves[i] = FloatToHalf(values[i]);
+					} else {
+						std::memcpy(staged, c.data, stagingSlotSize);
+					}
 
 					VkBufferImageCopy region{};
 					region.bufferOffset = offset;

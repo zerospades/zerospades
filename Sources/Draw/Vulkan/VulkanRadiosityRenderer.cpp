@@ -19,6 +19,7 @@
  */
 
 #include "VulkanRadiosityRenderer.h"
+#include "VulkanFormatSupport.h"
 #include "VulkanMapShadowRenderer.h"
 #include "VulkanRenderer.h"
 #include <Client/GameMap.h>
@@ -118,7 +119,18 @@ namespace spades {
 			// the encoder writes vec.x at bits 0..9 (= B per this layout) so
 			// the GL fragment-shader port can sample `.xyz` and read the
 			// same values it reads in OpenGL.
-			constexpr VkFormat kFormat = VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+			//
+			// A device need not have that format. Every one has its mirror,
+			// A2B10G10R10, filtered: the same words are then uploaded into it and
+			// the view swaps red and blue back, so the shaders read no difference.
+			const VkFormatFeatureFlags filtered = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+			                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+			const bool swapped = !FormatSupports(device->GetPhysicalDevice(),
+			                                     VK_FORMAT_A2R10G10B10_UNORM_PACK32, filtered);
+			const VkFormat kFormat = swapped ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
+			                                 : VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+			if (swapped)
+				SPLog("A2R10G10B10_UNORM not supported, using A2B10G10R10_UNORM for the radiosity");
 
 			VkImage* imgs[4] = {&imageFlat, &imageX, &imageY, &imageZ};
 			VmaAllocation* allocs[4] = {&allocFlat, &allocX, &allocY, &allocZ};
@@ -151,6 +163,10 @@ namespace spades {
 				viewInfo.image = *imgs[i];
 				viewInfo.viewType = VK_IMAGE_VIEW_TYPE_3D;
 				viewInfo.format = kFormat;
+				if (swapped) {
+					viewInfo.components.r = VK_COMPONENT_SWIZZLE_B;
+					viewInfo.components.b = VK_COMPONENT_SWIZZLE_R;
+				}
 				viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 				viewInfo.subresourceRange.levelCount = 1;
 				viewInfo.subresourceRange.layerCount = 1;

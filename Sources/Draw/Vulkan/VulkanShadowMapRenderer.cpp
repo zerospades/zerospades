@@ -19,6 +19,7 @@
  */
 
 #include "VulkanShadowMapRenderer.h"
+#include "VulkanFormatSupport.h"
 #include "VulkanSettings.h"
 #include "VulkanSpirvCache.h"
 #include "VulkanRenderer.h"
@@ -67,6 +68,10 @@ namespace spades {
 		  samplingSampler(VK_NULL_HANDLE) {
 			SPADES_MARK_FUNCTION();
 
+			depthFormat = ChooseDepthFormat(device->GetPhysicalDevice(),
+			                                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+			                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+
 			textureSize = (int)renderer.GetSettings().r_shadowMapSize;
 			if (textureSize < 128) textureSize = 128;
 			if (textureSize > 4096) textureSize = 4096;
@@ -107,7 +112,7 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			VkAttachmentDescription depthAttachment{};
-			depthAttachment.format = VK_FORMAT_D32_SFLOAT;
+			depthAttachment.format = depthFormat;
 			depthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
 			depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 			depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -164,7 +169,7 @@ namespace spades {
 				shadowMapImages[i] = Handle<VulkanImage>::New(
 					device,
 					(uint32_t)textureSize, (uint32_t)textureSize,
-					VK_FORMAT_D32_SFLOAT,
+					depthFormat,
 					VK_IMAGE_TILING_OPTIMAL,
 					VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT

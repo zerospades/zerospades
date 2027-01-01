@@ -78,6 +78,8 @@ namespace spades {
 
 			VulkanRenderer& renderer;
 			Handle<gui::SDLVulkanDevice> device;
+			/** The previews' depth format: 32-bit float where the device has it */
+			VkFormat depthFormat;
 
 			VkRenderPass renderPass = VK_NULL_HANDLE;
 			VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;

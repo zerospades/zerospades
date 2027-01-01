@@ -542,35 +542,12 @@ namespace spades {
 				SPLog("MSAA: disabled");
 			}
 
-			// What the renderer uses that a device need not offer. Nearly all do,
-			// so this only says why, in the log, should one of them fail or show
-			// wrong: nothing falls back yet.
-			struct FormatUse {
-				VkFormat format;
-				VkFormatFeatureFlags features;
-				const char* what;
-			};
-			const VkFormatFeatureFlags filtered = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-			                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-			const FormatUse formatUses[] = {
-			  {VK_FORMAT_R32G32_SFLOAT, filtered, "the ambient shadows (R32G32_SFLOAT, filtered)"},
-			  {VK_FORMAT_A2R10G10B10_UNORM_PACK32, filtered,
-			   "the radiosity (A2R10G10B10_UNORM, filtered)"},
-			  {VK_FORMAT_D32_SFLOAT,
-			   VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
-			   "the model shadows and the model previews (D32_SFLOAT depth)"},
-			};
-			for (const FormatUse& use : formatUses) {
-				VkFormatProperties formatProps;
-				vkGetPhysicalDeviceFormatProperties(physicalDevice, use.format, &formatProps);
-				if ((formatProps.optimalTilingFeatures & use.features) != use.features)
-					SPLog("Warning: this device lacks a format the Vulkan renderer uses for %s",
-					      use.what);
-			}
+			// The map's volumes (occupancy, ambient shadows, radiosity) are 512
+			// texels a side, which a device need not reach
 			if (props.limits.maxImageDimension3D < 512)
-				SPLog("Warning: this device's 3D images end at %u texels a side, short of the "
-				      "512 the Vulkan renderer's map volumes need",
-				      props.limits.maxImageDimension3D);
+				SPRaise("This device's 3D images end at %u texels a side, short of the 512 the "
+				        "Vulkan renderer's map volumes need",
+				        props.limits.maxImageDimension3D);
 		}
 
 		void SDLVulkanDevice::CreateLogicalDevice() {
@@ -790,9 +767,27 @@ namespace spades {
 				if (formatFound)
 					break;
 			}
-			if (!formatFound)
+			if (swapchainImageFormat != VK_FORMAT_UNDEFINED) {
+				// A swapchain made again keeps the first one's format: the
+				// renderer's presenting render passes and pipelines were built
+				// from it, and are not built again.
+				formatFound = false;
+				for (const auto& availableFormat : formats) {
+					if (availableFormat.format == swapchainImageFormat &&
+					    availableFormat.colorSpace == swapchainColorSpace) {
+						surfaceFormat = availableFormat;
+						formatFound = true;
+						break;
+					}
+				}
+				if (!formatFound)
+					SPRaise("The surface no longer offers format %d, which the renderer was set "
+					        "up to present in",
+					        (int)swapchainImageFormat);
+			} else if (!formatFound) {
 				SPLog("Warning: the surface offers no 8-bit RGBA format; presenting in format %d",
 				      (int)surfaceFormat.format);
+			}
 
 			// Waiting for the vertical blank or not, as `r_vsync` asks
 			presentVsync = GetVsyncSetting();
@@ -875,6 +870,7 @@ namespace spades {
 			vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
 
 			swapchainImageFormat = surfaceFormat.format;
+			swapchainColorSpace = surfaceFormat.colorSpace;
 
 			SPLog("Vulkan swapchain created (%ux%u, %u images, present mode %d)",
 				swapchainExtent.width, swapchainExtent.height, imageCount,
