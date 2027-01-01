@@ -19,6 +19,7 @@
  */
 
 #include "VulkanProgram.h"
+#include <algorithm>
 #include "VulkanShader.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Core/Debug.h>
@@ -150,6 +151,11 @@ namespace spades {
 						continue;
 					}
 
+					// One descriptor a binding is all the layout below declares
+					if (!compiler.get_type(sampler.type_id).array.empty())
+						SPRaise("Program '%s': sampler array '%s' is not supported in set 0",
+						        name.c_str(), sampler.name.c_str());
+
 					std::string samplerName = sampler.name;
 					auto it = textureBindings.find(samplerName);
 					if (it != textureBindings.end()) {
@@ -163,6 +169,21 @@ namespace spades {
 						textureBindings[samplerName] = tex;
 					}
 				}
+
+				// What the layout below would leave out without a word, for the
+				// first descriptor write or draw to trip on
+				auto refuseInSet0 = [&](const spirv_cross::SmallVector<spirv_cross::Resource>& list,
+				                        const char* kind) {
+					for (const auto& resource : list) {
+						if (compiler.get_decoration(resource.id, spv::DecorationDescriptorSet) == 0)
+							SPRaise("Program '%s': %s '%s' is not supported in set 0", name.c_str(),
+							        kind, resource.name.c_str());
+					}
+				};
+				refuseInSet0(resources.storage_buffers, "storage buffer");
+				refuseInSet0(resources.storage_images, "storage image");
+				refuseInSet0(resources.separate_images, "separate image");
+				refuseInSet0(resources.separate_samplers, "separate sampler");
 
 				// Reflect push constants
 				for (const auto& pc : resources.push_constant_buffers) {
@@ -180,23 +201,18 @@ namespace spades {
 						        name.c_str(), size, kPortablePushConstantsSize);
 					}
 
-					VkPushConstantRange range;
-					range.stageFlags = stageFlags;
-					range.offset = 0;
-					range.size = size;
-
-					// Check if we already have a push constant range with the same size
-					bool found = false;
-					for (auto& existing : pushConstantRanges) {
-						if (existing.size == size && existing.offset == 0) {
-							existing.stageFlags |= stageFlags;
-							found = true;
-							break;
-						}
-					}
-
-					if (!found) {
+					// One range for all the stages, as long as the longest block: the
+					// constants are pushed to every stage at once, which ranges that
+					// overlap with different stages would not allow.
+					if (pushConstantRanges.empty()) {
+						VkPushConstantRange range;
+						range.stageFlags = stageFlags;
+						range.offset = 0;
+						range.size = size;
 						pushConstantRanges.push_back(range);
+					} else {
+						pushConstantRanges[0].stageFlags |= stageFlags;
+						pushConstantRanges[0].size = std::max(pushConstantRanges[0].size, size);
 					}
 				}
 			}
@@ -240,6 +256,16 @@ namespace spades {
 				binding.pImmutableSamplers = nullptr;
 
 				descriptorBindings.push_back(binding);
+			}
+
+			// Resources are told apart by name: the same binding under two names,
+			// in two stages, would be declared twice.
+			for (size_t i = 0; i < descriptorBindings.size(); i++) {
+				for (size_t j = i + 1; j < descriptorBindings.size(); j++) {
+					if (descriptorBindings[i].binding == descriptorBindings[j].binding)
+						SPRaise("Program '%s' declares binding %u twice, under two names",
+						        name.c_str(), descriptorBindings[i].binding);
+				}
 			}
 
 			VkDescriptorSetLayoutCreateInfo layoutInfo{};
