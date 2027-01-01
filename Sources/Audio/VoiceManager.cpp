@@ -40,6 +40,8 @@ namespace spades {
 			constexpr float kCullScore = 0.0005F;
 			// A voice must be this much louder (3.5 dB) than the one it steals from.
 			constexpr float kStealMargin = 1.5F;
+			// What the low-pass of an obstructed voice leaves of its loudness (-6 dB).
+			constexpr float kObstructedScore = 0.5F;
 			// A local voice outranks every world one.
 			constexpr float kLocalScore = 1.0e9F;
 			constexpr std::size_t kMaxVoices = 1024;
@@ -141,7 +143,9 @@ namespace spades {
 		}
 
 		float VoiceManager::Score(const Voice& v, Clock::time_point now) const {
-			return v.kind == VoiceKind::World ? Level(v, now) : kLocalScore;
+			if (v.kind != VoiceKind::World)
+				return kLocalScore;
+			return Level(v, now) * (v.obstructed ? kObstructedScore : 1.0F);
 		}
 
 		// Ends `v` at once. The source is back in the pool before the output is
