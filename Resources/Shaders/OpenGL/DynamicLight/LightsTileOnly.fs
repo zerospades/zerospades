@@ -19,7 +19,9 @@
  */
 
 // The dynamic lights, for the fragment shaders that light with them but can afford
-// neither walking the map nor its sampler, the water's: a point is lit where a
-// spotlight's occlusion map proves it lit, and dark elsewhere.
+// neither walking the map nor its sampler, the water's with its reflections traced
+// (`Water3`), which already samples 16 textures: a point is lit where a spotlight's
+// occlusion map proves it lit, and dark elsewhere, which cuts teeth into a shadow's
+// edge and along a shore.
 #define DYNAMIC_LIGHT_MAP_WALKS 0
 #include "Lights.glsl"
