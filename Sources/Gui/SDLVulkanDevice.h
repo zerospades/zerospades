@@ -24,6 +24,8 @@
 
 #if USE_VULKAN
 
+#include <mutex>
+#include <unordered_set>
 #include <vector>
 #include <vulkan/vulkan.h>
 #include <Imports/SDL.h>
@@ -35,6 +37,36 @@ namespace spades {
 	namespace gui {
 
 		class SDLVulkanDevice : public RefCountedObject {
+		public:
+			/**
+			 * Something holding handles made from the device that a reference
+			 * from outside the renderer can keep alive: an image, a buffer, a
+			 * model. A script's reference is only dropped when its engine
+			 * collects it, which may be after the window is gone or never, and
+			 * the device cannot wait for that. `Dispose` has every resource still
+			 * alive release its handles; its destructor later finds none.
+			 */
+			class Resource {
+				friend class SDLVulkanDevice;
+				SDLVulkanDevice& owner;
+
+			protected:
+				explicit Resource(SDLVulkanDevice& device);
+				~Resource();
+
+				/** Destroys the handles made from the device and forgets them.
+				 * Called at most once by the device, and by the destructor. */
+				virtual void ReleaseDeviceObjects() = 0;
+
+			public:
+				Resource(const Resource&) = delete;
+				void operator=(const Resource&) = delete;
+			};
+
+		private:
+			std::mutex resourcesMutex;
+			std::unordered_set<Resource*> resources;
+
 			SDL_Window* window;
 			int w, h;
 
@@ -138,6 +170,15 @@ namespace spades {
 
 			/** Whether `physicalDevice` has every required device extension */
 			static bool HasRequiredDeviceExtensions(VkPhysicalDevice physicalDevice);
+
+			/**
+			 * Ends the device while its window still exists: waits for the GPU,
+			 * has every `Resource` still alive release its handles, and destroys
+			 * the swapchain, the device, the surface and the instance. The
+			 * renderer must have been shut down. What still refers to the device
+			 * afterwards holds nothing of it.
+			 */
+			void Dispose();
 
 			// Getters for Vulkan objects
 			VkInstance GetInstance() const { return instance; }

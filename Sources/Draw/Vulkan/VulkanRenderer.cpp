@@ -292,6 +292,8 @@ namespace spades {
 			ambientOcclusion.reset();
 			framebufferManager.reset();
 			programManager = nullptr;
+			modelManager = nullptr;
+			whiteImage = nullptr;
 
 			// The device is idle: nothing retired is still in use
 			deferredDeletions.clear();
@@ -302,6 +304,10 @@ namespace spades {
 			temporaryImagePool = nullptr;
 
 			CleanupVulkanResources();
+
+			// Last, once every pipeline made through it is gone; this writes it
+			// to disk
+			pipelineCache = nullptr;
 
 			inited = false;
 		}
@@ -886,12 +892,6 @@ namespace spades {
 			// may already be deleted, making the map pointer stale. The previous Client's
 			// destructor already called SetGameMap(nullptr) which should have cleaned up properly.
 			// If not, calling RemoveListener on a deleted map causes "mutex lock failed" errors.
-
-			// Leaving a map is when the pipelines a session needs have all been made,
-			// and it is reached on every way out of a game, which the renderer's own
-			// end is not: it can outlive the window in a script's reference.
-			if (map && !newMapPtr && pipelineCache)
-				pipelineCache->SaveToDisk();
 
 			map = newMapPtr;
 

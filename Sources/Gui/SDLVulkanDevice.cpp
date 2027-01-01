@@ -199,6 +199,39 @@ namespace spades {
 			SPLog("Vulkan device destroyed");
 		}
 
+		SDLVulkanDevice::Resource::Resource(SDLVulkanDevice& device) : owner(device) {
+			std::lock_guard<std::mutex> lock(owner.resourcesMutex);
+			owner.resources.insert(this);
+		}
+
+		SDLVulkanDevice::Resource::~Resource() {
+			std::lock_guard<std::mutex> lock(owner.resourcesMutex);
+			owner.resources.erase(this);
+		}
+
+		void SDLVulkanDevice::Dispose() {
+			SPADES_MARK_FUNCTION();
+
+			if (device == VK_NULL_HANDLE)
+				return;
+
+			vkDeviceWaitIdle(device);
+
+			std::vector<Resource*> alive;
+			{
+				std::lock_guard<std::mutex> lock(resourcesMutex);
+				alive.assign(resources.begin(), resources.end());
+			}
+			for (Resource* resource : alive)
+				resource->ReleaseDeviceObjects();
+			if (!alive.empty())
+				SPLog("Released %zu Vulkan resources still referred to from outside the renderer",
+				      alive.size());
+
+			Destroy();
+			SPLog("Vulkan device disposed");
+		}
+
 		void SDLVulkanDevice::Destroy() {
 			if (device != VK_NULL_HANDLE) {
 				vkDeviceWaitIdle(device);
@@ -217,6 +250,13 @@ namespace spades {
 				CleanupSwapchain();
 
 				if (allocator != VK_NULL_HANDLE) {
+					// Everything allocated should have been freed by its owner
+					VmaTotalStatistics statistics{};
+					vmaCalculateStatistics(allocator, &statistics);
+					if (statistics.total.statistics.allocationCount != 0)
+						SPLog("Warning: %u Vulkan allocations (%llu bytes) were never freed",
+						      statistics.total.statistics.allocationCount,
+						      (unsigned long long)statistics.total.statistics.allocationBytes);
 					vmaDestroyAllocator(allocator);
 					allocator = VK_NULL_HANDLE;
 				}

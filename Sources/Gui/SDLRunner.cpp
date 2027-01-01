@@ -466,6 +466,33 @@ namespace spades {
 			}
 		};
 
+#ifdef USE_VULKAN
+		/**
+		 * Ends the Vulkan renderer and its device while the window still exists.
+		 * Scripts keep references to the renderer and to what it made, which are
+		 * dropped only when their engine collects them: the renderer's destructor
+		 * cannot be what releases the surface and the GPU.
+		 */
+		class SDLVulkanWindowReference : public Disposable {
+			Handle<draw::VulkanRenderer> renderer;
+			Handle<SDLVulkanDevice> device;
+
+		public:
+			SDLVulkanWindowReference(Handle<draw::VulkanRenderer> renderer,
+			                         Handle<SDLVulkanDevice> device)
+			    : renderer(std::move(renderer)), device(std::move(device)) {}
+
+			void Dispose() override {
+				if (!renderer)
+					return;
+				renderer->Shutdown();
+				device->Dispose();
+				renderer = nullptr;
+				device = nullptr;
+			}
+		};
+#endif
+
 		std::tuple<Handle<client::IRenderer>, Handle<Disposable>>
 		SDLRunner::CreateRenderer(SDL_Window* wnd, RendererType type) {
 			switch (type) {
@@ -481,10 +508,11 @@ namespace spades {
 #ifdef USE_VULKAN
 				case RendererType::Vulkan: {
 					auto vulkanDevice = Handle<SDLVulkanDevice>::New(wnd);
-					auto dummy = Handle<Disposable>::New(); // FIXME
-					return std::make_tuple(
-					  Handle<draw::VulkanRenderer>::New(std::move(vulkanDevice)).Cast<client::IRenderer>(),
-					  std::move(dummy));
+					auto vulkanRenderer = Handle<draw::VulkanRenderer>::New(vulkanDevice);
+					auto windowReference =
+					  Handle<SDLVulkanWindowReference>::New(vulkanRenderer, vulkanDevice);
+					return std::make_tuple(vulkanRenderer.Cast<client::IRenderer>(),
+					                       windowReference.Cast<Disposable>());
 				}
 #endif
 				case RendererType::SW: {
@@ -715,9 +743,20 @@ namespace spades {
 							                                   : "immediate");
 					}
 
-					WindowCreated(window);
-					RunClientLoop(window, renderer.GetPointerOrNull(), audio.GetPointerOrNull());
-					WindowDestroying(window);
+					try {
+						WindowCreated(window);
+						RunClientLoop(window, renderer.GetPointerOrNull(),
+						              audio.GetPointerOrNull());
+						WindowDestroying(window);
+					} catch (...) {
+						// The window goes on this way out too: what refers to it
+						// is released first, and the error is what is reported
+						try {
+							windowReference->Dispose();
+						} catch (...) {
+						}
+						throw;
+					}
 
 					// `SDL_Window` and its associated resources will be inaccessible
 					// past this point. Some referencing objects might be still alive due to

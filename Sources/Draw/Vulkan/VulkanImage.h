@@ -20,18 +20,15 @@
 
 #pragma once
 
+#include <Gui/SDLVulkanDevice.h>
 #include <vulkan/vulkan.h>
 #include <Draw/Vulkan/VulkanMemoryAllocator.h>
 #include <Core/RefCountedObject.h>
 
 namespace spades {
-	namespace gui {
-		class SDLVulkanDevice;
-	}
-
 	namespace draw {
 
-		class VulkanImage : public RefCountedObject {
+		class VulkanImage : public RefCountedObject, private gui::SDLVulkanDevice::Resource {
 			Handle<gui::SDLVulkanDevice> device;
 			VkImage image;
 			VmaAllocation allocation;
@@ -49,6 +46,8 @@ namespace spades {
 			VkImageLayout currentLayout;
 
 			bool ownsImage; // If false, image is owned externally (e.g., swapchain)
+
+			void ReleaseDeviceObjects() override;
 
 		protected:
 			~VulkanImage();

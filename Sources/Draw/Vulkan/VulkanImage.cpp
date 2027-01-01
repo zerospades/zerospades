@@ -42,7 +42,8 @@ namespace spades {
 		VulkanImage::VulkanImage(Handle<gui::SDLVulkanDevice> dev, uint32_t w, uint32_t h,
 		                         VkFormat fmt, VkImageTiling tiling, VkImageUsageFlags usage,
 		                         VkMemoryPropertyFlags properties, VkSampleCountFlagBits samp)
-		: device(std::move(dev)),
+		: Resource(*dev),
+		  device(std::move(dev)),
 		  image(VK_NULL_HANDLE),
 		  allocation(VK_NULL_HANDLE),
 		  imageView(VK_NULL_HANDLE),
@@ -95,7 +96,8 @@ namespace spades {
 		                         uint32_t layers, uint32_t mips, VkFormat fmt,
 		                         VkImageTiling tiling, VkImageUsageFlags usage,
 		                         VkMemoryPropertyFlags properties)
-		: device(std::move(dev)),
+		: Resource(*dev),
+		  device(std::move(dev)),
 		  image(VK_NULL_HANDLE),
 		  allocation(VK_NULL_HANDLE),
 		  imageView(VK_NULL_HANDLE),
@@ -146,7 +148,8 @@ namespace spades {
 
 		VulkanImage::VulkanImage(Handle<gui::SDLVulkanDevice> dev, VkImage existingImage,
 		                         uint32_t w, uint32_t h, VkFormat fmt)
-		: device(std::move(dev)),
+		: Resource(*dev),
+		  device(std::move(dev)),
 		  image(existingImage),
 		  allocation(VK_NULL_HANDLE),
 		  imageView(VK_NULL_HANDLE),
@@ -170,30 +173,26 @@ namespace spades {
 
 		VulkanImage::~VulkanImage() {
 			SPADES_MARK_FUNCTION();
+			ReleaseDeviceObjects();
+		}
 
+		void VulkanImage::ReleaseDeviceObjects() {
 			VkDevice vkDevice = device->GetDevice();
 
-			if (sampler != VK_NULL_HANDLE) {
+			if (sampler != VK_NULL_HANDLE)
 				vkDestroySampler(vkDevice, sampler, nullptr);
+			sampler = VK_NULL_HANDLE;
+
+			for (VkImageView* view : {&imageView, &attachmentView, &stencilView}) {
+				if (*view != VK_NULL_HANDLE)
+					vkDestroyImageView(vkDevice, *view, nullptr);
+				*view = VK_NULL_HANDLE;
 			}
 
-			if (imageView != VK_NULL_HANDLE) {
-				vkDestroyImageView(vkDevice, imageView, nullptr);
-			}
-
-			if (attachmentView != VK_NULL_HANDLE) {
-				vkDestroyImageView(vkDevice, attachmentView, nullptr);
-			}
-
-			if (stencilView != VK_NULL_HANDLE) {
-				vkDestroyImageView(vkDevice, stencilView, nullptr);
-			}
-
-			if (ownsImage && image != VK_NULL_HANDLE) {
+			if (ownsImage && image != VK_NULL_HANDLE)
 				vmaDestroyImage(device->GetAllocator(), image, allocation);
-				image = VK_NULL_HANDLE;
-				allocation = VK_NULL_HANDLE;
-			}
+			image = VK_NULL_HANDLE;
+			allocation = VK_NULL_HANDLE;
 		}
 
 		void VulkanImage::CreateImageView(VkImageAspectFlags aspectFlags) {

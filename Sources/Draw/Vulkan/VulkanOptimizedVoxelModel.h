@@ -27,6 +27,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "VulkanModel.h"
+#include <Gui/SDLVulkanDevice.h>
 #include <Core/VoxelModel.h>
 #include <Core/RefCountedObject.h>
 
@@ -61,7 +62,7 @@ namespace spades {
 		static_assert(sizeof(ModelXRayDrawConstants) <= kPortablePushConstantsSize,
 		              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
 
-		class VulkanOptimizedVoxelModel : public VulkanModel {
+		class VulkanOptimizedVoxelModel : public VulkanModel, private gui::SDLVulkanDevice::Resource {
 			struct Vertex {
 				// 16 bits each, so a model may be longer than 255 voxels on any
 				// axis, as in GL; 8-bit positions wrapped there. Read as a uvec3:
@@ -125,7 +126,7 @@ namespace spades {
 			                   bool ghostPass, VkPipeline PipelineCache::*pipelineMember,
 			                   VkPipeline PipelineCache::*mirroredPipelineMember,
 			                   PushedOpacity pushedOpacity);
-			static int pipelineRefCount;
+			void ReleaseDeviceObjects() override;
 
 			VulkanRenderer& renderer;
 			Handle<gui::SDLVulkanDevice> device;

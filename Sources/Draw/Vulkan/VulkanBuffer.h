@@ -20,18 +20,15 @@
 
 #pragma once
 
+#include <Gui/SDLVulkanDevice.h>
 #include <vulkan/vulkan.h>
 #include <Draw/Vulkan/VulkanMemoryAllocator.h>
 #include <Core/RefCountedObject.h>
 
 namespace spades {
-	namespace gui {
-		class SDLVulkanDevice;
-	}
-
 	namespace draw {
 
-		class VulkanBuffer : public RefCountedObject {
+		class VulkanBuffer : public RefCountedObject, private gui::SDLVulkanDevice::Resource {
 			Handle<gui::SDLVulkanDevice> device;
 			VkBuffer buffer;
 			VmaAllocation allocation;
@@ -40,6 +37,8 @@ namespace spades {
 			VkMemoryPropertyFlags properties;
 
 			void* mappedData;
+
+			void ReleaseDeviceObjects() override;
 
 		protected:
 			~VulkanBuffer();

@@ -29,7 +29,8 @@ namespace spades {
 
 		VulkanBuffer::VulkanBuffer(Handle<gui::SDLVulkanDevice> dev, VkDeviceSize bufferSize,
 		                           VkBufferUsageFlags bufferUsage, VkMemoryPropertyFlags memProperties)
-		: device(std::move(dev)),
+		: Resource(*dev),
+		  device(std::move(dev)),
 		  buffer(VK_NULL_HANDLE),
 		  allocation(VK_NULL_HANDLE),
 		  size(bufferSize),
@@ -65,16 +66,16 @@ namespace spades {
 
 		VulkanBuffer::~VulkanBuffer() {
 			SPADES_MARK_FUNCTION();
+			ReleaseDeviceObjects();
+		}
 
-			if (mappedData) {
-				Unmap();
-			}
+		void VulkanBuffer::ReleaseDeviceObjects() {
+			Unmap();
 
-			if (buffer != VK_NULL_HANDLE) {
+			if (buffer != VK_NULL_HANDLE)
 				vmaDestroyBuffer(device->GetAllocator(), buffer, allocation);
-				buffer = VK_NULL_HANDLE;
-				allocation = VK_NULL_HANDLE;
-			}
+			buffer = VK_NULL_HANDLE;
+			allocation = VK_NULL_HANDLE;
 		}
 
 		void* VulkanBuffer::Map() {

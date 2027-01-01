@@ -45,7 +45,6 @@ namespace spades {
 	namespace draw {
 		// Initialize static members
 		VulkanOptimizedVoxelModel::PipelineCache VulkanOptimizedVoxelModel::sharedPipeline;
-		int VulkanOptimizedVoxelModel::pipelineRefCount = 0;
 
 		void VulkanOptimizedVoxelModel::GetVertexInput(
 		  VkVertexInputBindingDescription& binding,
@@ -143,22 +142,23 @@ namespace spades {
 		void VulkanOptimizedVoxelModel::InvalidateSharedPipeline(gui::SDLVulkanDevice* device) {
 			SPADES_MARK_FUNCTION();
 
-			if (!device || sharedPipeline.pipeline == VK_NULL_HANDLE)
+			if (!device)
 				return;
 
+			// Layouts may exist without the main pipeline: all of it goes
+			const bool hadPipeline = sharedPipeline.pipeline != VK_NULL_HANDLE;
 			sharedPipeline.Destroy(device->GetDevice());
-			SPLog("Invalidated shared voxel model pipeline cache");
+			if (hadPipeline)
+				SPLog("Invalidated shared voxel model pipeline cache");
 		}
 
 		VulkanOptimizedVoxelModel::VulkanOptimizedVoxelModel(VoxelModel* m, VulkanRenderer& r)
-		    : renderer(r),
+		    : Resource(*r.GetDevice()),
+		      renderer(r),
 		      device(r.GetDevice()),
 		      descriptorPool(VK_NULL_HANDLE),
 		      numIndices(0) {
 			SPADES_MARK_FUNCTION();
-
-			// Increment reference count for shared pipeline
-			pipelineRefCount++;
 
 			BuildVertices(m);
 
@@ -215,18 +215,15 @@ namespace spades {
 
 		VulkanOptimizedVoxelModel::~VulkanOptimizedVoxelModel() {
 			SPADES_MARK_FUNCTION();
+			ReleaseDeviceObjects();
+		}
 
-			VkDevice vkDevice = device->GetDevice();
-
-			// Clean up per-instance resources
-			if (descriptorPool != VK_NULL_HANDLE) {
-				vkDestroyDescriptorPool(vkDevice, descriptorPool, nullptr);
-			}
-
-			// Decrement reference count and clean up shared pipeline if this is the last instance
-			pipelineRefCount--;
-			if (pipelineRefCount == 0)
-				sharedPipeline.Destroy(vkDevice);
+		void VulkanOptimizedVoxelModel::ReleaseDeviceObjects() {
+			// The pipelines the models share are the renderer's to end, on a
+			// change of map and when it shuts down: a model may outlive it.
+			if (descriptorPool != VK_NULL_HANDLE)
+				vkDestroyDescriptorPool(device->GetDevice(), descriptorPool, nullptr);
+			descriptorPool = VK_NULL_HANDLE;
 		}
 
 		void VulkanOptimizedVoxelModel::GenerateTexture() {
