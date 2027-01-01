@@ -386,7 +386,7 @@ namespace spades {
 		VulkanWaterRenderer::VulkanWaterRenderer(VulkanRenderer& r, client::GameMap* map)
 	: renderer(r), device(r.GetDevice()), waterQuality(r.GetSettings().r_water),
 	  gameMap(map), descriptorSetLayout(VK_NULL_HANDLE), pipelineLayout(VK_NULL_HANDLE),
-	  waterPipeline(VK_NULL_HANDLE), descriptorPool(VK_NULL_HANDLE), waveStagingBufferSize(0) {
+	  waterPipeline(VK_NULL_HANDLE), waveStagingBufferSize(0) {
 			SPADES_MARK_FUNCTION();
 			SPLog("VulkanWaterRenderer created");
 
@@ -668,11 +668,6 @@ namespace spades {
 		if (gameMap && !textureImage) {
 			SPLog("SetGameMap: Creating water resources for new map");
 			CreateMapResources();
-
-			// The descriptor sets may already have been created (with no images,
-			// because the map loaded after the renderer) — point them at the
-			// images we just created so mainTexture/waveTexture aren't left unbound.
-			RebindStaticTextures();
 		}
 	}
 
@@ -742,11 +737,12 @@ namespace spades {
 		}
 
 		CreateLayouts();
-
-		// Create descriptor resources
-		CreateDescriptorPool();
+		descriptorSets.reset(new VulkanDescriptorSetCache(
+		  device, descriptorSetLayout,
+		  {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		    waterQuality >= 3 ? 6u : (waterQuality >= 2 ? 5u : 4u)},
+		   {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}}));
 		CreateUniformBuffers();
-		CreateDescriptorSets();
 
 		VkDevice vkDevice = device->GetDevice();
 		VulkanShaderModule vs(vkDevice, WaterShaderPath(waterQuality, "vs"));
@@ -825,96 +821,53 @@ namespace spades {
 			return;
 		}
 
-		// Only update dynamic descriptors that change per-frame
-		// Static descriptors (bindings 2, 3/8, 5) are pre-bound in CreateDescriptorSets()
+		// The set of what this frame draws the water with, all of set 0 (see
+		// CreateLayouts): the same as long as none of these images is remade
+		std::vector<VkDescriptorImageInfo> imageInfos;
+		imageInfos.reserve(6);
 		std::vector<VkWriteDescriptorSet> descriptorWrites;
-		std::vector<VkDescriptorImageInfo> imageInfos; // Keep alive until vkUpdateDescriptorSets
-		imageInfos.reserve(4);
+		const auto addImage = [&](uint32_t binding, VulkanImage& image) {
+			imageInfos.push_back({image.GetSampler(), image.GetImageView(),
+			                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+			VkWriteDescriptorSet write{};
+			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			write.dstBinding = binding;
+			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			write.descriptorCount = 1;
+			write.pImageInfo = &imageInfos.back();
+			descriptorWrites.push_back(write);
+		};
+		addImage(0, *screenImage);
+		addImage(1, *depthImage);
+		addImage(2, *textureImage);
+		addImage(waveImageArray ? 8 : 3, *activeWaveImage);
 
-		// Binding 0: screenTexture (from framebuffer) - dynamic
-		imageInfos.push_back({});
-		imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-		imageInfos.back().imageView = screenImage->GetImageView();
-		imageInfos.back().sampler = screenImage->GetSampler();
+		const VkDescriptorBufferInfo matricesInfo{waterMatricesUBOs[frameIndex]->GetBuffer(), 0,
+		                                          VK_WHOLE_SIZE};
+		VkWriteDescriptorSet matricesWrite{};
+		matricesWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		matricesWrite.dstBinding = 5;
+		matricesWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		matricesWrite.descriptorCount = 1;
+		matricesWrite.pBufferInfo = &matricesInfo;
+		descriptorWrites.push_back(matricesWrite);
 
-		VkWriteDescriptorSet screenTextureWrite{};
-		screenTextureWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		screenTextureWrite.dstSet = descriptorSets[frameIndex];
-		screenTextureWrite.dstBinding = 0;
-		screenTextureWrite.dstArrayElement = 0;
-		screenTextureWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		screenTextureWrite.descriptorCount = 1;
-		screenTextureWrite.pImageInfo = &imageInfos.back();
-		descriptorWrites.push_back(screenTextureWrite);
-
-		// Binding 1: depthTexture (from framebuffer) - dynamic
-		imageInfos.push_back({});
-		imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-		imageInfos.back().imageView = depthImage->GetImageView();
-		imageInfos.back().sampler = depthImage->GetSampler();
-
-		VkWriteDescriptorSet depthTextureWrite{};
-		depthTextureWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		depthTextureWrite.dstSet = descriptorSets[frameIndex];
-		depthTextureWrite.dstBinding = 1;
-		depthTextureWrite.dstArrayElement = 0;
-		depthTextureWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		depthTextureWrite.descriptorCount = 1;
-		depthTextureWrite.pImageInfo = &imageInfos.back();
-		descriptorWrites.push_back(depthTextureWrite);
-
-		// Bindings 2, 3/8, 5 are pre-bound (static) - no update needed
-
-		// Binding 6: mirrorTexture (for reflections) - dynamic, only for r_water >= 2
-		// Binding 7: mirrorDepthTexture (for depth-aware reflections) - dynamic, only for r_water >= 3
+		// The mirrored scene from `r_water` 2, and its depth at 3
 		if (waterQuality >= 2) {
 			Handle<VulkanImage> mirrorColorImage = fbManager->GetWaterMirrorColorImage();
-			if (mirrorColorImage) {
-				imageInfos.push_back({});
-				imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				imageInfos.back().imageView = mirrorColorImage->GetImageView();
-				imageInfos.back().sampler = mirrorColorImage->GetSampler();
-
-				VkWriteDescriptorSet mirrorColorWrite{};
-				mirrorColorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				mirrorColorWrite.dstSet = descriptorSets[frameIndex];
-				mirrorColorWrite.dstBinding = 6;
-				mirrorColorWrite.dstArrayElement = 0;
-				mirrorColorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				mirrorColorWrite.descriptorCount = 1;
-				mirrorColorWrite.pImageInfo = &imageInfos.back();
-				descriptorWrites.push_back(mirrorColorWrite);
-			} else {
-				SPLog("WARNING: mirrorColorImage is null, skipping binding 6");
+			Handle<VulkanImage> mirrorDepthImage =
+			  waterQuality >= 3 ? fbManager->GetWaterMirrorDepthImage() : Handle<VulkanImage>();
+			if (!mirrorColorImage || (waterQuality >= 3 && !mirrorDepthImage)) {
+				SPLog("Warning: Mirror textures not available");
+				return;
 			}
-
-			if (waterQuality >= 3) {
-				Handle<VulkanImage> mirrorDepthImage = fbManager->GetWaterMirrorDepthImage();
-				if (mirrorDepthImage) {
-					imageInfos.push_back({});
-					imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-					imageInfos.back().imageView = mirrorDepthImage->GetImageView();
-					imageInfos.back().sampler = mirrorDepthImage->GetSampler();
-
-					VkWriteDescriptorSet mirrorDepthWrite{};
-					mirrorDepthWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-					mirrorDepthWrite.dstSet = descriptorSets[frameIndex];
-					mirrorDepthWrite.dstBinding = 7;
-					mirrorDepthWrite.dstArrayElement = 0;
-					mirrorDepthWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-					mirrorDepthWrite.descriptorCount = 1;
-					mirrorDepthWrite.pImageInfo = &imageInfos.back();
-					descriptorWrites.push_back(mirrorDepthWrite);
-				} else {
-					SPLog("WARNING: mirrorDepthImage is null, skipping binding 7");
-				}
-			}
-		} else {
+			addImage(6, *mirrorColorImage);
+			if (mirrorDepthImage)
+				addImage(7, *mirrorDepthImage);
 		}
 
-		// Update only dynamic descriptor sets
-		vkUpdateDescriptorSets(device->GetDevice(), static_cast<uint32_t>(descriptorWrites.size()),
-		                      descriptorWrites.data(), 0, nullptr);
+		const VkDescriptorSet waterSet = descriptorSets->Get(
+		  descriptorWrites.data(), static_cast<uint32_t>(descriptorWrites.size()));
 
 		// Bind pipeline
 		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline);
@@ -941,7 +894,7 @@ namespace spades {
 		// (set 2), which fall on it in this same draw
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
 		                       pipelineLayout, 0, 1,
-		                       &descriptorSets[frameIndex], 0, nullptr);
+		                       &waterSet, 0, nullptr);
 		VkDescriptorSet lightSet =
 		  renderer.GetSceneLights().GetDescriptorSet(renderer.GetCurrentFrameIndex());
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -1206,30 +1159,6 @@ namespace spades {
 
 
 
-	void VulkanWaterRenderer::CreateDescriptorPool() {
-		// Create descriptor pool for water rendering (3 frames in flight)
-		uint32_t frameCount = 3;
-		// Water3: 6 samplers (screen, depth, main, waveArray, mirror, mirrorDepth)
-		// Water2: 5 samplers (screen, depth, main, waveArray, mirror)
-		// Water:  4 samplers (screen, depth, main, wave)
-		uint32_t samplersPerFrame = (waterQuality >= 3) ? 6 : ((waterQuality >= 2) ? 5 : 4);
-		std::vector<VkDescriptorPoolSize> poolSizes(2);
-		poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		poolSizes[0].descriptorCount = samplersPerFrame * frameCount;
-		poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		poolSizes[1].descriptorCount = 1 * frameCount; // 1 UBO per frame (WaterMatricesUBO only, WaterUBO is now push constants)
-
-		VkDescriptorPoolCreateInfo poolInfo{};
-		poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-		poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-		poolInfo.pPoolSizes = poolSizes.data();
-		poolInfo.maxSets = frameCount;
-
-		if (vkCreateDescriptorPool(device->GetDevice(), &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
-			SPRaise("Failed to create water descriptor pool");
-		}
-	}
-
 	void VulkanWaterRenderer::CreateUniformBuffers() {
 		// Create uniform buffers for each frame in flight
 		// Note: WaterUBO is now push constants for better performance
@@ -1247,104 +1176,6 @@ namespace spades {
 				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 		}
 	}
-
-	void VulkanWaterRenderer::CreateDescriptorSets() {
-		// Allocate descriptor sets (one per frame)
-		uint32_t frameCount = 3;
-		descriptorSets.resize(frameCount);
-
-		std::vector<VkDescriptorSetLayout> layouts(frameCount, descriptorSetLayout);
-		VkDescriptorSetAllocateInfo allocInfo{};
-		allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-		allocInfo.descriptorPool = descriptorPool;
-		allocInfo.descriptorSetCount = frameCount;
-		allocInfo.pSetLayouts = layouts.data();
-
-		if (vkAllocateDescriptorSets(device->GetDevice(), &allocInfo, descriptorSets.data()) != VK_SUCCESS) {
-			SPRaise("Failed to allocate water descriptor sets");
-		}
-
-	// Pre-bind static descriptors now that the sets exist. Re-callable so the
-	// map loading after the renderer (which (re)creates the color/wave images)
-	// can rebind them — otherwise mainTexture stays unbound and water is black.
-	RebindStaticTextures();
-}
-
-	void VulkanWaterRenderer::RebindStaticTextures() {
-	if (descriptorSets.empty())
-		return;
-	for (uint32_t i = 0; i < descriptorSets.size(); i++) {
-		std::vector<VkWriteDescriptorSet> staticWrites;
-		std::vector<VkDescriptorImageInfo> imageInfos;  // Keep alive until vkUpdateDescriptorSets
-		std::vector<VkDescriptorBufferInfo> bufferInfos; // Keep alive until vkUpdateDescriptorSets
-
-		// Reserve space to prevent reallocation (which would invalidate pointers)
-		imageInfos.reserve(3);    // max: textureImage + waveImage + spare
-		bufferInfos.reserve(1);   // waterMatricesUBO
-
-		// Binding 2: mainTexture (water color) - static
-		if (textureImage) {
-			imageInfos.push_back({});
-			imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			imageInfos.back().imageView = textureImage->GetImageView();
-			imageInfos.back().sampler = textureImage->GetSampler();
-
-			VkWriteDescriptorSet mainTextureWrite{};
-			mainTextureWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			mainTextureWrite.dstSet = descriptorSets[i];
-			mainTextureWrite.dstBinding = 2;
-			mainTextureWrite.dstArrayElement = 0;
-			mainTextureWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			mainTextureWrite.descriptorCount = 1;
-			mainTextureWrite.pImageInfo = &imageInfos.back();
-			staticWrites.push_back(mainTextureWrite);
-		}
-
-		// Binding 3/8: waveTexture or waveTextureArray - static
-		Handle<VulkanImage> activeWaveImage = waveImageArray ? waveImageArray : waveImage;
-		if (activeWaveImage) {
-			imageInfos.push_back({});
-			imageInfos.back().imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			imageInfos.back().imageView = activeWaveImage->GetImageView();
-			imageInfos.back().sampler = activeWaveImage->GetSampler();
-
-			// Binding 3 for single wave texture or array
-			VkWriteDescriptorSet waveTextureWrite{};
-			waveTextureWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			waveTextureWrite.dstSet = descriptorSets[i];
-			waveTextureWrite.dstBinding = waveImageArray ? 8 : 3;
-			waveTextureWrite.dstArrayElement = 0;
-			waveTextureWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			waveTextureWrite.descriptorCount = 1;
-			waveTextureWrite.pImageInfo = &imageInfos.back();
-			staticWrites.push_back(waveTextureWrite);
-		}
-
-		// Binding 5: WaterMatricesUBO - buffer is static per frame index
-		if (waterMatricesUBOs[i]) {
-			bufferInfos.push_back({});
-			bufferInfos.back().buffer = waterMatricesUBOs[i]->GetBuffer();
-			bufferInfos.back().offset = 0;
-			bufferInfos.back().range = VK_WHOLE_SIZE;
-
-			VkWriteDescriptorSet waterMatricesUBOWrite{};
-			waterMatricesUBOWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			waterMatricesUBOWrite.dstSet = descriptorSets[i];
-			waterMatricesUBOWrite.dstBinding = 5;
-			waterMatricesUBOWrite.dstArrayElement = 0;
-			waterMatricesUBOWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			waterMatricesUBOWrite.descriptorCount = 1;
-			waterMatricesUBOWrite.pBufferInfo = &bufferInfos.back();
-			staticWrites.push_back(waterMatricesUBOWrite);
-		}
-
-		if (!staticWrites.empty()) {
-			vkUpdateDescriptorSets(device->GetDevice(),
-			                       static_cast<uint32_t>(staticWrites.size()),
-			                       staticWrites.data(), 0, nullptr);
-		}
-	}
-}
 
 void VulkanWaterRenderer::UpdateUniformBuffers(uint32_t frameIndex) {
 		const client::SceneDefinition& sceneDef = renderer.GetSceneDef();
@@ -1426,13 +1257,8 @@ void VulkanWaterRenderer::UpdateUniformBuffers(uint32_t frameIndex) {
 	void VulkanWaterRenderer::CleanupDescriptorResources() {
 		VkDevice vkDevice = device->GetDevice();
 
-		if (descriptorPool != VK_NULL_HANDLE) {
-			vkDestroyDescriptorPool(vkDevice, descriptorPool, nullptr);
-			descriptorPool = VK_NULL_HANDLE;
-		}
-
+		descriptorSets.reset();
 		waterMatricesUBOs.clear();
-		descriptorSets.clear();
 
 		if (waterPipeline != VK_NULL_HANDLE) {
 			vkDestroyPipeline(vkDevice, waterPipeline, nullptr);

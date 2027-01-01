@@ -104,7 +104,9 @@ namespace spades {
 
 		VulkanSceneLights::VulkanSceneLights(VulkanRenderer& renderer,
 		                                                       std::size_t framesInFlight)
-		    : renderer(renderer), device(renderer.GetDevice()->GetDevice()) {
+		    : ImageViewObserver(*renderer.GetDevice()),
+		      renderer(renderer),
+		      device(renderer.GetDevice()->GetDevice()) {
 			SPADES_MARK_FUNCTION();
 
 			// Read by the compute passes, and by the lit shaders: per fragment on
@@ -170,6 +172,9 @@ namespace spades {
 
 		VulkanSceneLights::~VulkanSceneLights() {
 			SPADES_MARK_FUNCTION();
+
+			// Its view is destroyed while the slots are still there to be told
+			noOccupancy.reset();
 
 			for (Slot& slot : slots) {
 				if (slot.occlusionAtlasView != VK_NULL_HANDLE)
@@ -398,6 +403,11 @@ namespace spades {
 
 		void VulkanSceneLights::BindOccupancy(Slot& slot,
 		                                               const VulkanMapOccupancy& occupancy) {
+			std::lock_guard<std::mutex> lock(occupancyMutex);
+			if (slot.occupancyView == occupancy.GetImageView())
+				return;
+			slot.occupancyView = occupancy.GetImageView();
+
 			const VkDescriptorImageInfo info{occupancy.GetSampler(), occupancy.GetImageView(),
 			                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			VkWriteDescriptorSet write{};
@@ -409,6 +419,14 @@ namespace spades {
 			for (VkDescriptorSet set : {slot.set, slot.vertexLitSet}) {
 				write.dstSet = set;
 				vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			}
+		}
+
+		void VulkanSceneLights::ImageViewDestroyed(VkImageView view) {
+			std::lock_guard<std::mutex> lock(occupancyMutex);
+			for (Slot& slot : slots) {
+				if (slot.occupancyView == view)
+					slot.occupancyView = VK_NULL_HANDLE;
 			}
 		}
 
@@ -522,8 +540,7 @@ namespace spades {
 			}
 			BindImages(slot, images);
 
-			// The map's occupancy, written anew every frame: a new map's image may
-			// come with the handles its predecessor's had.
+			// The map's occupancy
 			BindOccupancy(slot, occupancy ? *occupancy : *noOccupancy);
 
 			// How the clusters cut the view up

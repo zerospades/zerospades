@@ -20,9 +20,11 @@
 
 #pragma once
 
+#include "VulkanDescriptorSetCache.h"
 #include "VulkanPushConstants.h"
 
 #include <vulkan/vulkan.h>
+#include <memory>
 #include <vector>
 #include <Client/IGameMapListener.h>
 #include <Core/RefCountedObject.h>
@@ -54,8 +56,9 @@ namespace spades {
 			VkDescriptorSetLayout descriptorSetLayout;
 			VkPipelineLayout pipelineLayout;
 			VkPipeline waterPipeline;
-			VkDescriptorPool descriptorPool;
-			std::vector<VkDescriptorSet> descriptorSets; // Per frame
+			// A set for each combination of images and matrices drawn with, made
+			// once the layout is
+			std::unique_ptr<VulkanDescriptorSetCache> descriptorSets;
 
 			// Uniform buffers
 			std::vector<Handle<VulkanBuffer>> waterMatricesUBOs; // Per frame
@@ -118,13 +121,6 @@ namespace spades {
 			void MarkUpdate(int x, int y);
 
 		private:
-			void CreateDescriptorPool();
-			void CreateDescriptorSets();
-			// (Re)writes the per-frame static descriptors (mainTexture, waveTexture,
-			// matrices UBO). Safe to call again after the color/wave images are
-			// (re)created post-construction — e.g. when the map loads after the
-			// renderer, which otherwise leaves mainTexture unbound (black water).
-			void RebindStaticTextures();
 			/** Makes what the water draws from the map with: its colour image, the
 			 * wave tanks, images and staging */
 			void CreateMapResources();

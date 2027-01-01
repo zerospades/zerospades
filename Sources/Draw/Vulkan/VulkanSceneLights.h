@@ -24,12 +24,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <vulkan/vulkan.h>
 
 #include <Core/Math.h>
 #include <Core/RefCountedObject.h>
 #include <Draw/Vulkan/VulkanMemoryAllocator.h>
+#include <Gui/SDLVulkanDevice.h>
 
 namespace spades {
 	namespace client {
@@ -62,7 +64,7 @@ namespace spades {
 		 * Every frame in flight has its own table, clusters and descriptor set, so a
 		 * frame's are written only once the GPU is done with them.
 		 */
-		class VulkanSceneLights {
+		class VulkanSceneLights : gui::SDLVulkanDevice::ImageViewObserver {
 		public:
 			/** The sun's and the sky's light of the frame: `SceneSunSky` of
 			 * `SceneLight/SunSky.glsl`. */
@@ -182,6 +184,10 @@ namespace spades {
 				 * frame that reads them may be in flight */
 				std::array<Handle<VulkanImage>, MaxImages> images;
 
+				/** The view bound as the map to walk, or none once it is destroyed:
+				 * whatever comes next is then bound anew, whichever handle it has */
+				VkImageView occupancyView = VK_NULL_HANDLE;
+
 				/** The occlusion maps' atlas, in `VK_IMAGE_LAYOUT_GENERAL` once used */
 				VkImage occlusionAtlas = VK_NULL_HANDLE;
 				VmaAllocation occlusionAtlasAllocation = VK_NULL_HANDLE;
@@ -202,6 +208,9 @@ namespace spades {
 			/** Traces the occlusion maps */
 			VkPipeline occlusionPipeline = VK_NULL_HANDLE;
 
+			// A map's occupancy may be let go of from another thread than the one
+			// drawing
+			std::mutex occupancyMutex;
 			std::vector<Slot> slots;
 
 			/** Bound in place of the map's occupancy without a map */
@@ -216,8 +225,10 @@ namespace spades {
 			 * place of any missing, updating only those that changed. */
 			void BindImages(Slot&, const std::array<VulkanImage*, MaxImages>& images);
 
-			/** Binds `occupancy` as the slot's map to walk. */
+			/** Binds `occupancy` as the slot's map to walk, unless it already is. */
 			void BindOccupancy(Slot&, const VulkanMapOccupancy& occupancy);
+
+			void ImageViewDestroyed(VkImageView view) override;
 		};
 	} // namespace draw
 } // namespace spades
