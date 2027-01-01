@@ -65,13 +65,13 @@ namespace spades {
 			// Color (location 1)
 			attributes[1].binding = 0;
 			attributes[1].location = 1;
-			attributes[1].format = VK_FORMAT_R8G8B8_UINT;
+			attributes[1].format = VK_FORMAT_R8G8B8A8_UINT;
 			attributes[1].offset = offsetof(Vertex, colorR);
 
 			// Normal (location 2)
 			attributes[2].binding = 0;
 			attributes[2].location = 2;
-			attributes[2].format = VK_FORMAT_R8G8B8_SINT;
+			attributes[2].format = VK_FORMAT_R8G8B8A8_SINT;
 			attributes[2].offset = offsetof(Vertex, nx);
 
 			// aoX (location 3) and aoY (location 4) are the fourth bytes of the

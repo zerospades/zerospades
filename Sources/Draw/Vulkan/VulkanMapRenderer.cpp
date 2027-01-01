@@ -400,7 +400,7 @@ namespace spades {
 			// Position (location 0) - x, y, z are uint8_t at offset 0
 			attributeDescriptions[0].binding = 0;
 			attributeDescriptions[0].location = 0;
-			attributeDescriptions[0].format = VK_FORMAT_R8G8B8_UINT;
+			attributeDescriptions[0].format = VK_FORMAT_R8G8B8A8_UINT;
 			attributeDescriptions[0].offset = 0;
 
 			// AO coordinates (location 1) - aoX, aoY are uint16_t at offset 4
@@ -421,7 +421,7 @@ namespace spades {
 			// Normal (location 3) - nx, ny, nz are int8_t at offset 12
 			attributeDescriptions[3].binding = 0;
 			attributeDescriptions[3].location = 3;
-			attributeDescriptions[3].format = VK_FORMAT_R8G8B8_SINT;
+			attributeDescriptions[3].format = VK_FORMAT_R8G8B8A8_SINT;
 			attributeDescriptions[3].offset = 12;
 
 			// Fixed position (location 4) - sx, sy, sz are int8_t at offset 16.
@@ -429,7 +429,7 @@ namespace spades {
 			// sampling to avoid voxel-boundary bleed (lit sliver on face edges).
 			attributeDescriptions[4].binding = 0;
 			attributeDescriptions[4].location = 4;
-			attributeDescriptions[4].format = VK_FORMAT_R8G8B8_SINT;
+			attributeDescriptions[4].format = VK_FORMAT_R8G8B8A8_SINT;
 			attributeDescriptions[4].offset = 16;
 
 			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
