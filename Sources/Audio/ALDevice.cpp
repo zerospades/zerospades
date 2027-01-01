@@ -183,7 +183,9 @@ namespace spades {
 			ALuint reverbFXSlot;
 			ALuint reverbFX;
 
-			ALuint obstructionFilter;
+			// What full obstruction leaves of a sound (-3 dB), and of its highs (-20 dB more).
+			static constexpr float kObstructionGain = 0.7F;
+			static constexpr float kObstructionGainHF = 0.1F;
 
 			client::GameMap* map;
 
@@ -199,12 +201,20 @@ namespace spades {
 				float gain = 1.0F;
 				// Playing a voice.
 				bool active = false;
+				// The low-pass of this source's obstruction; 0 without EFX.
+				ALuint filter = 0;
 
 				ALSrc(Internal* i) : internal(i) {
 					SPADES_MARK_FUNCTION();
 
 					al::qalGenSources(1, &handle);
 					ALCheckError();
+					if (internal->useEAX) {
+						al::qalGenFilters(1, &filter);
+						ALCheckErrorPrecise();
+						al::qalFilteri(filter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+						ALCheckErrorPrecise();
+					}
 				}
 
 				~ALSrc() {
@@ -212,6 +222,10 @@ namespace spades {
 
 					al::qalDeleteSources(1, &handle);
 					ALCheckErrorPrecise();
+					if (filter) {
+						al::qalDeleteFilters(1, &filter);
+						ALCheckErrorPrecise();
+					}
 				}
 
 				void Terminate() {
@@ -312,7 +326,8 @@ namespace spades {
 				}
 
 				// after calling Set2D/Set3D, must be called
-				void ApplyFilter(bool obstructed) {
+				// `obstruction` goes from 0, heard clear, to 1, fully hidden.
+				void ApplyFilter(float obstruction) {
 					SPADES_MARK_FUNCTION();
 
 					if (!internal->useEAX)
@@ -321,8 +336,17 @@ namespace spades {
 					ALuint fx = AL_EFFECTSLOT_NULL;
 					ALuint flt = AL_FILTER_NULL;
 
-					if (obstructed)
-						flt = internal->obstructionFilter;
+					if (obstruction > 0.0F) {
+						// In dB, from nothing to the whole of kObstructionGain/GainHF.
+						al::qalFilterf(filter, AL_LOWPASS_GAIN,
+									   std::pow(kObstructionGain, obstruction));
+						ALCheckErrorPrecise();
+						al::qalFilterf(filter, AL_LOWPASS_GAINHF,
+									   std::pow(kObstructionGainHF, obstruction));
+						ALCheckErrorPrecise();
+						// A source copies the filter it is given: set again below.
+						flt = filter;
+					}
 					if (eaxSource)
 						fx = internal->reverbFXSlot;
 
@@ -372,7 +396,7 @@ namespace spades {
 
 			// IVoiceOutput
 			void StartSource(int source, const VoiceRequest& request, float offset, float gain,
-							 bool obstructed) override {
+							 float obstruction) override {
 				SPADES_MARK_FUNCTION();
 
 				ALSrc* src = srcs[source];
@@ -389,7 +413,7 @@ namespace spades {
 				src->gain = gain;
 				src->ApplyGain();
 				ALCheckError();
-				src->ApplyFilter(obstructed);
+				src->ApplyFilter(obstruction);
 				src->PlayBufferOneShot(chunk->GetHandle(), offset);
 			}
 			void StopSource(int source) override { srcs[source]->Terminate(); }
@@ -401,8 +425,8 @@ namespace spades {
 			void SetSourceOrigin(int source, const Vector3& origin) override {
 				srcs[source]->SetOrigin(origin);
 			}
-			void SetSourceObstructed(int source, bool obstructed) override {
-				srcs[source]->ApplyFilter(obstructed);
+			void SetSourceObstruction(int source, float obstruction) override {
+				srcs[source]->ApplyFilter(obstruction);
 			}
 			bool CanObstruct() override { return useEAX && map; }
 			bool IsBlocked(const Vector3& from, const Vector3& to) override {
@@ -650,15 +674,6 @@ namespace spades {
 
 					al::qalAuxiliaryEffectSloti(reverbFXSlot, AL_EFFECTSLOT_EFFECT, reverbFX);
 					ALCheckError();
-
-					al::qalGenFilters(1, &obstructionFilter);
-					ALCheckErrorPrecise();
-					al::qalFilteri(obstructionFilter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
-					ALCheckErrorPrecise();
-					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAIN, 0.7F);
-					ALCheckErrorPrecise();
-					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAINHF, 0.1F);
-					ALCheckErrorPrecise();
 
 					for (int i = 0; i < 128; i++) {
 						roomHistory.push_back(20000.0F);

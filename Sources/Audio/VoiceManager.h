@@ -76,14 +76,17 @@ namespace spades {
 			~IVoiceOutput() = default;
 
 		public:
-			/** `offset` is in seconds of the sound; `gain` already holds its volume. */
+			/**
+			 * `offset` is in seconds of the sound; `gain` already holds its volume;
+			 * `obstruction` goes from 0, heard clear, to 1, fully hidden.
+			 */
 			virtual void StartSource(int source, const VoiceRequest& request, float offset,
-									 float gain, bool obstructed) = 0;
+									 float gain, float obstruction) = 0;
 			virtual void StopSource(int source) = 0;
 			virtual void SetSourceGain(int source, float gain) = 0;
 			/** Of a world source. */
 			virtual void SetSourceOrigin(int source, const Vector3& origin) = 0;
-			virtual void SetSourceObstructed(int source, bool obstructed) = 0;
+			virtual void SetSourceObstruction(int source, float obstruction) = 0;
 
 			/** Whether obstruction is rendered at all; `IsBlocked` is not called otherwise. */
 			virtual bool CanObstruct() = 0;
@@ -146,7 +149,7 @@ namespace spades {
 				float score = 0.0F;
 				/**
 				 * The corners of the cube around `origin` whose ray from `rayEye` was
-				 * blocked, as of `rayTime`; obstructed when all are.
+				 * blocked, as of `rayTime`.
 				 */
 				std::uint8_t blocked = 0;
 				bool rayTested = false;
@@ -154,7 +157,8 @@ namespace spades {
 				bool rayPhase = false;
 				Clock::time_point rayTime;
 				Vector3 rayEye;
-				bool obstructed = false;
+				/** The share of the corners that are blocked, as the output has it. */
+				float obstruction = 0.0F;
 			};
 
 			float Level(const Voice& v, Clock::time_point now) const;

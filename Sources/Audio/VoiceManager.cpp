@@ -40,7 +40,7 @@ namespace spades {
 			constexpr float kCullScore = 0.0005F;
 			// A voice must be this much louder (3.5 dB) than the one it steals from.
 			constexpr float kStealMargin = 1.5F;
-			// What the low-pass of an obstructed voice leaves of its loudness (-6 dB).
+			// What the low-pass of a fully obstructed voice leaves of its loudness (-6 dB).
 			constexpr float kObstructedScore = 0.5F;
 			// A local voice outranks every world one.
 			constexpr float kLocalScore = 1.0e9F;
@@ -81,11 +81,19 @@ namespace spades {
 			// under load and leave a voice muffled for its whole life.
 			constexpr int kRefreshReserve = 16;
 			// Corners of the cube around a voice, in two interleaved tetrahedra: a
-			// refresh casts one, a start casts both.
+			// refresh casts one, a start casts both. The cube is about as wide as a
+			// player, so that a sound is hidden little by little as it passes an edge.
 			constexpr int kCorners = 8;
 			constexpr std::uint8_t kAllCorners = 0xFF;
 			constexpr std::uint8_t kCornerHalves[2] = {0x69, 0x96};
-			constexpr float kCornerOffset = 0.2F;
+			constexpr float kCornerOffset = 0.45F;
+
+			float Obstruction(std::uint8_t blocked) {
+				int count = 0;
+				for (int i = 0; i < kCorners; i++)
+					count += (blocked >> i) & 1;
+				return (float)count / (float)kCorners;
+			}
 			// How long a result stands: a playing voice is refreshed at most this often,
 			// and a voice starting within `kRayReuseDistance` of it takes it as its own.
 			constexpr float kRayPeriod = 0.1F;
@@ -192,7 +200,7 @@ namespace spades {
 		float VoiceManager::Score(const Voice& v, Clock::time_point now) const {
 			if (v.kind != VoiceKind::World)
 				return kLocalScore;
-			return Level(v, now) * (v.obstructed ? kObstructedScore : 1.0F);
+			return Level(v, now) * (1.0F - (1.0F - kObstructedScore) * v.obstruction);
 		}
 
 		// Takes the source of `v`, if it has one. It is back in the pool before the
@@ -431,10 +439,10 @@ namespace spades {
 					CastRays(v, kCornerHalves[v.rayPhase], now);
 					v.rayPhase = !v.rayPhase;
 				}
-				bool obstructed = v.blocked == kAllCorners;
-				if (obstructed != v.obstructed) {
-					v.obstructed = obstructed;
-					output.SetSourceObstructed(v.source, obstructed);
+				float obstruction = Obstruction(v.blocked);
+				if (obstruction != v.obstruction) {
+					v.obstruction = obstruction;
+					output.SetSourceObstruction(v.source, obstruction);
 				}
 			}
 		}
@@ -443,10 +451,9 @@ namespace spades {
 			for (Voice& v : voices) {
 				v.blocked = 0;
 				v.rayTested = false;
-				if (v.source >= 0 && v.obstructed) {
-					v.obstructed = false;
-					output.SetSourceObstructed(v.source, false);
-				}
+				if (v.source >= 0 && v.obstruction > 0.0F)
+					output.SetSourceObstruction(v.source, 0.0F);
+				v.obstruction = 0.0F;
 			}
 		}
 
@@ -462,13 +469,13 @@ namespace spades {
 			v.fadeStart = now;
 			v.gainScale = late ? 0.0F : 1.0F;
 
-			v.obstructed = false;
+			v.obstruction = 0.0F;
 			if (v.kind == VoiceKind::World) {
 				InitObstruction(v, now);
-				v.obstructed = v.blocked == kAllCorners;
+				v.obstruction = Obstruction(v.blocked);
 			}
 			output.StartSource(v.source, v, late ? elapsed * v.param.pitch : 0.0F,
-							   v.param.volume * v.gainScale, v.obstructed);
+							   v.param.volume * v.gainScale, v.obstruction);
 		}
 
 		// Gives `v` a source if it deserves one. `v.score` must be up to date.
