@@ -95,7 +95,7 @@ void main() {
 	color += draw.xrayColor * sunSpecularShading * 4.0;
 
 	// No gamma encode here: this renderer's scene target is linear throughout
-	// and the swapchain blit encodes for display, so GL's !LINEAR_FRAMEBUFFER
+	// and presenting it encodes for display, so GL's !LINEAR_FRAMEBUFFER
 	// sqrt has no counterpart.
 
 	float scanline = sin(gl_FragCoord.y * 2.0) * 0.5 + 0.5;

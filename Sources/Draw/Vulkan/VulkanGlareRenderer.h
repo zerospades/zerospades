@@ -68,6 +68,9 @@ namespace spades {
 			VulkanGlareRenderer(const VulkanGlareRenderer&) = delete;
 			VulkanGlareRenderer& operator=(const VulkanGlareRenderer&) = delete;
 
+			/** The swapchain's format changed, and the pass drawn into with it. */
+			void SwapchainRenderPassChanged(VkRenderPass swapchainRenderPass);
+
 			void Clear();
 			void Add(VulkanImage&, const client::GlareParam&);
 

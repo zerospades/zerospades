@@ -60,15 +60,6 @@ namespace spades {
 			/** How far nearer than the lamp something has to be drawn to hide it, in
 			 * blocks: the headlamp it shines from is drawn about as far as it. */
 			constexpr float kSourceOcclusionMargin = 0.25F;
-
-			bool IsSrgbFormat(VkFormat format) {
-				switch (format) {
-					case VK_FORMAT_B8G8R8A8_SRGB:
-					case VK_FORMAT_R8G8B8A8_SRGB:
-					case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return true;
-					default: return false;
-				}
-			}
 		} // namespace
 
 		VulkanGlareRenderer::VulkanGlareRenderer(VulkanRenderer& renderer,
@@ -96,6 +87,18 @@ namespace spades {
 			sets.reset(new VulkanDescriptorSetCache(
 			  renderer.GetDevice(), setLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
 
+			VkPushConstantRange pushRange{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+			                              0, sizeof(GlarePushConstants)};
+			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			pipelineLayoutInfo.setLayoutCount = 1;
+			pipelineLayoutInfo.pSetLayouts = &setLayout;
+			pipelineLayoutInfo.pushConstantRangeCount = 1;
+			pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+			if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) !=
+			    VK_SUCCESS)
+				SPRaise("Failed to create the glare pipeline layout");
+
 			CreatePipeline(swapchainRenderPass);
 		}
 
@@ -112,17 +115,6 @@ namespace spades {
 		}
 
 		void VulkanGlareRenderer::CreatePipeline(VkRenderPass swapchainRenderPass) {
-			VkPushConstantRange pushRange{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-			                              0, sizeof(GlarePushConstants)};
-			VkPipelineLayoutCreateInfo layoutInfo{};
-			layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-			layoutInfo.setLayoutCount = 1;
-			layoutInfo.pSetLayouts = &setLayout;
-			layoutInfo.pushConstantRangeCount = 1;
-			layoutInfo.pPushConstantRanges = &pushRange;
-			if (vkCreatePipelineLayout(device, &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS)
-				SPRaise("Failed to create the glare pipeline layout");
-
 			VulkanShaderModule vertexModule(device, "Shaders/Vulkan/Glare.vert.spv");
 			VulkanShaderModule fragmentModule(device, "Shaders/Vulkan/Glare.frag.spv");
 
@@ -137,6 +129,12 @@ namespace spades {
 			desc.layout = pipelineLayout;
 			desc.renderPass = swapchainRenderPass;
 			pipeline = desc.Create(device, renderer.GetPipelineCache(), "glare");
+		}
+
+		void VulkanGlareRenderer::SwapchainRenderPassChanged(VkRenderPass swapchainRenderPass) {
+			vkDestroyPipeline(device, pipeline, nullptr);
+			pipeline = VK_NULL_HANDLE;
+			CreatePipeline(swapchainRenderPass);
 		}
 
 		void VulkanGlareRenderer::Clear() { glares.clear(); }
@@ -184,8 +182,7 @@ namespace spades {
 			push.firstPersonDepthEnd = VulkanRenderer::kFirstPersonDepthEnd;
 			push.zNear = def.zNear;
 			push.zFar = def.zFar;
-			push.outputIsLinear =
-			  IsSrgbFormat(renderer.GetDevice()->GetSwapchainImageFormat()) ? 1.0F : 0.0F;
+			push.outputIsLinear = renderer.GetDevice()->SwapchainEncodesSrgb() ? 1.0F : 0.0F;
 
 			for (const Glare& glare : glares) {
 				const client::GlareParam& param = glare.param;

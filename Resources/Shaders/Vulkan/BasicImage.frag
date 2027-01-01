@@ -28,7 +28,7 @@ layout(push_constant) uniform PushConstants {
 	vec2 invTextureSize;
 	vec2 clipCircleCenter; // screen pixels
 	float clipCircleRadius; // <= 0 disables the circular clip
-	float _pad;
+	float outputIsLinear; // 1 when the swapchain stores sRGB
 } pushConstants;
 
 layout(location = 0) in vec4 color;
@@ -36,14 +36,11 @@ layout(location = 1) in vec2 texCoord;
 
 layout(location = 0) out vec4 fragColor;
 
-// The swapchain attachment is VK_FORMAT_B8G8R8A8_SRGB: the hardware
-// sRGB-ENCODES whatever this shader writes. But 2D UI textures are
-// uploaded as UNORM (raw sRGB bytes sampled verbatim) and the GL
-// renderer writes those bytes straight to a non-sRGB framebuffer.
-// Without correction the value gets sRGB-encoded a second time ->
-// washed-out minimap/UI. Fix: do all math in sRGB space exactly like
-// GL, then DECODE to linear so the attachment's encode restores the
-// original bytes.
+// 2D images hold sRGB bytes that are sampled as they are, and GL writes
+// them to a framebuffer that does not encode. All the math is done in that
+// space, as GL does it. A swapchain that encodes sRGB would encode the result
+// a second time, so for one the result is decoded first: the encoding then
+// restores the bytes.
 vec3 srgbToLinear(vec3 c) {
 	bvec3 lo = lessThanEqual(c, vec3(0.04045));
 	vec3 linLo = c / 12.92;
@@ -65,5 +62,5 @@ void main() {
 	vec4 col = texture(mainTexture, texCoord);
 	col.xyz *= col.w;
 	col *= color;
-	fragColor = vec4(srgbToLinear(col.xyz), col.w);
+	fragColor = vec4(pushConstants.outputIsLinear > 0.5 ? srgbToLinear(col.xyz) : col.xyz, col.w);
 }

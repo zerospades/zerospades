@@ -43,6 +43,7 @@ namespace spades {
 		      descriptorSetLayout(VK_NULL_HANDLE) {
 			SPADES_MARK_FUNCTION();
 
+			CreateLayouts();
 			CreatePipeline();
 			imageSets.reset(new VulkanDescriptorSetCache(
 			  device, descriptorSetLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
@@ -97,6 +98,13 @@ namespace spades {
 			CreatePerImageResources();
 		}
 
+		void VulkanImageRenderer::SwapchainRenderPassChanged() {
+			SPADES_MARK_FUNCTION();
+			vkDestroyPipeline(device->GetDevice(), pipeline, nullptr);
+			pipeline = VK_NULL_HANDLE;
+			CreatePipeline();
+		}
+
 		void VulkanImageRenderer::CreatePipeline() {
 			SPADES_MARK_FUNCTION();
 
@@ -122,7 +130,16 @@ namespace spades {
 			  VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
 			  VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)};
 
-			// Create descriptor set layout
+			desc.layout = pipelineLayout;
+			desc.renderPass = renderer.GetRenderPass();
+			pipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "image");
+		}
+
+		void VulkanImageRenderer::CreateLayouts() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice vkDevice = device->GetDevice();
+
 			VkDescriptorSetLayoutBinding samplerLayoutBinding{};
 			samplerLayoutBinding.binding = 0;
 			samplerLayoutBinding.descriptorCount = 1;
@@ -159,10 +176,6 @@ namespace spades {
 			if (result != VK_SUCCESS) {
 				SPRaise("Failed to create pipeline layout (error code: %d)", result);
 			}
-
-			desc.layout = pipelineLayout;
-			desc.renderPass = renderer.GetRenderPass();
-			pipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "image");
 		}
 
 		void VulkanImageRenderer::CreatePerImageResources() {
@@ -646,6 +659,7 @@ namespace spades {
 			pushConstants.clipCircleCenter[0] = info.clip.circleCenter.x;
 			pushConstants.clipCircleCenter[1] = info.clip.circleCenter.y;
 			pushConstants.clipCircleRadius = info.clip.circleRadius;
+			pushConstants.outputIsLinear = device->SwapchainEncodesSrgb() ? 1.0f : 0.0f;
 
 			vkCmdPushConstants(commandBuffer, pipelineLayout,
 				VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

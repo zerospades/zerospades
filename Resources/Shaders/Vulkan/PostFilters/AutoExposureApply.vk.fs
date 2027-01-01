@@ -21,8 +21,8 @@
 // Multiplies the scene colour by the exposure gain stored in the
 // persistent 1×1 accumulator, then applies GL's output transfer curve.
 //
-// The swapchain is VK_FORMAT_B8G8R8A8_SRGB, so the vkCmdBlitImage that
-// hands this output to the swapchain always applies the sRGB encode. But
+// What hands this output to the swapchain always applies the sRGB encode,
+// the swapchain's format or the presenter's shader doing it. But
 // GL does not use the sRGB curve: GLNonlinearizeFilter applies a plain
 // pow(c, 1/r_hdrGamma) power curve. The two agree in the midtones and
 // highlights and diverge sharply in the deep shadows, where sRGB's linear
@@ -31,9 +31,9 @@
 // and p99 while sitting ~14 levels low at p1/p5, and why the deficit was
 // worst in whichever channel was darkest.
 //
-// Writing the result linearly and letting the blit encode it is therefore
+// Writing the result linearly and letting it be encoded is therefore
 // NOT equivalent to GL. Instead apply GL's power curve here and then
-// DECODE to linear, so the blit's mandatory sRGB encode restores exactly
+// DECODE to linear, so that the mandatory sRGB encode restores exactly
 // the bytes GL would have written. This is the same round-trip the 2D UI
 // path uses in BasicImage.frag, for the same reason.
 
@@ -61,7 +61,7 @@ void main() {
 	float gain = texture(gainTexture, vec2(0.5, 0.5)).r;
 	color = max(color * gain, 0.0);
 
-	// GL's output curve, then undo the sRGB encode the blit will re-apply.
+	// GL's output curve, then undo the sRGB encode presenting will re-apply.
 	color = pow(color, vec3(pc.invGamma));
 	outColor = vec4(srgbToLinear(color), 1.0);
 }

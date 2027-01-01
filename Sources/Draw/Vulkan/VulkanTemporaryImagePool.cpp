@@ -73,8 +73,8 @@ namespace spades {
 				VK_IMAGE_TILING_OPTIMAL,
 				// TRANSFER_SRC/DST are needed because these images are not only
 				// rendered into and sampled: the last post-process result is
-				// blitted to the swapchain and copied into the resolved scene
-				// image for screenshots, and a temporary is often what holds it.
+				// copied into the resolved scene image for screenshots, and a
+				// temporary is often what holds it.
 				// Without these bits those transfers are undefined behaviour.
 				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 				    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,

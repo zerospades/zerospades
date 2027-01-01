@@ -32,7 +32,7 @@
 // purple and reds toward orange, since ACES is calibrated for true HDR.
 //
 // Vulkan input is LINEAR (the scene shaders write linear values to the
-// UNORM/A2B10G10R10 offscreen buffer, and the swapchain blit does the
+// UNORM/A2B10G10R10 offscreen buffer, and presenting it does the
 // sRGB encoding for display), so this pass moves into GL's "operates on
 // encoded values" space and back out again. Which encoding that is depends
 // on what ran before:
@@ -41,7 +41,7 @@
 //               held sqrt(linear), so the pair is sqrt / square.
 //   r_hdr on  — AutoExposureApply already applied GL's pow(c, 1/r_hdrGamma)
 //               output curve and then sRGB-DECODED it, so that the mandatory
-//               sRGB encode at the swapchain blit restores GL's bytes. The
+//               sRGB encode on presenting restores GL's bytes. The
 //               value arriving here is therefore sRGB-decoded, and the pair
 //               must be linearToSrgb / srgbToLinear. Using sqrt there is the
 //               wrong inverse: the round trip still cancels, so the overall
@@ -179,7 +179,7 @@ void main() {
     float enhancement = pc.tintAndEnhancement.w;
     color = mix(color, smoothstep(0.0, 1.0, color), enhancement);
 
-    // Back to linear; the sRGB swapchain blit encodes for display. This must
+    // Back to linear; presenting encodes sRGB for display. This must
     // be the exact inverse of the forward transform above.
     vec3 outRgb = useHdr ? srgbToLinear(color) : color * color;
 

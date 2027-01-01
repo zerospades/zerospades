@@ -49,6 +49,7 @@ namespace spades {
 		class VulkanSpriteRenderer;
 		class VulkanLongSpriteRenderer;
 		class VulkanGlareRenderer;
+		class VulkanScenePresenter;
 		class VulkanModelOverlayRenderer;
 		class VulkanScreenSpaceAmbientOcclusion;
 		class VulkanMapOccupancy;
@@ -112,12 +113,11 @@ namespace spades {
 			/** Per swapchain image, what a frame records once its 2D layer is
 			 * drawn: the scene onto the swapchain image, then the 2D layer */
 			std::vector<VkCommandBuffer> presentCommandBuffers;
+			/** The pass that draws onto the swapchain image: the scene, then the 2D
+			 * layer. Made for the swapchain's format, and again when it changes. */
 			VkRenderPass renderPass;
-			// Variant of renderPass for 2D-only frames (no scene blit): clears the
-			// swapchain colour from an UNDEFINED initial layout instead of LOADing it
-			// from COLOR_ATTACHMENT_OPTIMAL. Render-pass-compatible with renderPass,
-			// so the same swapchainFramebuffers are reused.
-			VkRenderPass renderPass2D = VK_NULL_HANDLE;
+			/** The format `renderPass` and the pipelines drawn in it were made for */
+			VkFormat renderPassFormat = VK_FORMAT_UNDEFINED;
 			std::vector<VkFramebuffer> swapchainFramebuffers;
 
 			// Frame synchronization
@@ -168,6 +168,7 @@ namespace spades {
 			std::unique_ptr<VulkanSpriteRenderer> spriteRenderer;
 			std::unique_ptr<VulkanLongSpriteRenderer> longSpriteRenderer;
 			std::unique_ptr<VulkanGlareRenderer> glareRenderer;
+			std::unique_ptr<VulkanScenePresenter> scenePresenter;
 			/** Made on the first DrawModelOverlay */
 			std::unique_ptr<VulkanModelOverlayRenderer> modelOverlayRenderer;
 			std::unique_ptr<VulkanImageRenderer> imageRenderer;
@@ -305,8 +306,8 @@ namespace spades {
 
 			/** What the scene of this frame left to bring onto the swapchain image,
 			 * and the filter to scale it with */
-			Handle<VulkanImage> presentBlitSource;
-			VkFilter presentBlitFilter{VK_FILTER_LINEAR};
+			Handle<VulkanImage> presentedScene;
+			VkFilter presentedSceneFilter{VK_FILTER_LINEAR};
 
 			/** This frame is already on screen: ReadBitmap presented it */
 			bool framePresented{false};
@@ -316,7 +317,7 @@ namespace spades {
 			Handle<Bitmap> ReadSceneColor();
 
 			void RecordCommandBuffer(uint32_t imageIndex);
-			/** Records the scene's blit onto the swapchain image and the 2D layer
+			/** Records the scene's draw onto the swapchain image and the 2D layer
 			 * over it, and, given a buffer, copies the finished image into it */
 			void RecordPresentCommandBuffer(uint32_t imageIndex, VkBuffer readback);
 			/** Submits what is left of the frame and presents it. Given a buffer,
@@ -330,6 +331,7 @@ namespace spades {
 			void RenderSky(VkCommandBuffer commandBuffer);
 
 			// MultiplyScreenColor rendering
+			void CreateMultiplyColorPipelineLayout();
 			void CreateMultiplyColorPipeline();
 			void DestroyMultiplyColorPipeline();
 			void RenderMultiplyColors(VkCommandBuffer commandBuffer);
@@ -457,7 +459,7 @@ namespace spades {
 			VulkanMapLighting& GetMapLighting() { return *mapLighting; }
 			bool IsRenderingMirror() const { return renderingMirror; }
 			/** The size the scene is drawn and post-processed at: the window's,
-			 * scaled by `r_scale` as GL does. The final blit scales it to the
+			 * scaled by `r_scale` as GL does. Presenting it scales it to the
 			 * swapchain, by `r_scaleFilter`. The 2D layer and `ScreenWidth` /
 			 * `ScreenHeight` stay in the window's units. */
 			int GetRenderWidth() const { return renderWidth; }

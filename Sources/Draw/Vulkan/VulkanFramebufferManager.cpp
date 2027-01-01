@@ -72,7 +72,7 @@ namespace spades {
 			} else {
 				// The lit shaders output linear color with no terminal gamma
 				// encode; an 8-bit UNORM scene FB would band badly and (until
-				// the final sRGB blit) sample ~2x too bright in filters that
+				// it is encoded for the swapchain) sample ~2x too bright in filters that
 				// assume linear precision. Prefer 10-bit linear whenever the
 				// hardware allows, regardless of r_highPrec.
 				VkFormatProperties colorProps;

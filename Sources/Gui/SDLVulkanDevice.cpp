@@ -775,9 +775,10 @@ namespace spades {
 			vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &presentModeCount,
 				presentModes.data());
 
-			// Choose the surface format: an 8-bit sRGB one, which encodes the
-			// linear scene as it is blitted in, BGRA first. Failing that an 8-bit
-			// one, so that a screenshot still reads four bytes a pixel.
+			// Choose the surface format: an 8-bit sRGB one, which blends the 2D
+			// layer in linear light, BGRA first. Failing that an 8-bit one, so
+			// that a screenshot still reads four bytes a pixel. It is chosen
+			// anew for every swapchain: the renderer follows the one it finds.
 			if (formats.empty())
 				SPRaise("The surface offers no format to present in");
 			static const VkFormat preferredFormats[] = {
@@ -797,24 +798,7 @@ namespace spades {
 				if (formatFound)
 					break;
 			}
-			if (swapchainImageFormat != VK_FORMAT_UNDEFINED) {
-				// A swapchain made again keeps the first one's format: the
-				// renderer's presenting render passes and pipelines were built
-				// from it, and are not built again.
-				formatFound = false;
-				for (const auto& availableFormat : formats) {
-					if (availableFormat.format == swapchainImageFormat &&
-					    availableFormat.colorSpace == swapchainColorSpace) {
-						surfaceFormat = availableFormat;
-						formatFound = true;
-						break;
-					}
-				}
-				if (!formatFound)
-					SPRaise("The surface no longer offers format %d, which the renderer was set "
-					        "up to present in",
-					        (int)swapchainImageFormat);
-			} else if (!formatFound) {
+			if (!formatFound) {
 				SPLog("Warning: the surface offers no 8-bit RGBA format; presenting in format %d",
 				      (int)surfaceFormat.format);
 			}
@@ -839,20 +823,8 @@ namespace spades {
 			createInfo.imageColorSpace = surfaceFormat.colorSpace;
 			createInfo.imageExtent = swapchainExtent;
 			createInfo.imageArrayLayers = 1;
-			// TRANSFER_DST is required because the renderer presents by blitting
-			// the final post-process image into the swapchain image
-			// (vkCmdBlitImage in VulkanRenderer::Flip), not by rendering into it
-			// directly. Without this bit that blit is undefined behaviour, which
-			// validation reports as "dstImage ... requires
-			// VK_IMAGE_USAGE_TRANSFER_DST_BIT".
-			createInfo.imageUsage =
-				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-
-			// Without it there is no valid way for this renderer to present.
-			if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
-				SPRaise("The surface does not let its images be blitted to "
-				        "(no TRANSFER_DST usage), which the Vulkan renderer presents by");
-			}
+			// The renderer draws onto the images
+			createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
 			// A screenshot reads the image as it is shown, where the surface lets
 			// it be read
@@ -900,7 +872,6 @@ namespace spades {
 			vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
 
 			swapchainImageFormat = surfaceFormat.format;
-			swapchainColorSpace = surfaceFormat.colorSpace;
 
 			SPLog("Vulkan swapchain created (%ux%u, %u images, present mode %d)",
 				swapchainExtent.width, swapchainExtent.height, imageCount,
@@ -1086,6 +1057,15 @@ namespace spades {
 
 			RecreateSwapchain();
 			return true;
+		}
+
+		bool SDLVulkanDevice::SwapchainEncodesSrgb() const {
+			switch (swapchainImageFormat) {
+				case VK_FORMAT_B8G8R8A8_SRGB:
+				case VK_FORMAT_R8G8B8A8_SRGB:
+				case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return true;
+				default: return false;
+			}
 		}
 
 		void SDLVulkanDevice::RecreateSwapchain() {

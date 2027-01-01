@@ -155,5 +155,5 @@ void main() {
 
 	fragColor.xyz = mix(fragColor.xyz, inFogColor, fogDensity);
 	fragColor.xyz = max(fragColor.xyz, 0.0);
-	// Write linear; the swapchain blit (UNORM->SRGB) encodes for display.
+	// Write linear; it is encoded for display when the scene is presented.
 }

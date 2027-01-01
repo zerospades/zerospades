@@ -26,7 +26,7 @@ layout(push_constant) uniform PushConstants {
 	vec2 invTextureSize;
 	vec2 clipCircleCenter; // screen pixels
 	float clipCircleRadius; // <= 0 disables the circular clip
-	float _pad;
+	float outputIsLinear; // 1 when the swapchain stores sRGB
 } pushConstants;
 
 layout(location = 0) in vec2 positionAttribute;

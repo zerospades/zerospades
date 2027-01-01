@@ -116,9 +116,8 @@ namespace spades {
 
 			// Swapchain
 			VkSwapchainKHR swapchain;
-			/** Undefined until the first swapchain is made; every later one keeps it. */
+			/** Undefined until the first swapchain is made; chosen anew for each. */
 			VkFormat swapchainImageFormat = VK_FORMAT_UNDEFINED;
-			VkColorSpaceKHR swapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 			bool swapchainReadable = false;
 			VkExtent2D swapchainExtent;
 			/** How the swapchain presents, as chosen from `r_vsync`. */
@@ -219,6 +218,12 @@ namespace spades {
 			VmaAllocator GetAllocator() const { return allocator; }
 			VkQueue GetGraphicsQueue() const { return graphicsQueue; }
 			VkFormat GetSwapchainImageFormat() const { return swapchainImageFormat; }
+			/**
+			 * Whether the swapchain's format encodes what is written to it as sRGB,
+			 * and so takes linear light. It may differ from one swapchain to the
+			 * next.
+			 */
+			bool SwapchainEncodesSrgb() const;
 			VkExtent2D GetSwapchainExtent() const { return swapchainExtent; }
 			/** Whether the swapchain's images can be copied from (screenshots) */
 			bool IsSwapchainReadable() const { return swapchainReadable; }

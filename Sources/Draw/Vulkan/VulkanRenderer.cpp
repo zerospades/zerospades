@@ -38,6 +38,7 @@
 #include "VulkanMapShadowRenderer.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanGlareRenderer.h"
+#include "VulkanScenePresenter.h"
 #include "VulkanMapLighting.h"
 #include "VulkanSceneLights.h"
 #include "VulkanMapOccupancy.h"
@@ -173,8 +174,10 @@ namespace spades {
 			CreateFramebuffers();
 				CreateCommandBuffers();
 			CreateSkyPipeline();
+			CreateMultiplyColorPipelineLayout();
 			CreateMultiplyColorPipeline();
 			CreateDebugLinePipeline();
+			scenePresenter = stmp::make_unique<VulkanScenePresenter>(*this, renderPass);
 			glareRenderer = stmp::make_unique<VulkanGlareRenderer>(*this, renderPass);
 
 				mapRenderer = nullptr;
@@ -361,24 +364,22 @@ namespace spades {
 		void VulkanRenderer::CreateRenderPass() {
 			SPADES_MARK_FUNCTION();
 
-			// Color attachment
-			// Note: Using LOAD_OP_LOAD because we blit the offscreen framebuffer before UI rendering
+			// The swapchain image, in whatever state the presentation engine left
+			// it: the scene is drawn over the whole of it, or it is cleared for a
+			// frame of 2D alone
 			VkAttachmentDescription colorAttachment{};
 			colorAttachment.format = device->GetSwapchainImageFormat();
 			colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-			colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 			colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 			colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 			colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-			colorAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 			colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
-			// No depth attachment: this pass only composites 2D (multiply-colour
-			// tints + UI), none of which test or write depth. A depth attachment
-			// here would be shared by every swapchain framebuffer and thus by
-			// concurrent in-flight frames (a cross-frame depth hazard), and would
-			// force every pipeline in the pass to supply pDepthStencilState. The
-			// 3D scene has its own depth in the framebuffer manager.
+			// No depth attachment: nothing drawn here tests or writes depth. One
+			// would be shared by every swapchain framebuffer, and so by the frames
+			// in flight. The 3D scene has its own in the framebuffer manager.
 			VkAttachmentReference colorAttachmentRef{};
 			colorAttachmentRef.attachment = 0;
 			colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -388,28 +389,22 @@ namespace spades {
 			subpass.colorAttachmentCount = 1;
 			subpass.pColorAttachments = &colorAttachmentRef;
 
-			// The UI pass LOADs the swapchain image, which the scene blit wrote at
-			// the TRANSFER stage moments earlier. Without TRANSFER in the source
-			// masks that write is neither ordered nor made available before the
-			// loadOp reads it -- reported as a READ_AFTER_WRITE hazard against
-			// the barrier that performed the layout transition.
+			// The image's layout changes once it is acquired: the submission
+			// waits for that at COLOR_ATTACHMENT_OUTPUT, which this puts the
+			// transition after
 			VkSubpassDependency dependency{};
 			dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
 			dependency.dstSubpass = 0;
-			dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-			                          VK_PIPELINE_STAGE_TRANSFER_BIT;
-			// Include source access for presentation to properly synchronize with previous frame
-			dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-			                           VK_ACCESS_TRANSFER_WRITE_BIT;
+			dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			dependency.srcAccessMask = 0;
 			dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 			dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
 			                           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
 
-			VkAttachmentDescription attachments[] = {colorAttachment};
 			VkRenderPassCreateInfo renderPassInfo{};
 			renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
 			renderPassInfo.attachmentCount = 1;
-			renderPassInfo.pAttachments = attachments;
+			renderPassInfo.pAttachments = &colorAttachment;
 			renderPassInfo.subpassCount = 1;
 			renderPassInfo.pSubpasses = &subpass;
 			renderPassInfo.dependencyCount = 1;
@@ -419,22 +414,7 @@ namespace spades {
 			if (result != VK_SUCCESS) {
 				SPRaise("Failed to create render pass (error code: %d)", result);
 			}
-
-			// 2D-only variant: no scene blit happens before it, so the swapchain
-			// image is still UNDEFINED (first use) or PRESENT_SRC_KHR (after a prior
-			// present) rather than COLOR_ATTACHMENT_OPTIMAL. LOADing it would be a
-			// layout mismatch, so clear the colour from an UNDEFINED initial layout.
-			VkAttachmentDescription attachments2D[] = {colorAttachment};
-			attachments2D[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-			attachments2D[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-			VkRenderPassCreateInfo renderPassInfo2D = renderPassInfo;
-			renderPassInfo2D.pAttachments = attachments2D;
-
-			result = vkCreateRenderPass(device->GetDevice(), &renderPassInfo2D, nullptr, &renderPass2D);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create 2D render pass (error code: %d)", result);
-			}
+			renderPassFormat = colorAttachment.format;
 		}
 
 		void VulkanRenderer::CreateFramebuffers() {
@@ -509,7 +489,7 @@ namespace spades {
 					presentCommandBuffers.data());
 				presentCommandBuffers.clear();
 			}
-			presentBlitSource = Handle<VulkanImage>();
+			presentedScene = Handle<VulkanImage>();
 
 			for (auto framebuffer : swapchainFramebuffers) {
 				if (framebuffer != VK_NULL_HANDLE && vkDevice != VK_NULL_HANDLE) {
@@ -524,6 +504,7 @@ namespace spades {
 		for (VulkanGrowingBuffer& buffer : debugLineVertices)
 			buffer.Reset();
 		glareRenderer.reset();
+		scenePresenter.reset();
 		modelOverlayRenderer.reset();
 		mapLighting.reset();
 		sceneLights.reset();
@@ -532,10 +513,6 @@ namespace spades {
 			if (renderPass != VK_NULL_HANDLE && vkDevice != VK_NULL_HANDLE) {
 				vkDestroyRenderPass(vkDevice, renderPass, nullptr);
 				renderPass = VK_NULL_HANDLE;
-			}
-			if (renderPass2D != VK_NULL_HANDLE && vkDevice != VK_NULL_HANDLE) {
-				vkDestroyRenderPass(vkDevice, renderPass2D, nullptr);
-				renderPass2D = VK_NULL_HANDLE;
 			}
 
 			// Semaphores are owned by SDLVulkanDevice, not destroyed here
@@ -570,7 +547,7 @@ namespace spades {
 				presentCommandBuffers.data());
 			presentCommandBuffers.clear();
 		}
-		presentBlitSource = Handle<VulkanImage>();
+		presentedScene = Handle<VulkanImage>();
 
 		// Destroy swapchain framebuffers (reference stale image views).
 		for (auto fb : swapchainFramebuffers) {
@@ -578,6 +555,22 @@ namespace spades {
 				vkDestroyFramebuffer(vkDevice, fb, nullptr);
 		}
 		swapchainFramebuffers.clear();
+
+		// A pass, and a pipeline drawn in it, serve one attachment format: the
+		// new swapchain may have another
+		const bool formatChanged = device->GetSwapchainImageFormat() != renderPassFormat;
+		if (formatChanged) {
+			vkDestroyRenderPass(vkDevice, renderPass, nullptr);
+			renderPass = VK_NULL_HANDLE;
+			CreateRenderPass();
+			vkDestroyPipeline(vkDevice, multiplyColorPipeline, nullptr);
+			multiplyColorPipeline = VK_NULL_HANDLE;
+			CreateMultiplyColorPipeline();
+			scenePresenter->SwapchainRenderPassChanged(renderPass);
+			glareRenderer->SwapchainRenderPassChanged(renderPass);
+			if (imageRenderer)
+				imageRenderer->SwapchainRenderPassChanged();
+		}
 
 		// Rebuild swapchain-dependent renderer resources.
 		CreateFramebuffers();
@@ -1717,14 +1710,10 @@ namespace spades {
 			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 
 			VkSemaphore waitSemaphores[] = {imageAvailableSemaphore};
-			// The acquired swapchain image is first written by a barrier + blit at
-			// TRANSFER, which is EARLIER in the pipeline than
-			// COLOR_ATTACHMENT_OUTPUT. Waiting only at the later stage lets that
-			// write run before the acquire semaphore is signalled, which
-			// validation reports as a WRITE_AFTER_READ hazard against
-			// vkAcquireNextImageKHR. Wait at the transfer stage too.
-			VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_TRANSFER_BIT |
-			                                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+			// The acquired swapchain image is first written by the pass that draws
+			// onto it, at COLOR_ATTACHMENT_OUTPUT. A screenshot copies it at
+			// TRANSFER, after that pass.
+			VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
 			submitInfo.waitSemaphoreCount = 1;
 			submitInfo.pWaitSemaphores = waitSemaphores;
 			submitInfo.pWaitDstStageMask = waitStages;
@@ -1764,7 +1753,7 @@ namespace spades {
 			if (withScene && !sceneDef.stillImage)
 				lastTime = sceneDef.time;
 			sceneUsedInThisFrame = false;
-			presentBlitSource = Handle<VulkanImage>();
+			presentedScene = Handle<VulkanImage>();
 			return true;
 		}
 
@@ -1923,8 +1912,8 @@ namespace spades {
 			const int count = renderWidth * renderHeight;
 
 			// IEC 61966-2-1 sRGB transfer function. The offscreen colour
-			// buffer holds linear values; the swapchain blit applies this
-			// encoding on present, so the screenshot capture must replicate
+			// buffer holds linear values; presenting them applies this
+			// encoding, so the screenshot capture must replicate
 			// it or the saved image (interpreted as sRGB by every viewer)
 			// reads back darker than what the player sees on screen.
 			auto linearToSRGBu8 = [](float c) -> uint8_t {
@@ -1938,13 +1927,13 @@ namespace spades {
 			switch (fmt) {
 				case VK_FORMAT_R8G8B8A8_SRGB:
 					// The format itself already stores sRGB-encoded bytes —
-					// blit-to-swapchain is identity, so a raw copy is correct.
+					// they are shown as they are, so a raw copy is correct.
 					std::memcpy(pixels, raw, (size_t)count * 4);
 					break;
 
 				case VK_FORMAT_R8G8B8A8_UNORM: {
 					// Linear bytes → sRGB-encoded bytes to match what the
-					// swapchain blit shows on screen.
+					// screen shows.
 					const uint8_t* src = reinterpret_cast<const uint8_t*>(raw);
 					for (int i = 0; i < count; i++) {
 						uint8_t r = linearToSRGBu8(src[i * 4 + 0] / 255.0f);
@@ -3025,20 +3014,20 @@ namespace spades {
 
 			lights.clear();
 
-			// --- Resample + blit final post-process result to swapchain ---
-			// r_scaleFilter: 0 = nearest, 1 = bilinear (blit filter),
+			// --- Resample the final post-process result for the swapchain ---
+			// r_scaleFilter: 0 = nearest, 1 = bilinear (the presenter's sampler),
 			// 2 = bicubic via VulkanResampleBicubicFilter to a swapchain-sized
-			// temp, then a 1:1 blit. Mirrors GLRenderer.cpp:1073.
+			// temp, then presented 1:1. Mirrors GLRenderer.cpp:1073.
 			// currentInput stays the render-res image for the screenshot
-			// mirror below; blitSrc is what actually reaches the swapchain.
-			VulkanImage* blitSrc = currentInput;
+			// mirror below; presented is what actually reaches the swapchain.
+			VulkanImage* presented = currentInput;
 			Handle<VulkanImage> resampledImage;
-			VkFilter blitFilter = VK_FILTER_LINEAR;
+			VkFilter presentFilter = VK_FILTER_LINEAR;
 			{
 				VkExtent2D scExtent = device->GetSwapchainExtent();
 				int sf = (int)r_scaleFilter;
 				if (sf == 0) {
-					blitFilter = VK_FILTER_NEAREST;
+					presentFilter = VK_FILTER_NEAREST;
 				} else if (sf == 2 && !sceneToBitmap && resampleBicubicFilter && temporaryImagePool &&
 				           currentInput &&
 				           ((uint32_t)renderWidth != scExtent.width ||
@@ -3049,7 +3038,7 @@ namespace spades {
 					if (resampledImage) {
 						resampleBicubicFilter->Filter(commandBuffer, currentInput,
 						                              resampledImage.GetPointerOrNull());
-						blitSrc = resampledImage.GetPointerOrNull();
+						presented = resampledImage.GetPointerOrNull();
 					}
 				}
 			}
@@ -3058,8 +3047,8 @@ namespace spades {
 			// layer is drawn too, which is after EndScene: see
 			// RecordPresentCommandBuffer. A scene drawn for EndSceneToBitmap
 			// never goes there.
-			presentBlitSource = sceneToBitmap ? Handle<VulkanImage>() : Handle<VulkanImage>(blitSrc);
-			presentBlitFilter = blitFilter;
+			presentedScene = sceneToBitmap ? Handle<VulkanImage>() : Handle<VulkanImage>(presented);
+			presentedSceneFilter = presentFilter;
 
 			// Mirror the final post-process result into renderColorImage so
 			// ReadBitmap (screenshot capture) sees what the player sees. The
@@ -3158,109 +3147,33 @@ namespace spades {
 
 		const VkImage swapchainImage = device->GetSwapchainImage(imageIndex);
 		const VkExtent2D swapchainExtent = device->GetSwapchainExtent();
-		const bool withScene = sceneUsedInThisFrame && presentBlitSource;
+		const bool withScene = sceneUsedInThisFrame && presentedScene;
 
 		// The models the 2D layer draws, each into its own target first
 		if (modelOverlayRenderer)
 			modelOverlayRenderer->Record(commandBuffer, imageIndex);
 
-		if (withScene) {
-			VulkanImage* blitSrc = presentBlitSource.GetPointerOrNull();
+		if (withScene)
+			scenePresenter->Prepare(commandBuffer, *presentedScene);
 
-			// The scene's submission, ahead of this one on the queue, last wrote
-			// the image by rendering into it or copying to it
-			VkImageMemoryBarrier srcBarrier{};
-			srcBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			srcBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			srcBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			srcBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarrier.image = blitSrc->GetImage();
-			srcBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			srcBarrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-			                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-			srcBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
-				    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &srcBarrier);
-
-			// TOP_OF_PIPE as the source scope would mean "wait for nothing", so
-			// this layout transition could run before the acquire semaphore has
-			// been waited on -- a write to an image the presentation engine may
-			// still be reading. Scoping it to TRANSFER puts it after the wait,
-			// which the submit performs at TRANSFER | COLOR_ATTACHMENT_OUTPUT.
-			VkImageMemoryBarrier dstBarrier{};
-			dstBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			dstBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			dstBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			dstBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarrier.image = swapchainImage;
-			dstBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			dstBarrier.srcAccessMask = 0;
-			dstBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &dstBarrier);
-
-			VkImageBlit blitRegion{};
-			blitRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			blitRegion.srcSubresource.layerCount = 1;
-			blitRegion.srcOffsets[1] = {(int32_t)blitSrc->GetWidth(),
-			                            (int32_t)blitSrc->GetHeight(), 1};
-			blitRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			blitRegion.dstSubresource.layerCount = 1;
-			blitRegion.dstOffsets[1] = {(int32_t)swapchainExtent.width,
-			                            (int32_t)swapchainExtent.height, 1};
-			vkCmdBlitImage(commandBuffer,
-				blitSrc->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-				swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-				1, &blitRegion, presentBlitFilter);
-
-			// Back to where the next frame's filters expect it
-			srcBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			srcBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			srcBarrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			srcBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &srcBarrier);
-
-			// The UI pass LOADs the image, a colour-attachment read, before
-			// drawing over it, so the blit and the transition must be visible to
-			// both.
-			dstBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			dstBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			dstBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			dstBarrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-			                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				0, 0, nullptr, 0, nullptr, 1, &dstBarrier);
-		}
-
-		// Begin swapchain render pass for 2D UI rendering.
-		// Scene frames LOAD the blitted scene colour (swapchain already in
-		// COLOR_ATTACHMENT_OPTIMAL, no clear needed); 2D-only frames CLEAR the
-		// colour from UNDEFINED via the renderPass2D variant.
+		// The pass onto the swapchain image: the scene over the whole of it, then
+		// the 2D layer. A frame of 2D alone starts from black.
 		VkClearValue swapchainClearValue{};
 		swapchainClearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
 
 		VkRenderPassBeginInfo swapchainRenderPassInfo{};
 		swapchainRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-		swapchainRenderPassInfo.renderPass = withScene ? renderPass : renderPass2D;
+		swapchainRenderPassInfo.renderPass = renderPass;
 		swapchainRenderPassInfo.framebuffer = swapchainFramebuffers[imageIndex];
 		swapchainRenderPassInfo.renderArea.offset = {0, 0};
 		swapchainRenderPassInfo.renderArea.extent = swapchainExtent;
-		swapchainRenderPassInfo.clearValueCount = withScene ? 0 : 1;
-		swapchainRenderPassInfo.pClearValues = withScene ? nullptr : &swapchainClearValue;
+		swapchainRenderPassInfo.clearValueCount = 1;
+		swapchainRenderPassInfo.pClearValues = &swapchainClearValue;
 
 		vkCmdBeginRenderPass(commandBuffer, &swapchainRenderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+
+		if (withScene)
+			scenePresenter->Draw(commandBuffer, *presentedScene, presentedSceneFilter);
 
 		// The glares go onto the finished frame ahead of the 2D drawing, as in GL,
 		// with the scene's depth still there to keep the first-person view on top.
@@ -3404,10 +3317,8 @@ namespace spades {
 			skyIndexBuffer.Set(nullptr, false);
 		}
 
-		void VulkanRenderer::CreateMultiplyColorPipeline() {
+		void VulkanRenderer::CreateMultiplyColorPipelineLayout() {
 			SPADES_MARK_FUNCTION();
-
-			VkDevice vkDevice = device->GetDevice();
 
 			const VkPushConstantRange pushConstantRange =
 			  PushConstantRange<MultiplyColorPushConstants>(VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -3417,9 +3328,16 @@ namespace spades {
 			layoutInfo.pushConstantRangeCount = 1;
 			layoutInfo.pPushConstantRanges = &pushConstantRange;
 
-			VkResult result = vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr, &multiplyColorPipelineLayout);
+			VkResult result = vkCreatePipelineLayout(device->GetDevice(), &layoutInfo, nullptr,
+			                                         &multiplyColorPipelineLayout);
 			if (result != VK_SUCCESS)
 				SPRaise("Failed to create MultiplyColor pipeline layout (error: %d)", result);
+		}
+
+		void VulkanRenderer::CreateMultiplyColorPipeline() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice vkDevice = device->GetDevice();
 
 			VulkanShaderModule vertModule(vkDevice, "Shaders/Vulkan/MultiplyColor.vert.spv");
 			VulkanShaderModule fragModule(vkDevice, "Shaders/Vulkan/MultiplyColor.frag.spv");
@@ -3496,8 +3414,8 @@ namespace spades {
 			// Sky uses the actual fog color, not the shadow-modified one.
 			// Linearize so it matches the convention used by BasicMap/BasicModel
 			// (their C++ also squares fogColor before pushing). The offscreen
-			// target is linear UNORM and the swapchain blit applies sRGB
-			// encoding on output, so we must write linear values here too.
+			// target is linear and presenting it applies sRGB
+			// encoding, so we must write linear values here too.
 			Vector3 skyFogColor = GetFogColor();
 			skyFogColor *= skyFogColor;
 			pushConstants.fogColor[0] = skyFogColor.x;

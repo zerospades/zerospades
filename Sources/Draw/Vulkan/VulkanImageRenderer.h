@@ -56,7 +56,8 @@ namespace spades {
 				// Circular clip in screen pixels. A radius <= 0 disables it.
 				float clipCircleCenter[2];
 				float clipCircleRadius;
-				float _pad;
+				// 1 when the swapchain stores sRGB, which takes linear light
+				float outputIsLinear;
 			};
 			static_assert(sizeof(PushConstants) <= kPortablePushConstantsSize,
 			              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
@@ -113,6 +114,7 @@ namespace spades {
 			// Clip state applied to batches opened from now on.
 			BatchClip currentClip;
 
+			void CreateLayouts();
 			void CreatePipeline();
 			/** Makes the per-swapchain-image pools, buffers and image lists for
 			 * the swapchain's current image count */
@@ -144,6 +146,9 @@ namespace spades {
 			/** Follows a recreated swapchain, whose image count may differ: called
 			 * with the device idle, and keeps what is queued for the frame */
 			void SwapchainRecreated();
+
+			/** The swapchain's format changed, and the pass drawn into with it. */
+			void SwapchainRenderPassChanged();
 			void SetImage(VulkanImage* img);
 
 			// 2D clipping. Circle and rect cannot be nested or combined, which
