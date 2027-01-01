@@ -29,22 +29,13 @@ namespace spades {
 			uint32_t* bitmap;
 
 			uint32_t MakeBitmapPixel(float dx, float dy, float h) {
-				float x = dx, y = dy, z = 0.04F;
-				float scale = 200.0F;
-				x *= scale;
-				y *= scale;
-				z *= scale;
-
 				// GL packs as [z,y,x,h] in memory and uploads BGRA→RGBA8 (swap),
 				// so the texture ends up R=x, G=y, B=z, A=h. Vulkan uploads bytes
 				// verbatim into R8G8B8A8_UNORM, so we need to pre-swap to
 				// [x,y,z,h] to land in the same channels.
-				uint32_t out;
-				out = static_cast<uint32_t>(ToFixedSigned8(x));
-				out |= static_cast<uint32_t>(ToFixedSigned8(y)) << 8;
-				out |= static_cast<uint32_t>(ToFixedSigned8(z)) << 16;
-				out |= static_cast<uint32_t>(ToFixedSigned8(h * -10.0F)) << 24;
-				return out;
+				const float scale = 200.0F;
+				return PackColor(ToFixedSigned8(dx * scale), ToFixedSigned8(dy * scale), 255,
+				                 ToFixedSigned8(h * -10.0F));
 			}
 
 			void MakeBitmapRow(float* h1, float* h2, float* h3, uint32_t* out) {
@@ -380,8 +371,19 @@ namespace spades {
 			}
 		};
 
+		// A colour of the map, linearized as GL does. GL packs [B,G,R,A] in memory
+		// and uploads BGRA→RGBA8 (driver swaps). Vulkan textureImage is
+		// R8G8B8A8_UNORM with no swizzle on copy, so the bytes are packed as
+		// [R,G,B,A] directly.
+		static uint32_t LinearizeColor(uint32_t v) {
+			const IntVector3 col = IntVectorFromColor(v);
+			const auto square = [](int c) { return (c * c + 128) >> 8; };
+			return PackColor(square(col.x), square(col.y), square(col.z));
+		}
+
 		VulkanWaterRenderer::VulkanWaterRenderer(VulkanRenderer& r, client::GameMap* map)
-	: renderer(r), device(r.GetDevice()), gameMap(map), waterProgram(nullptr),
+	: renderer(r), device(r.GetDevice()), waterQuality(r.GetSettings().r_water),
+	  gameMap(map), waterProgram(nullptr),
 	  descriptorPool(VK_NULL_HANDLE), waveStagingBufferSize(0) {
 			SPADES_MARK_FUNCTION();
 			SPLog("VulkanWaterRenderer created");
@@ -410,7 +412,7 @@ namespace spades {
 				std::vector<uint32_t> indices;
 
 				int meshSize = 16;
-				if ((int)renderer.GetSettings().r_water >= 2)
+				if (waterQuality >= 2)
 					meshSize = 128;
 				float meshSizeInv = 1.0F / (float)meshSize;
 				for (int y = -meshSize; y <= meshSize; y++) {
@@ -509,10 +511,11 @@ namespace spades {
 			waveTanksPlaceholder.clear();
 			waveStagingBufferPool.clear();
 
-			const size_t numLayers = ((int)renderer.GetSettings().r_water >= 2) ? 3 : 1;
+			const float maxAniso = renderer.GetSettings().r_maxAnisotropy;
+			const size_t numLayers = (waterQuality >= 2) ? 3 : 1;
 			for (size_t i = 0; i < numLayers; i++) {
 				IWaveTank* tank;
-				if ((int)renderer.GetSettings().r_water >= 3)
+				if (waterQuality >= 3)
 					tank = new FFTWaveTank<8>();
 				else
 					tank = new FFTWaveTank<7>();
@@ -530,7 +533,7 @@ namespace spades {
 					VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 				waveImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
-					VK_SAMPLER_ADDRESS_MODE_REPEAT, static_cast<float>(renderer.GetSettings().r_maxAnisotropy));
+					VK_SAMPLER_ADDRESS_MODE_REPEAT, maxAniso);
 			} else {
 				// Multiple layers - use 2D array texture with mipmaps
 				waveImageArray = Handle<VulkanImage>::New(device, size, size,
@@ -539,7 +542,7 @@ namespace spades {
 					VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 				waveImageArray->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
-					VK_SAMPLER_ADDRESS_MODE_REPEAT, static_cast<float>(renderer.GetSettings().r_maxAnisotropy));
+					VK_SAMPLER_ADDRESS_MODE_REPEAT, maxAniso);
 			}
 
 			// Staging for the wave uploads: a buffer per layer for each frame in
@@ -557,9 +560,10 @@ namespace spades {
 		void VulkanWaterRenderer::PreloadShaders(VulkanRenderer& r) {
 			SPADES_MARK_FUNCTION();
 		SPLog("Preloading Vulkan water shaders");
-		if ((int)r.GetSettings().r_water >= 3)
+		const int waterLevel = r.GetSettings().r_water;
+		if (waterLevel >= 3)
 			r.RegisterProgram("Shaders/Vulkan/Water3.vk.program");
-		else if ((int)r.GetSettings().r_water >= 2)
+		else if (waterLevel >= 2)
 			r.RegisterProgram("Shaders/Vulkan/Water2.vk.program");
 		else
 			r.RegisterProgram("Shaders/Vulkan/Water.vk.program");
@@ -622,7 +626,7 @@ namespace spades {
 			std::vector<uint32_t> indices;
 
 			int meshSize = 16;
-			if ((int)renderer.GetSettings().r_water >= 2)
+			if (waterQuality >= 2)
 				meshSize = 128;
 			float meshSizeInv = 1.0F / (float)meshSize;
 			for (int y = -meshSize; y <= meshSize; y++) {
@@ -672,9 +676,9 @@ namespace spades {
 
 		// Select program variant based on water quality setting (matches GL renderer)
 		std::string name;
-		if ((int)renderer.GetSettings().r_water >= 3)
+		if (waterQuality >= 3)
 			name = "Shaders/Vulkan/Water3.vk.program";
-		else if ((int)renderer.GetSettings().r_water >= 2)
+		else if (waterQuality >= 2)
 			name = "Shaders/Vulkan/Water2.vk.program";
 		else
 			name = "Shaders/Vulkan/Water.vk.program";
@@ -821,7 +825,7 @@ namespace spades {
 
 		// Binding 6: mirrorTexture (for reflections) - dynamic, only for r_water >= 2
 		// Binding 7: mirrorDepthTexture (for depth-aware reflections) - dynamic, only for r_water >= 3
-		if ((int)renderer.GetSettings().r_water >= 2) {
+		if (waterQuality >= 2) {
 			Handle<VulkanImage> mirrorColorImage = fbManager->GetWaterMirrorColorImage();
 			if (mirrorColorImage) {
 				imageInfos.push_back({});
@@ -842,7 +846,7 @@ namespace spades {
 				SPLog("WARNING: mirrorColorImage is null, skipping binding 6");
 			}
 
-			if ((int)renderer.GetSettings().r_water >= 3) {
+			if (waterQuality >= 3) {
 				Handle<VulkanImage> mirrorDepthImage = fbManager->GetWaterMirrorDepthImage();
 				if (mirrorDepthImage) {
 					imageInfos.push_back({});
@@ -1056,17 +1060,7 @@ namespace spades {
 						y++;
 					}
 
-					// Linearize color as GL does. GL packs [B,G,R,A] in memory
-					// and uploads BGRA→RGBA8 (driver swaps). Vulkan textureImage
-					// is R8G8B8A8_UNORM with no swizzle on copy, so we pack the
-					// bytes as [R,G,B,A] directly.
-					int r = (uint8_t)(col);
-					int g = (uint8_t)(col >> 8);
-					int b = (uint8_t)(col >> 16);
-					r = (r * r + 128) >> 8;
-					g = (g * g + 128) >> 8;
-					b = (b * b + 128) >> 8;
-					uint32_t lin = r | (g << 8) | (b << 16);
+					uint32_t lin = LinearizeColor(col);
 
 					if (*pixels != lin)
 						modified = true;
@@ -1117,13 +1111,7 @@ namespace spades {
 					for (int j = 0; j < 32; j++) {
 						if (x + j >= w) continue;
 						uint32_t col = gameMap->GetColor(x + j, y, 63);
-						int r = (uint8_t)(col);
-						int g = (uint8_t)(col >> 8);
-						int b = (uint8_t)(col >> 16);
-						r = (r * r + 128) >> 8;
-						g = (g * g + 128) >> 8;
-						b = (b * b + 128) >> 8;
-						uint32_t lin = r | (g << 8) | (b << 16);
+						uint32_t lin = LinearizeColor(col);
 
 						if (pixels[j] != lin) modified = true;
 						pixels[j] = lin;
@@ -1168,7 +1156,7 @@ namespace spades {
 		// Water3: 6 samplers (screen, depth, main, waveArray, mirror, mirrorDepth)
 		// Water2: 5 samplers (screen, depth, main, waveArray, mirror)
 		// Water:  4 samplers (screen, depth, main, wave)
-		uint32_t samplersPerFrame = ((int)renderer.GetSettings().r_water >= 3) ? 6 : (((int)renderer.GetSettings().r_water >= 2) ? 5 : 4);
+		uint32_t samplersPerFrame = (waterQuality >= 3) ? 6 : ((waterQuality >= 2) ? 5 : 4);
 		std::vector<VkDescriptorPoolSize> poolSizes(2);
 		poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		poolSizes[0].descriptorCount = samplersPerFrame * frameCount;

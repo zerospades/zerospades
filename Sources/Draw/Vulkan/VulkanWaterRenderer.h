@@ -44,6 +44,10 @@ namespace spades {
 		private:
 			VulkanRenderer& renderer;
 			Handle<gui::SDLVulkanDevice> device;
+
+			/** `r_water` as it was when the shader, textures and mesh were made. */
+			const int waterQuality;
+
 			client::GameMap* gameMap;
 
 			// Shader program and pipeline

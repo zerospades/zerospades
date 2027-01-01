@@ -31,18 +31,9 @@ namespace spades {
 	namespace draw {
 
 		static uint32_t BuildPixel(int distance, uint32_t color, bool side) {
-			int r = (uint8_t)(color);
-			int g = (uint8_t)(color >> 8);
-			int b = (uint8_t)(color >> 16);
-
-			r >>= 2;
-			g >>= 2;
-			b >>= 2;
-
-			int ex1 = side ? 1 : 0, ex2 = 0, ex3 = 0;
-
-			return r + (g << 8) + (b << 16) + (distance << 24) +
-			       (ex1 << 7) + (ex2 << 15) + (ex3 << 23);
+			const IntVector3 col = IntVectorFromColor(color);
+			// color is stored with 6 bits per channel; bit 7 of red flags a side face
+			return PackColor((col.x >> 2) | (side ? 0x80 : 0), col.y >> 2, col.z >> 2, distance);
 		}
 
 		VulkanMapShadowRenderer::VulkanMapShadowRenderer(VulkanRenderer& renderer,
@@ -235,9 +226,7 @@ namespace spades {
 			// fragment shader sees (R, G) = (min, max) / 255. Match that:
 			// for an R8G8B8A8_UNORM upload, write byte-0 = min, byte-1 = max,
 			// then sample as (.r, .g) = (min, max).
-			uint32_t packed = ((uint32_t)minDepth & 0xff) |
-			                  (((uint32_t)maxDepth & 0xff) << 8);
-			coarseBitmap[cx + cy * cw] = packed;
+			coarseBitmap[cx + cy * cw] = PackColor(minDepth & 0xff, maxDepth & 0xff, 0);
 		}
 
 		void VulkanMapShadowRenderer::Update(VkCommandBuffer commandBuffer, std::size_t frameSlot) {
