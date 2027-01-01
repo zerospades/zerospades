@@ -59,6 +59,7 @@ namespace spades {
 			void SetPlayTag(int tag) override;
 			void StopTagged(int tag) override;
 			int SetPlayEmitter(int emitter) override;
+			void SetEmitterPosition(int emitter, const Vector3& position) override;
 
 			void Respatialize(const Vector3& eye, const Vector3& front, const Vector3& up) override;
 		};

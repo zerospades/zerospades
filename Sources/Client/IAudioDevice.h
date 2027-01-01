@@ -78,6 +78,15 @@ namespace spades {
 				return 0;
 			}
 
+			/**
+			 * Says where `emitter` is now. The world sounds it played close to itself
+			 * move along with it. Call it every frame for an emitter that moves.
+			 */
+			virtual void SetEmitterPosition(int emitter, const Vector3& position) {
+				(void)emitter;
+				(void)position;
+			}
+
 			virtual void Respatialize(const Vector3& eye, const Vector3& front,
 			                          const Vector3& up) = 0;
 		};

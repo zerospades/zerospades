@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include <Client/IAudioChunk.h>
@@ -120,6 +121,11 @@ namespace spades {
 			 * world's.
 			 */
 			void LeaveWorld();
+			/**
+			 * Says where `emitter` is now: the world voices it started close to itself
+			 * move along with it.
+			 */
+			void MoveEmitter(int emitter, const Vector3& position);
 			/** Forgets what was tested against the previous map. */
 			void ResetObstruction();
 			/** Once per frame. */
@@ -137,6 +143,9 @@ namespace spades {
 				float duration = 0.0F;
 				/** Removed by the next `Reap`. */
 				bool dead = false;
+				/** It follows its emitter, at `emitterOffset` from it. */
+				bool attached = false;
+				Vector3 emitterOffset;
 				int source = -1;
 				/** Multiplies the volume, for fades. */
 				float gainScale = 1.0F;
@@ -188,6 +197,8 @@ namespace spades {
 			/** In start order. */
 			std::vector<Voice> voices;
 			std::vector<int> freeSources;
+			/** Where each emitter was last said to be. */
+			std::unordered_map<int, Vector3> emitters;
 			std::size_t budget;
 			Vector3 listener = MakeVector3(0, 0, 0);
 			/** Obstruction rays left for the current frame. */

@@ -1003,6 +1003,12 @@ namespace spades {
 
 			// Update sounds
 			try {
+				// The sounds of a player move along with them.
+				for (std::size_t i = 0; world && i < world->GetNumPlayerSlots(); i++) {
+					stmp::optional<Player&> p = world->GetPlayer((unsigned int)i);
+					if (p && p->IsAlive())
+						audioDevice->SetEmitterPosition(AudioEmitterOf(*p), p->GetEye());
+				}
 				audioDevice->Respatialize(sceneDef.viewOrigin,
 					sceneDef.viewAxis[2], sceneDef.viewAxis[1]);
 			} catch (const std::exception& ex) {

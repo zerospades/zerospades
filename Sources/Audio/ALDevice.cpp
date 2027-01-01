@@ -936,6 +936,10 @@ namespace spades {
 
 		int ALDevice::SetPlayEmitter(int emitter) { return std::exchange(d->playEmitter, emitter); }
 
+		void ALDevice::SetEmitterPosition(int emitter, const Vector3& position) {
+			d->voices->MoveEmitter(emitter, position);
+		}
+
 		void ALDevice::StopTagged(int tag) {
 			SPADES_MARK_FUNCTION();
 

@@ -71,6 +71,9 @@ namespace spades {
 			constexpr float kEventSeconds = 0.03F;
 			// The same sound starting this close to a recent one plays as one voice.
 			constexpr float kMergeDistance = 3.0F;
+			// A sound played this close to its emitter follows it: the shot of a player
+			// does, what their bullet hits does not.
+			constexpr float kAttachDistance = 4.0F;
 
 			// --- Obstruction
 
@@ -274,8 +277,11 @@ namespace spades {
 					continue;
 				float power = o.param.volume * o.param.volume;
 				float added = v.param.volume * v.param.volume;
-				if (power + added > 0.0F)
-					o.origin += (v.origin - o.origin) * (added / (power + added));
+				if (power + added > 0.0F) {
+					Vector3 shift = (v.origin - o.origin) * (added / (power + added));
+					o.origin += shift;
+					o.emitterOffset += shift;
+				}
 				o.param.volume = std::sqrt(power + added);
 				if (o.source >= 0) {
 					output.SetSourceOrigin(o.source, o.origin);
@@ -545,6 +551,11 @@ namespace spades {
 			v.start = now;
 			v.duration = v.envelope->GetDuration() / std::max(v.param.pitch, 0.01F);
 			v.score = Score(v, now);
+			auto emitter = emitters.find(v.emitter);
+			if (v.kind == VoiceKind::World && emitter != emitters.end()) {
+				v.emitterOffset = v.origin - emitter->second;
+				v.attached = v.emitterOffset.GetLength() <= kAttachDistance;
+			}
 
 			stats.submitted++;
 			if (v.score < kCullScore) {
@@ -578,7 +589,24 @@ namespace spades {
 			}
 		}
 
+		void VoiceManager::MoveEmitter(int emitter, const Vector3& position) {
+			if (emitter == 0)
+				return;
+			auto it = emitters.find(emitter);
+			if (it != emitters.end() && it->second == position)
+				return;
+			emitters[emitter] = position;
+			for (Voice& v : voices) {
+				if (v.dead || !v.attached || v.emitter != emitter)
+					continue;
+				v.origin = position + v.emitterOffset;
+				if (v.source >= 0)
+					output.SetSourceOrigin(v.source, v.origin);
+			}
+		}
+
 		void VoiceManager::LeaveWorld() {
+			emitters.clear();
 			for (Voice& v : voices) {
 				if (v.fadingOut || v.source < 0)
 					Release(v);
