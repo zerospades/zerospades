@@ -1741,10 +1741,14 @@ namespace spades {
 			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrameSlot]);
 			if (result != VK_SUCCESS) {
 				// Nothing will signal the fence or the semaphore the present would
-				// wait on: the frame is dropped.
+				// wait on: the frame is dropped. Its scene went ahead on its own,
+				// and the fence given back says the slot is done with, so it is
+				// waited for here.
+				if (withScene)
+					vkQueueWaitIdle(device->GetGraphicsQueue());
 				RestoreFrameFence();
 				sceneUsedInThisFrame = false;
-				presentBlitSource = Handle<VulkanImage>();
+				presentedScene = Handle<VulkanImage>();
 				HandleSubmitResult(result, withScene ? "present" : "2D");
 				return false;
 			}
