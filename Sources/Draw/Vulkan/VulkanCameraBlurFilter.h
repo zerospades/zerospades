@@ -65,19 +65,12 @@ namespace spades {
 			VkDescriptorSet BindTextures(int frameSlot, VkImageView color, VkImageView depth,
 			                             VkSampler depthSampler);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanCameraBlurFilter(VulkanRenderer& renderer);
 			~VulkanCameraBlurFilter();
 
 			bool Apply(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output,
 			           float intensity, float radialBlur);
-
-			void Filter(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output) override {
-				Apply(cmd, input, output, 0.2f, 0.0f);
-			}
 		};
 
 	} // namespace draw

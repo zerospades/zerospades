@@ -123,19 +123,9 @@ namespace spades {
 			                    VkPipeline pipeline, VkPipelineLayout layout,
 			                    VkDescriptorSet ds);
 
-			// Pure-virtual stubs — this filter manages its own pipelines.
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanAutoExposureFilter(VulkanRenderer& renderer);
 			~VulkanAutoExposureFilter();
-
-			// VulkanPostProcessFilter interface (unused externally; use the dt overload).
-			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override {
-				Filter(cmd, input, output, 0.016f);
-			}
 
 			// Main entry point called by the post-process chain.
 			void Filter(VkCommandBuffer cmd,

@@ -32,26 +32,18 @@ namespace spades {
 		class VulkanRenderer;
 		class VulkanImage;
 
-		// Base class for post-processing filters
+		// What the post-processing filters share: the device, and a pipeline and a
+		// render pass destroyed with the filter. Each filter has its own entry point.
 		class VulkanPostProcessFilter {
 		protected:
 			VulkanRenderer& renderer;
 			Handle<gui::SDLVulkanDevice> device;
 
 			VkPipeline pipeline;
-			VkPipelineLayout pipelineLayout;
-			VkDescriptorSetLayout descriptorSetLayout;
 			VkRenderPass renderPass;
 
-			virtual void CreatePipeline() = 0;
-			virtual void CreateRenderPass() = 0;
-			void DestroyResources();
-
-		public:
 			VulkanPostProcessFilter(VulkanRenderer&);
-			virtual ~VulkanPostProcessFilter();
-
-			virtual void Filter(VkCommandBuffer commandBuffer, VulkanImage* input, VulkanImage* output) = 0;
+			~VulkanPostProcessFilter();
 		};
 	}
 }

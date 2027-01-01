@@ -149,7 +149,6 @@ namespace spades {
 			// coords by these to get the 3D texture coordinate.
 			int GetWidth() const { return w; }
 			int GetHeight() const { return h; }
-			int GetDepthPlusOne() const { return d + 1; }
 		};
 	} // namespace draw
 } // namespace spades

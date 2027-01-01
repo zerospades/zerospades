@@ -85,9 +85,6 @@ namespace spades {
 			VkShaderModule LoadSPIRV(const char* path);
 			void PrepareHistory(VkCommandBuffer cmd, uint32_t width, uint32_t height);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanTemporalAAFilter(VulkanRenderer& renderer);
 			~VulkanTemporalAAFilter();
@@ -96,7 +93,7 @@ namespace spades {
 			 * (`TemporalAAJitter::Next`) */
 			Vector2 NextJitter(int width, int height) { return jitter.Next(width, height); }
 
-			void Filter(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output) override;
+			void Filter(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

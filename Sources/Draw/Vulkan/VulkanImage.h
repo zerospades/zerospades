@@ -95,10 +95,7 @@ namespace spades {
 			uint32_t GetHeight() const { return height; }
 			VkFormat GetFormat() const { return format; }
 			VkSampleCountFlagBits GetSampleCount() const { return samples; }
-			VkImageLayout GetCurrentLayout() const { return currentLayout; }
 			Handle<gui::SDLVulkanDevice> GetDevice() const { return device; }
-			uint32_t GetArrayLayers() const { return arrayLayers; }
-			uint32_t GetMipLevels() const { return mipLevels; }
 
 			// Transition image layout
 			void TransitionLayout(VkCommandBuffer commandBuffer, VkImageLayout newLayout,

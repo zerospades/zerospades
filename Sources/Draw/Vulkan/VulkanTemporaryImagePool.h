@@ -75,10 +75,6 @@ namespace spades {
 			Handle<gui::SDLVulkanDevice> device;
 			std::unordered_map<ImageSpec, std::vector<PooledImage>, ImageSpecHash> pools;
 
-			size_t totalAllocations;
-			size_t totalReuses;
-			size_t currentInUse;
-
 			// Bumped by ReleaseAll(), which runs once per frame. Used to keep
 			// an image from being reused before its frame has been retired.
 			std::uint64_t frameCounter = 0;
@@ -113,14 +109,6 @@ namespace spades {
 			 * Call this when the renderer is shutting down or recreating the swapchain.
 			 */
 			void Clear();
-
-			/**
-			 * Get statistics about pool usage.
-			 */
-			size_t GetTotalAllocations() const { return totalAllocations; }
-			size_t GetTotalReuses() const { return totalReuses; }
-			size_t GetCurrentInUse() const { return currentInUse; }
-			size_t GetPooledImageCount() const;
 		};
 
 	} // namespace draw

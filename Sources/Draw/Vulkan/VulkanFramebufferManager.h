@@ -64,7 +64,6 @@ namespace spades {
 				Handle<VulkanImage> GetDepthImage();
 				int GetWidth();
 				int GetHeight();
-				VkFormat GetColorFormat();
 
 				VulkanFramebufferManager *GetManager() { return manager; }
 			};
@@ -271,8 +270,6 @@ namespace spades {
 			void ResolveMirrorColor(VkCommandBuffer commandBuffer, VkImageLayout currentColorLayout);
 
 			void CopySceneForWaterSampling(VkCommandBuffer commandBuffer);
-			Handle<VulkanImage> GetScreenCopyColorImage() { return screenCopyColorImage; }
-			Handle<VulkanImage> GetScreenCopyDepthImage() { return screenCopyDepthImage; }
 
 			// Single-sample images the water shader samples. These hide MSAA: at 1x
 			// they are the original copy targets; under MSAA they are the resolved
@@ -290,11 +287,7 @@ namespace spades {
 			Handle<VulkanImage> GetWaterMirrorDepthImage() {
 				return GetMirrorResolvedDepthImage();
 			}
-			Handle<VulkanImage> GetMirrorColorResolveImage() { return mirrorColorResolveImage; }
 			Handle<VulkanImage> GetMirrorDepthResolveImage() { return mirrorDepthResolveImage; }
 		};
-
-		// Shorter name
-		typedef VulkanFramebufferManager::BufferHandle VulkanColorBuffer;
 	} // namespace draw
 } // namespace spades

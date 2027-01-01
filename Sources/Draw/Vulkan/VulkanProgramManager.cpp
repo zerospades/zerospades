@@ -141,10 +141,6 @@ namespace spades {
 				type = VulkanShader::VertexShader;
 			} else if (name.find(".frag.spv") != std::string::npos || name.find(".vk.fs") != std::string::npos) {
 				type = VulkanShader::FragmentShader;
-			} else if (name.find(".geom.spv") != std::string::npos || name.find(".vk.gs") != std::string::npos) {
-				type = VulkanShader::GeometryShader;
-			} else if (name.find(".comp.spv") != std::string::npos || name.find(".vk.cs") != std::string::npos) {
-				type = VulkanShader::ComputeShader;
 			} else {
 				SPRaise("Unknown shader type for '%s'", name.c_str());
 			}

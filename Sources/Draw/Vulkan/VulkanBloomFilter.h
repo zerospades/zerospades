@@ -105,15 +105,12 @@ namespace spades {
 			                    VkPipeline pipeline, VkPipelineLayout layout,
 			                    VkDescriptorSet ds);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanBloomFilter(VulkanRenderer& renderer);
 			~VulkanBloomFilter();
 
 			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			            VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

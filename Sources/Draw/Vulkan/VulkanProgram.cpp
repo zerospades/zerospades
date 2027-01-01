@@ -73,9 +73,6 @@ namespace spades {
 				case VulkanShader::FragmentShader:
 					fragmentShader = shader;
 					break;
-				case VulkanShader::GeometryShader:
-					geometryShader = shader;
-					break;
 				default:
 					SPRaise("Unsupported shader type for program '%s'", name.c_str());
 			}
@@ -91,7 +88,6 @@ namespace spades {
 			std::vector<Handle<VulkanShader>> shadersToReflect;
 			if (vertexShader) shadersToReflect.push_back(vertexShader);
 			if (fragmentShader) shadersToReflect.push_back(fragmentShader);
-			if (geometryShader) shadersToReflect.push_back(geometryShader);
 
 			for (const auto& shader : shadersToReflect) {
 				const std::vector<uint32_t>& spirv = shader->GetSPIRV();
@@ -102,12 +98,9 @@ namespace spades {
 				spirv_cross::Compiler compiler(spirv);
 				spirv_cross::ShaderResources resources = compiler.get_shader_resources();
 
-				VkShaderStageFlags stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-				if (shader->GetType() == VulkanShader::FragmentShader) {
-					stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-				} else if (shader->GetType() == VulkanShader::GeometryShader) {
-					stageFlags = VK_SHADER_STAGE_GEOMETRY_BIT;
-				}
+				const VkShaderStageFlags stageFlags =
+				  shader->GetType() == VulkanShader::FragmentShader ? VK_SHADER_STAGE_FRAGMENT_BIT
+				                                                    : VK_SHADER_STAGE_VERTEX_BIT;
 
 				// Reflect uniform buffers
 				for (const auto& ubo : resources.uniform_buffers) {
@@ -359,15 +352,6 @@ namespace spades {
 			fragStageInfo.pName = "main";
 			shaderStages.push_back(fragStageInfo);
 
-			if (geometryShader) {
-				VkPipelineShaderStageCreateInfo geomStageInfo{};
-				geomStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-				geomStageInfo.stage = VK_SHADER_STAGE_GEOMETRY_BIT;
-				geomStageInfo.module = geometryShader->GetShaderModule();
-				geomStageInfo.pName = "main";
-				shaderStages.push_back(geomStageInfo);
-			}
-
 			// Reflect shader resources
 			ReflectShaderResources();
 
@@ -379,14 +363,6 @@ namespace spades {
 
 			linked = true;
 			SPLog("Linked Vulkan program: %s", name.c_str());
-		}
-
-		const VulkanUniformBlock* VulkanProgram::GetUniformBlock(const std::string& blockName) const {
-			auto it = uniformBlocks.find(blockName);
-			if (it != uniformBlocks.end()) {
-				return &it->second;
-			}
-			return nullptr;
 		}
 
 	} // namespace draw

@@ -425,45 +425,6 @@ namespace spades {
 			}
 		}
 
-		uint32_t VulkanRenderer::FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) {
-			VkPhysicalDeviceMemoryProperties memProperties;
-			vkGetPhysicalDeviceMemoryProperties(device->GetPhysicalDevice(), &memProperties);
-
-			for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-				if ((typeFilter & (1 << i)) &&
-				    (memProperties.memoryTypes[i].propertyFlags & properties) == properties) {
-					return i;
-				}
-			}
-
-			SPRaise("Failed to find suitable memory type");
-		}
-
-		uint32_t VulkanRenderer::FindMemoryTypeWithFallback(uint32_t typeFilter,
-		                                                   VkMemoryPropertyFlags preferred,
-		                                                   VkMemoryPropertyFlags fallback) {
-			VkPhysicalDeviceMemoryProperties memProperties;
-			vkGetPhysicalDeviceMemoryProperties(device->GetPhysicalDevice(), &memProperties);
-
-			// Try preferred first
-			for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-				if ((typeFilter & (1 << i)) &&
-				    (memProperties.memoryTypes[i].propertyFlags & preferred) == preferred) {
-					return i;
-				}
-			}
-
-			// Fall back to less strict requirements
-			for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-				if ((typeFilter & (1 << i)) &&
-				    (memProperties.memoryTypes[i].propertyFlags & fallback) == fallback) {
-					return i;
-				}
-			}
-
-			SPRaise("Failed to find suitable memory type");
-		}
-
 		void VulkanRenderer::CreateFramebuffers() {
 			SPADES_MARK_FUNCTION();
 
@@ -790,12 +751,6 @@ namespace spades {
 		if (!programManager)
 			return nullptr;
 		return programManager->RegisterProgram(name);
-	}
-
-	VulkanShader* VulkanRenderer::RegisterShader(const std::string& name) {
-		if (!programManager)
-			return nullptr;
-		return programManager->RegisterShader(name);
 	}
 
 		Handle<client::IImage> VulkanRenderer::RegisterImage(const char* filename) {
@@ -2315,44 +2270,6 @@ namespace spades {
 			deferredDeletions.erase(kept, deferredDeletions.end());
 		}
 
-		void VulkanRenderer::FlushPendingUploads() {
-			if (pendingUploads.empty())
-				return;
-
-			// Collect all command buffers
-			std::vector<VkCommandBuffer> cmdBufs;
-			cmdBufs.reserve(pendingUploads.size());
-			for (auto& u : pendingUploads)
-				cmdBufs.push_back(u.commandBuffer);
-
-			// Submit all uploads in a single batch
-			VkSubmitInfo submitInfo{};
-			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-			submitInfo.commandBufferCount = (uint32_t)cmdBufs.size();
-			submitInfo.pCommandBuffers = cmdBufs.data();
-
-			VkFenceCreateInfo fenceInfo{};
-			fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-			VkFence fence;
-			vkCreateFence(device->GetDevice(), &fenceInfo, nullptr, &fence);
-
-			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS)
-				SPRaise("Failed to submit a one-time command buffer");
-			vkWaitForFences(device->GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
-			vkDestroyFence(device->GetDevice(), fence, nullptr);
-
-			vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(),
-			                     (uint32_t)cmdBufs.size(), cmdBufs.data());
-
-			// Queue staging buffers for deferred deletion (GPU is done, but keep
-			// them alive for MAX_FRAMES_IN_FLIGHT frames to be safe with
-			// descriptor sets that may still reference layout metadata).
-			for (auto& u : pendingUploads)
-				QueueBufferForDeletion(u.stagingBuffer);
-
-			pendingUploads.clear();
-		}
-
 				VkRenderPass VulkanRenderer::GetOffscreenRenderPass() const {
 		return framebufferManager ? framebufferManager->GetRenderPass() : renderPass;
 	}
@@ -2377,9 +2294,6 @@ namespace spades {
 
 		void VulkanRenderer::RecordCommandBuffer(uint32_t imageIndex) {
 			SPADES_MARK_FUNCTION();
-
-			// Flush any pending texture uploads before recording render commands
-			FlushPendingUploads();
 
 			// Process deferred deletions at the start of each frame
 			ProcessDeferredDeletions();
@@ -3391,9 +3305,6 @@ namespace spades {
 
 	void VulkanRenderer::RecordPresentCommandBuffer(uint32_t imageIndex, VkBuffer readback) {
 		SPADES_MARK_FUNCTION();
-
-		// The images the 2D layer made since the scene was recorded
-		FlushPendingUploads();
 
 		VkCommandBuffer commandBuffer = presentCommandBuffers[imageIndex];
 

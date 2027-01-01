@@ -36,9 +36,7 @@ namespace spades {
 		public:
 			enum Type {
 				VertexShader,
-				FragmentShader,
-				GeometryShader,
-				ComputeShader
+				FragmentShader
 			};
 
 		private:
@@ -63,9 +61,6 @@ namespace spades {
 			const std::string& GetName() const { return name; }
 			bool IsCompiled() const { return compiled; }
 			const std::vector<uint32_t>& GetSPIRV() const { return spirvCode; }
-
-			// Get Vulkan shader stage flag
-			VkShaderStageFlagBits GetVkStage() const;
 		};
 
 	} // namespace draw

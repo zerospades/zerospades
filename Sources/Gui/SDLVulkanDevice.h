@@ -68,8 +68,6 @@ namespace spades {
 			// Synchronization primitives
 			std::vector<VkSemaphore> imageAvailableSemaphores;
 			std::vector<VkSemaphore> renderFinishedSemaphores;
-			std::vector<VkFence> inFlightFences;
-			std::vector<VkFence> imagesInFlight;
 			uint32_t currentFrame;
 
 			// VMA allocator
@@ -77,15 +75,8 @@ namespace spades {
 			bool dedicatedAllocEnabled;
 			bool bindMemory2Enabled;
 
-			// Optional Vulkan device features. Each is true only if the physical
-			// device reports support AND we requested it in CreateLogicalDevice.
-			bool samplerAnisotropySupported{false};
 			/** The highest anisotropy a sampler may ask for: 1 without the feature */
 			float maxSamplerAnisotropy{1.0F};
-			bool sampleRateShadingSupported{false};
-			bool fillModeNonSolidSupported{false};
-			bool wideLinesSupported{false};
-			bool geometryShaderSupported{false};
 
 			// MSAA sample counts. `maxUsableSampleCount` is the highest count the
 			// device supports for both colour and depth framebuffer attachments;
@@ -154,8 +145,6 @@ namespace spades {
 			VkPhysicalDevice GetPhysicalDevice() const { return physicalDevice; }
 			VmaAllocator GetAllocator() const { return allocator; }
 			VkQueue GetGraphicsQueue() const { return graphicsQueue; }
-			VkQueue GetPresentQueue() const { return presentQueue; }
-			VkSwapchainKHR GetSwapchain() const { return swapchain; }
 			VkFormat GetSwapchainImageFormat() const { return swapchainImageFormat; }
 			VkExtent2D GetSwapchainExtent() const { return swapchainExtent; }
 			/** Whether the swapchain's images can be copied from (screenshots) */
@@ -164,12 +153,10 @@ namespace spades {
 			const std::vector<VkImageView>& GetSwapchainImageViews() const { return swapchainImageViews; }
 			VkImage GetSwapchainImage(uint32_t index) const { return swapchainImages[index]; }
 			VkCommandPool GetCommandPool() const { return commandPool; }
-			uint32_t GetGraphicsQueueFamily() const { return graphicsQueueFamily; }
 
 			// Frame management
 			uint32_t AcquireNextImage(VkSemaphore* outImageAvailableSemaphore, VkSemaphore* outRenderFinishedSemaphore);
 			void PresentImage(uint32_t imageIndex, VkSemaphore* waitSemaphores, uint32_t waitSemaphoreCount);
-			void WaitForFences();
 
 			// Frame index (cycles 0..draw::MaxFramesInFlight-1)
 			uint32_t GetCurrentFrame() const { return currentFrame; }
@@ -196,17 +183,9 @@ namespace spades {
 			// (framebuffers, depth image) need to be rebuilt.
 			uint32_t GetSwapchainGeneration() const { return swapchainGeneration; }
 
-			// Optional Vulkan feature availability. Renderers must consult these
-			// before relying on a feature so they can degrade gracefully on
-			// implementations that lack it (notably MoltenVK on macOS).
-			bool HasSamplerAnisotropy() const { return samplerAnisotropySupported; }
 			/** The highest anisotropy a sampler may ask for, 1 where the device has
 			 * no anisotropic filtering */
 			float GetMaxSamplerAnisotropy() const { return maxSamplerAnisotropy; }
-			bool HasSampleRateShading() const { return sampleRateShadingSupported; }
-			bool HasFillModeNonSolid() const { return fillModeNonSolidSupported; }
-			bool HasWideLines() const { return wideLinesSupported; }
-			bool HasGeometryShader() const { return geometryShaderSupported; }
 
 			// MSAA sample count selected for the offscreen scene attachments
 			// (VK_SAMPLE_COUNT_1_BIT when MSAA is off). Scene render passes,
@@ -214,7 +193,6 @@ namespace spades {
 			// this value. The highest count the hardware can actually use is
 			// exposed separately for diagnostics.
 			VkSampleCountFlagBits GetSampleCount() const { return sampleCount; }
-			VkSampleCountFlagBits GetMaxUsableSampleCount() const { return maxUsableSampleCount; }
 		};
 
 	} // namespace gui

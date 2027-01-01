@@ -105,15 +105,12 @@ namespace spades {
 			                    const float drawRange[4],
 			                    const float color[3]);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanLensFlareFilter(VulkanRenderer& renderer);
 			~VulkanLensFlareFilter();
 
 			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			            VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

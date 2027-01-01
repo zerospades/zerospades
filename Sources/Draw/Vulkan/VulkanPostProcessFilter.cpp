@@ -28,27 +28,13 @@ namespace spades {
 			: renderer(r),
 			  device(r.GetDevice()),
 			  pipeline(VK_NULL_HANDLE),
-			  pipelineLayout(VK_NULL_HANDLE),
-			  descriptorSetLayout(VK_NULL_HANDLE),
 			  renderPass(VK_NULL_HANDLE) {
 		}
 
 		VulkanPostProcessFilter::~VulkanPostProcessFilter() {
-			DestroyResources();
-		}
-
-		void VulkanPostProcessFilter::DestroyResources() {
 			if (pipeline != VK_NULL_HANDLE) {
 				vkDestroyPipeline(device->GetDevice(), pipeline, nullptr);
 				pipeline = VK_NULL_HANDLE;
-			}
-			if (pipelineLayout != VK_NULL_HANDLE) {
-				vkDestroyPipelineLayout(device->GetDevice(), pipelineLayout, nullptr);
-				pipelineLayout = VK_NULL_HANDLE;
-			}
-			if (descriptorSetLayout != VK_NULL_HANDLE) {
-				vkDestroyDescriptorSetLayout(device->GetDevice(), descriptorSetLayout, nullptr);
-				descriptorSetLayout = VK_NULL_HANDLE;
 			}
 			if (renderPass != VK_NULL_HANDLE) {
 				vkDestroyRenderPass(device->GetDevice(), renderPass, nullptr);

@@ -27,10 +27,7 @@ namespace spades {
 	namespace draw {
 
 		VulkanTemporaryImagePool::VulkanTemporaryImagePool(Handle<gui::SDLVulkanDevice> dev)
-			: device(std::move(dev)),
-			  totalAllocations(0),
-			  totalReuses(0),
-			  currentInUse(0) {
+			: device(std::move(dev)) {
 			SPADES_MARK_FUNCTION();
 		}
 
@@ -67,8 +64,6 @@ namespace spades {
 
 					pooled.lastAcquiredFrame = frameCounter;
 					pooled.inUse = true;
-					currentInUse++;
-					totalReuses++;
 					return pooled.image;
 				}
 			}
@@ -94,8 +89,6 @@ namespace spades {
 			pooled.lastAcquiredFrame = frameCounter;
 
 			pools[spec].push_back(pooled);
-			totalAllocations++;
-			currentInUse++;
 
 			return newImage;
 		}
@@ -112,7 +105,6 @@ namespace spades {
 				for (auto& pooled : it->second) {
 					if (pooled.image.GetPointerOrNull() == image && pooled.inUse) {
 						pooled.inUse = false;
-						currentInUse--;
 						return;
 					}
 				}
@@ -129,7 +121,6 @@ namespace spades {
 					pooled.inUse = false;
 				}
 			}
-			currentInUse = 0;
 		}
 
 		void VulkanTemporaryImagePool::Clear() {
@@ -137,15 +128,6 @@ namespace spades {
 
 			vkDeviceWaitIdle(device->GetDevice());
 			pools.clear();
-			currentInUse = 0;
-		}
-
-		size_t VulkanTemporaryImagePool::GetPooledImageCount() const {
-			size_t count = 0;
-			for (const auto& pair : pools) {
-				count += pair.second.size();
-			}
-			return count;
 		}
 
 	} // namespace draw

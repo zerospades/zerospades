@@ -62,15 +62,12 @@ namespace spades {
 			VkFramebuffer MakeFramebuffer(VulkanImage* image, int frameSlot);
 			VkDescriptorSet BindTexture(int frameSlot, VkImageView view);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanFXAAFilter(VulkanRenderer& renderer);
 			~VulkanFXAAFilter();
 
 			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			            VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

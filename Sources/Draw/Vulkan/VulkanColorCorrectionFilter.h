@@ -81,15 +81,12 @@ namespace spades {
 			/** A full-screen pipeline drawing `fragmentShader` with `pipelineLayout` */
 			VkPipeline BuildPipeline(const char* fragmentShader, VkPipelineLayout pipelineLayout);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanColorCorrectionFilter(VulkanRenderer& renderer);
 			~VulkanColorCorrectionFilter();
 
 			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			            VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

@@ -43,8 +43,8 @@ models, water) sits in host-visible memory: stage it to device-local memory.
 `VulkanImageWrapper::Update` and the one-time uploads stall the queue
 (`vkQueueWaitIdle`), once per dirty minimap chunk. No temporary image is reused
 within a frame, so depth of field and bloom hold many full-size targets.
-`VulkanDescriptorPool`, `VulkanPipelineBuilder`, the base members of
-`VulkanPostProcessFilter` and `SDLVulkanDevice`'s own fences are unused;
+`VulkanProgram`, `VulkanShader`, `VulkanProgramManager` and `VulkanPipeline` serve
+the water renderer alone, every other renderer building its pipelines by hand;
 `VulkanPipeline` assumes one colour attachment and a fixed viewport unless dynamic.
 
 ## Notes

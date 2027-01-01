@@ -100,9 +100,6 @@ namespace spades {
 			bool Cull(const AABB3&);
 			bool SphereCull(const Vector3& center, float rad);
 
-			const Matrix4& GetMatrix() const { return matrix; }
-			const Matrix4* GetMatrices() const { return matrices; }
-			VulkanImage* GetShadowMapImage(int slice) { return shadowMapImages[slice].GetPointerOrNull(); }
 			VkPipelineLayout GetPipelineLayout() const { return pipelineLayout; }
 
 			// Bound by the map/model sunlight pipelines to sample model shadows.

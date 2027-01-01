@@ -1288,11 +1288,5 @@ namespace spades {
 			return b.h;
 		}
 
-		VkFormat VulkanFramebufferManager::BufferHandle::GetColorFormat() {
-			SPAssert(valid);
-			Buffer& b = manager->buffers[bufferIndex];
-			return b.colorFormat;
-		}
-
 	} // namespace draw
 } // namespace spades

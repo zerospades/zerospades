@@ -94,12 +94,6 @@ namespace spades {
 				uint32_t pendingSlots;
 			};
 
-			// Pending texture upload (staged, not yet submitted)
-			struct PendingUpload {
-				VkCommandBuffer commandBuffer;
-				Handle<VulkanBuffer> stagingBuffer;
-			};
-
 			// First, so that everything built from a latched setting sees one value
 			VulkanSettings settings;
 			Handle<gui::SDLVulkanDevice> device;
@@ -143,7 +137,6 @@ namespace spades {
 
 			// Deferred deletion queue for buffers that may still be in use by GPU
 			std::vector<DeferredDeletion> deferredDeletions;
-			std::vector<PendingUpload> pendingUploads;
 
 			float fogDistance;
 			Vector3 fogColor;
@@ -318,11 +311,6 @@ namespace spades {
 			 * colour target once that submission is done */
 			Handle<Bitmap> ReadSceneColor();
 
-			uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
-			uint32_t FindMemoryTypeWithFallback(uint32_t typeFilter,
-			                                    VkMemoryPropertyFlags preferred,
-			                                    VkMemoryPropertyFlags fallback);
-
 			void RecordCommandBuffer(uint32_t imageIndex);
 			/** Records the scene's blit onto the swapchain image and the 2D layer
 			 * over it, and, given a buffer, copies the finished image into it */
@@ -331,7 +319,6 @@ namespace spades {
 			 * waits for the frame and leaves the swapchain image's pixels in it.
 			 * False when there was no image to draw into. */
 			bool PresentFrame(VkBuffer readback);
-			void Record2DCommandBuffer(uint32_t imageIndex);
 
 			// Sky gradient rendering
 			void CreateSkyPipeline();
@@ -362,7 +349,6 @@ namespace spades {
 			/** Gives the current frame slot a signalled fence again, after a
 			 * submission that was to signal it failed. */
 			void RestoreFrameFence();
-			void FlushPendingUploads();
 
 			// Handles the result of a per-frame queue submit. Logs the first
 			// failure, and after several consecutive failures raises an error so
@@ -533,8 +519,6 @@ namespace spades {
 			// Vulkan-specific methods
 			VulkanMapRenderer* GetMapRenderer() { return mapRenderer.get(); }
 			VulkanModelRenderer* GetModelRenderer() { return modelRenderer.get(); }
-			VulkanSpriteRenderer* GetSpriteRenderer() { return spriteRenderer.get(); }
-			VulkanWaterRenderer* GetWaterRenderer() { return waterRenderer.get(); }
 			VulkanShadowMapRenderer* GetShadowMapRenderer() { return shadowMapRenderer.get(); }
 			VulkanMapShadowRenderer* GetMapShadowRenderer() { return mapShadowRenderer.get(); }
 			VulkanAmbientShadowRenderer* GetAmbientShadowRenderer() { return ambientShadowRenderer.get(); }
@@ -544,7 +528,6 @@ namespace spades {
 
 		// Program registration API
 		VulkanProgram* RegisterProgram(const std::string& name);
-		VulkanShader* RegisterShader(const std::string& name);
 			Handle<gui::SDLVulkanDevice> GetDevice() { return device; }
 			VkRenderPass GetRenderPass() const { return renderPass; } // Swapchain render pass (for UI)
 			VkRenderPass GetOffscreenRenderPass() const; // Offscreen render pass (for 3D)

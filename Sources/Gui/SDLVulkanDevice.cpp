@@ -209,12 +209,7 @@ namespace spades {
 					if (semaphore != VK_NULL_HANDLE)
 						vkDestroySemaphore(device, semaphore, nullptr);
 				}
-				for (VkFence fence : inFlightFences) {
-					if (fence != VK_NULL_HANDLE)
-						vkDestroyFence(device, fence, nullptr);
-				}
 				imageAvailableSemaphores.clear();
-				inFlightFences.clear();
 
 				if (commandPool != VK_NULL_HANDLE)
 					vkDestroyCommandPool(device, commandPool, nullptr);
@@ -569,41 +564,14 @@ namespace spades {
 			vkGetPhysicalDeviceFeatures(physicalDevice, &supportedFeatures);
 
 			VkPhysicalDeviceFeatures deviceFeatures{};
-			// Only enable features that the physical device reports as supported.
-			// Each flag is also stored on the device so renderers can probe it
-			// later via Has*() and degrade gracefully when missing.
-			samplerAnisotropySupported = supportedFeatures.samplerAnisotropy == VK_TRUE;
-			if (samplerAnisotropySupported) {
+			// The one optional feature the renderer uses, where the device has it
+			if (supportedFeatures.samplerAnisotropy == VK_TRUE) {
 				deviceFeatures.samplerAnisotropy = VK_TRUE;
 				VkPhysicalDeviceProperties properties;
 				vkGetPhysicalDeviceProperties(physicalDevice, &properties);
 				maxSamplerAnisotropy = std::max(properties.limits.maxSamplerAnisotropy, 1.0F);
 			} else {
 				SPLog("Warning: Anisotropic filtering not supported on this device");
-			}
-			sampleRateShadingSupported = supportedFeatures.sampleRateShading == VK_TRUE;
-			if (sampleRateShadingSupported) {
-				deviceFeatures.sampleRateShading = VK_TRUE;
-			} else {
-				SPLog("Warning: Sample rate shading not supported on this device");
-			}
-			fillModeNonSolidSupported = supportedFeatures.fillModeNonSolid == VK_TRUE;
-			if (fillModeNonSolidSupported) {
-				deviceFeatures.fillModeNonSolid = VK_TRUE;
-			} else {
-				SPLog("Warning: fillModeNonSolid not supported - wireframe outlines unavailable");
-			}
-			wideLinesSupported = supportedFeatures.wideLines == VK_TRUE;
-			if (wideLinesSupported) {
-				deviceFeatures.wideLines = VK_TRUE;
-			} else {
-				SPLog("Warning: wideLines not supported - line outlines limited to 1px");
-			}
-			geometryShaderSupported = supportedFeatures.geometryShader == VK_TRUE;
-			if (geometryShaderSupported) {
-				deviceFeatures.geometryShader = VK_TRUE;
-			} else {
-				SPLog("Warning: geometryShader not supported - geom-shader paths disabled");
 			}
 
 			VkDeviceCreateInfo createInfo{};
@@ -939,19 +907,12 @@ namespace spades {
 			// present's wait has drained, which is only guaranteed once the image is
 			// re-acquired — so the semaphore must follow the image, not the frame.
 			imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-			inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
-			imagesInFlight.resize(swapchainImages.size(), VK_NULL_HANDLE);
 
 			VkSemaphoreCreateInfo semaphoreInfo{};
 			semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
-			VkFenceCreateInfo fenceInfo{};
-			fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-			fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
 			for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-				if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphores[i]) != VK_SUCCESS ||
-					vkCreateFence(device, &fenceInfo, nullptr, &inFlightFences[i]) != VK_SUCCESS) {
+				if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailableSemaphores[i]) != VK_SUCCESS) {
 					SPRaise("Failed to create synchronization objects");
 				}
 			}
@@ -1027,11 +988,6 @@ namespace spades {
 			}
 
 			currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
-		}
-
-		void SDLVulkanDevice::WaitForFences() {
-			vkWaitForFences(device, 1, &inFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
-			vkResetFences(device, 1, &inFlightFences[currentFrame]);
 		}
 
 		bool SDLVulkanDevice::PrepareSwapchain() {

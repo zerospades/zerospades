@@ -121,15 +121,12 @@ namespace spades {
 
 			bool HighQuality() const;
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanDepthOfFieldFilter(VulkanRenderer& renderer);
 			~VulkanDepthOfFieldFilter();
 
 			// Reads DoF parameters from renderer.GetSceneDef() and r_depthOfFieldMaxCoc.
-			void Filter(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output) override;
+			void Filter(VkCommandBuffer cmd, VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

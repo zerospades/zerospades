@@ -59,7 +59,6 @@ namespace spades {
 			// Attached shaders
 			Handle<VulkanShader> vertexShader;
 			Handle<VulkanShader> fragmentShader;
-			Handle<VulkanShader> geometryShader;
 
 			// Pipeline shader stage info
 			std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
@@ -116,13 +115,6 @@ namespace spades {
 
 			VkDescriptorSetLayout GetDescriptorSetLayout() const { return descriptorSetLayout; }
 			VkPipelineLayout GetPipelineLayout() const { return pipelineLayout; }
-
-			// Query uniform blocks and texture bindings
-			const std::unordered_map<std::string, VulkanUniformBlock>& GetUniformBlocks() const { return uniformBlocks; }
-			const std::unordered_map<std::string, VulkanTextureBinding>& GetTextureBindings() const { return textureBindings; }
-
-			// Get specific uniform block by name
-			const VulkanUniformBlock* GetUniformBlock(const std::string& name) const;
 		};
 
 	} // namespace draw

@@ -114,15 +114,12 @@ namespace spades {
 			                                  VkImageView radZ,
 			                                  VkSampler   radSampler);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
 		public:
 			VulkanFogFilter(VulkanRenderer& renderer);
 			~VulkanFogFilter();
 
 			void Filter(VkCommandBuffer cmd,
-			            VulkanImage* input, VulkanImage* output) override;
+			            VulkanImage* input, VulkanImage* output);
 		};
 
 	} // namespace draw

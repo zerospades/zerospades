@@ -66,15 +66,5 @@ namespace spades {
 			SPLog("Loaded Vulkan shader from SPIR-V: %s (%zu words)", name.c_str(), spirvCode.size());
 		}
 
-		VkShaderStageFlagBits VulkanShader::GetVkStage() const {
-			switch (type) {
-				case VertexShader: return VK_SHADER_STAGE_VERTEX_BIT;
-				case FragmentShader: return VK_SHADER_STAGE_FRAGMENT_BIT;
-				case GeometryShader: return VK_SHADER_STAGE_GEOMETRY_BIT;
-				case ComputeShader: return VK_SHADER_STAGE_COMPUTE_BIT;
-				default: return VK_SHADER_STAGE_VERTEX_BIT;
-			}
-		}
-
 	} // namespace draw
 } // namespace spades

@@ -86,13 +86,6 @@ namespace spades {
 			Target& GetTarget(VkImageView sourceView, bool stencil, VulkanImage* output);
 			void Draw(VkCommandBuffer cmd, Target& target);
 
-			void CreatePipeline() override {}
-			void CreateRenderPass() override {}
-
-			// Base Filter() is not meaningful here (input is multisampled depth);
-			// use Resolve() instead. Kept as a no-op to satisfy the interface.
-			void Filter(VkCommandBuffer, VulkanImage*, VulkanImage*) override {}
-
 		public:
 			static constexpr VkFormat kResolvedDepthFormat = VK_FORMAT_R32_SFLOAT;
 
