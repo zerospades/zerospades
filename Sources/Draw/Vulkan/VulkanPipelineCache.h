@@ -36,6 +36,8 @@ namespace spades {
 			Handle<gui::SDLVulkanDevice> device;
 			VkPipelineCache pipelineCache;
 			std::string cachePath;
+			/** Of the blob last read from or written to disk, or 0: unchanged, it is not written again */
+			uint64_t storedChecksum = 0;
 
 			bool LoadFromDisk();
 			bool ValidateCacheHeader(const std::vector<uint8_t>& data);

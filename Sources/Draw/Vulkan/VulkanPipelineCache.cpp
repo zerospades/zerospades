@@ -23,11 +23,33 @@
 #include <Core/Debug.h>
 #include <Core/FileManager.h>
 #include <Core/IStream.h>
-#include <fstream>
+#include <cstring>
 #include <vector>
 
 namespace spades {
 	namespace draw {
+
+		namespace {
+			// The driver's blob is stored behind its length and a checksum, as the
+			// header the driver defines says nothing of the payload: a file cut
+			// short while being written would keep a valid one.
+			struct CacheFileHeader {
+				uint32_t magic;
+				uint32_t size;
+				uint64_t checksum;
+			};
+			const uint32_t kCacheFileMagic = 0x4350535a; // "ZSPC"
+
+			uint64_t Checksum(const uint8_t* data, size_t size) {
+				// FNV-1a
+				uint64_t hash = 0xcbf29ce484222325ull;
+				for (size_t i = 0; i < size; i++) {
+					hash ^= data[i];
+					hash *= 0x100000001b3ull;
+				}
+				return hash;
+			}
+		} // namespace
 
 		VulkanPipelineCache::VulkanPipelineCache(Handle<gui::SDLVulkanDevice> device)
 			: device(device),
@@ -42,11 +64,21 @@ namespace spades {
 			if (LoadFromDisk()) {
 				try {
 					auto stream = FileManager::OpenForReading(cachePath.c_str());
-					size_t size = static_cast<size_t>(stream->GetLength());
-					cacheData.resize(size);
-					stream->Read(cacheData.data(), size);
+					size_t fileSize = static_cast<size_t>(stream->GetLength());
 
-					if (ValidateCacheHeader(cacheData)) {
+					CacheFileHeader fileHeader = {};
+					bool intact = fileSize > sizeof(fileHeader) &&
+					              stream->Read(&fileHeader, sizeof(fileHeader)) == sizeof(fileHeader) &&
+					              fileHeader.magic == kCacheFileMagic &&
+					              fileHeader.size == fileSize - sizeof(fileHeader);
+					if (intact) {
+						cacheData.resize(fileHeader.size);
+						intact = stream->Read(cacheData.data(), cacheData.size()) == cacheData.size() &&
+						         Checksum(cacheData.data(), cacheData.size()) == fileHeader.checksum;
+					}
+
+					if (intact && ValidateCacheHeader(cacheData)) {
+						storedChecksum = fileHeader.checksum;
 						createInfo.initialDataSize = cacheData.size();
 						createInfo.pInitialData = cacheData.data();
 						SPLog("Loading pipeline cache from disk (%zu bytes)", cacheData.size());
@@ -142,10 +174,36 @@ namespace spades {
 				return;
 			}
 
+			// The driver may have returned less than it first announced
+			cacheData.resize(cacheSize);
+
+			CacheFileHeader fileHeader;
+			fileHeader.magic = kCacheFileMagic;
+			fileHeader.size = static_cast<uint32_t>(cacheData.size());
+			fileHeader.checksum = Checksum(cacheData.data(), cacheData.size());
+			if (fileHeader.checksum == storedChecksum)
+				return;
+
+			// Written beside the cache and renamed over it, so that a write cut
+			// short leaves the previous cache in place
+			const std::string tempPath = cachePath + ".tmp";
 			try {
-				auto stream = FileManager::OpenForWriting(cachePath.c_str());
-				stream->Write(cacheData.data(), cacheSize);
-				SPLog("Pipeline cache saved to disk (%zu bytes)", cacheSize);
+				{
+					auto stream = FileManager::OpenForWriting(tempPath.c_str());
+					stream->Write(&fileHeader, sizeof(fileHeader));
+					stream->Write(cacheData.data(), cacheData.size());
+				}
+				if (!FileManager::RenameFile(tempPath.c_str(), cachePath.c_str())) {
+					// Not every platform renames over an existing file
+					FileManager::RemoveFile(cachePath.c_str());
+					if (!FileManager::RenameFile(tempPath.c_str(), cachePath.c_str())) {
+						FileManager::RemoveFile(tempPath.c_str());
+						SPLog("Failed to move the pipeline cache into place");
+						return;
+					}
+				}
+				storedChecksum = fileHeader.checksum;
+				SPLog("Pipeline cache saved to disk (%zu bytes)", cacheData.size());
 			} catch (const std::exception& e) {
 				SPLog("Failed to save pipeline cache: %s", e.what());
 			}
