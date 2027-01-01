@@ -1,0 +1,610 @@
+/*
+ Copyright (c) 2013 Fran6nd
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ OpenSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ OpenSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include "VulkanAutoExposureFilter.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
+#include "VulkanPushConstants.h"
+#include "VulkanFramebufferManager.h"
+#include "VulkanImage.h"
+#include "VulkanRenderer.h"
+#include "VulkanRenderPassUtils.h"
+#include "VulkanTemporaryImagePool.h"
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Core/Math.h>
+#include <Core/Settings.h>
+#include <Gui/SDLVulkanDevice.h>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+SPADES_SETTING(r_hdrAutoExposureMin);
+SPADES_SETTING(r_hdrAutoExposureMax);
+SPADES_SETTING(r_hdrAutoExposureSpeed);
+SPADES_SETTING(r_hdrGamma);
+
+namespace spades {
+	namespace draw {
+		// Push constants, as the shaders declare them. Each pipeline layout's range
+		// and its pushes are sized from the same type (`PushConstantRange`).
+		namespace {
+			// The gain pass's (AutoExposure.vk.fs)
+			struct GainParams {
+				float minGain, maxGain, rate;
+			};
+			// The apply pass's: one over r_hdrGamma
+			struct ApplyParams {
+				float invGamma;
+			};
+		}
+
+		// ─────────────────────────────────────────────────────────────
+		//  Construction / destruction
+		// ─────────────────────────────────────────────────────────────
+
+		VulkanAutoExposureFilter::VulkanAutoExposureFilter(VulkanRenderer& r)
+		    : VulkanPostProcessFilter(r),
+		      colorFormat(VK_FORMAT_UNDEFINED),
+		      exposureImage(VK_NULL_HANDLE),
+		      exposureAlloc(VK_NULL_HANDLE),
+		      exposureImageView(VK_NULL_HANDLE),
+		      exposureFramebuffer(VK_NULL_HANDLE),
+		      linearSampler(VK_NULL_HANDLE),
+		      ppRenderPass(VK_NULL_HANDLE),
+		      gainFirstRenderPass(VK_NULL_HANDLE),
+		      gainRenderPass(VK_NULL_HANDLE),
+		      singleSamplerDSL(VK_NULL_HANDLE),
+		      dualSamplerDSL(VK_NULL_HANDLE),
+		      preprocessLayout(VK_NULL_HANDLE),
+		      computeGainLayout(VK_NULL_HANDLE),
+		      applyLayout(VK_NULL_HANDLE),
+		      preprocessPipeline(VK_NULL_HANDLE),
+		      downsamplePipeline(VK_NULL_HANDLE),
+		      computeGainPipeline(VK_NULL_HANDLE),
+		      applyPipeline(VK_NULL_HANDLE),
+		      framebuffers(device),
+		      exposureInitialized(false) {
+			SPADES_MARK_FUNCTION();
+
+			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
+
+			InitRenderPasses();
+			InitDescriptorSetLayouts();
+			InitPipelines();
+			InitExposureImage();
+
+			singleSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, singleSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}}));
+			dualSamplerSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
+		}
+
+		VulkanAutoExposureFilter::~VulkanAutoExposureFilter() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice dev = device->GetDevice();
+
+			framebuffers.Clear();
+			singleSamplerSets.reset();
+			dualSamplerSets.reset();
+
+			if (exposureFramebuffer != VK_NULL_HANDLE)
+				vkDestroyFramebuffer(dev, exposureFramebuffer, nullptr);
+			if (exposureImageView != VK_NULL_HANDLE)
+				device->DestroyImageView(exposureImageView);
+			if (exposureImage != VK_NULL_HANDLE)
+				vmaDestroyImage(device->GetAllocator(), exposureImage, exposureAlloc);
+
+			if (linearSampler != VK_NULL_HANDLE)
+				vkDestroySampler(dev, linearSampler, nullptr);
+
+			if (preprocessPipeline  != VK_NULL_HANDLE) vkDestroyPipeline(dev, preprocessPipeline,  nullptr);
+			if (downsamplePipeline  != VK_NULL_HANDLE) vkDestroyPipeline(dev, downsamplePipeline,  nullptr);
+			if (computeGainPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, computeGainPipeline, nullptr);
+			if (applyPipeline       != VK_NULL_HANDLE) vkDestroyPipeline(dev, applyPipeline,       nullptr);
+
+			if (preprocessLayout   != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, preprocessLayout,   nullptr);
+			if (computeGainLayout  != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, computeGainLayout,  nullptr);
+			if (applyLayout        != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, applyLayout,        nullptr);
+
+			if (singleSamplerDSL != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, singleSamplerDSL, nullptr);
+			if (dualSamplerDSL   != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, dualSamplerDSL,   nullptr);
+
+			if (gainRenderPass      != VK_NULL_HANDLE) vkDestroyRenderPass(dev, gainRenderPass,      nullptr);
+			if (gainFirstRenderPass != VK_NULL_HANDLE) vkDestroyRenderPass(dev, gainFirstRenderPass, nullptr);
+			if (ppRenderPass        != VK_NULL_HANDLE) vkDestroyRenderPass(dev, ppRenderPass,        nullptr);
+		}
+
+		// ─────────────────────────────────────────────────────────────
+		//  Initialisation
+		// ─────────────────────────────────────────────────────────────
+
+		void VulkanAutoExposureFilter::InitRenderPasses() {
+			VkDevice dev = device->GetDevice();
+
+			// Dependency: wait for colour-attachment writes before fragment sampling.
+			VkSubpassDependency dep{};
+			dep.srcSubpass    = VK_SUBPASS_EXTERNAL;
+			dep.dstSubpass    = 0;
+			dep.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			dep.dstStageMask  = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+			dep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+			// ppRenderPass: preprocess, downsample, apply — DONT_CARE, UNDEFINED → SHADER_READ_ONLY.
+			ppRenderPass = CreateSimpleColorRenderPass(
+			    dev, colorFormat,
+			    VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+			    VK_IMAGE_LAYOUT_UNDEFINED,
+			    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			    &dep);
+
+			// gainFirstRenderPass: first frame only — CLEAR (value supplied at begin),
+			// UNDEFINED → SHADER_READ_ONLY.
+			//
+			// computeGainPipeline is created against this pass but also used with
+			// gainRenderPass, so the two must stay compatible: the same attachment
+			// format and samples, and the SAME dependencies. Both are therefore
+			// built by the one helper from the one incoming dependency, differing
+			// only in what compatibility leaves free: load op and layouts.
+			VkSubpassDependency gainDep = dep;
+			gainDep.srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+			                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+			gainDep.dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			gainDep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+			                        VK_ACCESS_SHADER_READ_BIT;
+			gainDep.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+			                        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+
+			gainFirstRenderPass = CreateSimpleColorRenderPass(
+			    dev, colorFormat,
+			    VK_ATTACHMENT_LOAD_OP_CLEAR,
+			    VK_IMAGE_LAYOUT_UNDEFINED,
+			    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			    &gainDep);
+
+			// gainRenderPass: subsequent frames — LOAD, COLOR_ATTACHMENT → SHADER_READ_ONLY.
+			// It LOADs the accumulator, a COLOR_ATTACHMENT_READ at
+			// COLOR_ATTACHMENT_OUTPUT right after the barrier moving it to
+			// COLOR_ATTACHMENT_OPTIMAL, which is what gainDep's destination
+			// names; the helper's outgoing dependency hands the result to the
+			// apply pass's fragment shader.
+			gainRenderPass = CreateSimpleColorRenderPass(
+			    dev, colorFormat,
+			    VK_ATTACHMENT_LOAD_OP_LOAD,
+			    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+			    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			    &gainDep);
+		}
+
+		void VulkanAutoExposureFilter::InitDescriptorSetLayouts() {
+			VkDevice dev = device->GetDevice();
+
+			auto MakeDSL = [&](uint32_t bindingCount) {
+				VkDescriptorSetLayoutBinding bindings[2]{};
+				for (uint32_t i = 0; i < bindingCount; ++i) {
+					bindings[i].binding         = i;
+					bindings[i].descriptorCount = 1;
+					bindings[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					bindings[i].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+				}
+				VkDescriptorSetLayoutCreateInfo info{};
+				info.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+				info.bindingCount = bindingCount;
+				info.pBindings    = bindings;
+				VkDescriptorSetLayout dsl;
+				if (vkCreateDescriptorSetLayout(dev, &info, nullptr, &dsl) != VK_SUCCESS)
+					SPRaise("Failed to create descriptor set layout");
+				return dsl;
+			};
+
+			singleSamplerDSL = MakeDSL(1);
+			dualSamplerDSL   = MakeDSL(2);
+		}
+
+		void VulkanAutoExposureFilter::InitPipelines() {
+			VkDevice dev     = device->GetDevice();
+			VkPipelineCache  cache = renderer.GetPipelineCache();
+
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule preprocessFS(dev, "Shaders/Vulkan/PostFilters/AutoExposurePreprocess.vk.fs.spv");
+			VulkanShaderModule passthroughFS(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
+			VulkanShaderModule gainFS(dev, "Shaders/Vulkan/PostFilters/AutoExposure.vk.fs.spv");
+			VulkanShaderModule applyFS(dev, "Shaders/Vulkan/PostFilters/AutoExposureApply.vk.fs.spv");
+
+			// Pipeline layouts.
+			{
+				VkPipelineLayoutCreateInfo li{};
+				li.sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+				li.setLayoutCount = 1;
+				li.pSetLayouts    = &singleSamplerDSL;
+				if (vkCreatePipelineLayout(dev, &li, nullptr, &preprocessLayout) != VK_SUCCESS)
+					SPRaise("Failed to create preprocess pipeline layout");
+			}
+			{
+				const VkPushConstantRange pcr = PushConstantRange<GainParams>(VK_SHADER_STAGE_FRAGMENT_BIT);
+				VkPipelineLayoutCreateInfo li{};
+				li.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+				li.setLayoutCount         = 1;
+				li.pSetLayouts            = &singleSamplerDSL;
+				li.pushConstantRangeCount = 1;
+				li.pPushConstantRanges    = &pcr;
+				if (vkCreatePipelineLayout(dev, &li, nullptr, &computeGainLayout) != VK_SUCCESS)
+					SPRaise("Failed to create compute-gain pipeline layout");
+			}
+			{
+				// Apply pass needs a single-float push constant: invGamma =
+				// 1.0 / r_hdrGamma, used to encode the linear HDR scene for
+				// display (mirrors GL's GLNonlinearizeFilter, folded in here so
+				// it is one less full-screen pass).
+				const VkPushConstantRange pcr =
+				  PushConstantRange<ApplyParams>(VK_SHADER_STAGE_FRAGMENT_BIT);
+
+				VkPipelineLayoutCreateInfo li{};
+				li.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+				li.setLayoutCount         = 1;
+				li.pSetLayouts            = &dualSamplerDSL;
+				li.pushConstantRangeCount = 1;
+				li.pPushConstantRanges    = &pcr;
+				if (vkCreatePipelineLayout(dev, &li, nullptr, &applyLayout) != VK_SUCCESS)
+					SPRaise("Failed to create apply pipeline layout");
+			}
+
+			// Not blended, whatever its factors are
+			VkPipelineColorBlendAttachmentState noBlend{};
+			noBlend.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+			                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+			noBlend.blendEnable         = VK_FALSE;
+			noBlend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+			noBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+			noBlend.colorBlendOp        = VK_BLEND_OP_ADD;
+			noBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+			noBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+			noBlend.alphaBlendOp        = VK_BLEND_OP_ADD;
+
+			const VkPipelineColorBlendAttachmentState srcAlpha =
+			  VulkanGraphicsPipeline::BlendedAttachment(
+			    VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+			    VK_BLEND_FACTOR_ONE,       VK_BLEND_FACTOR_ZERO);
+
+			// No vertex buffer; vertices are generated in the vertex shader.
+			VulkanGraphicsPipeline desc;
+			auto MakePipeline = [&](VkShaderModule fsModule, VkPipelineLayout layout,
+			                         VkRenderPass rp,
+			                         const VkPipelineColorBlendAttachmentState& blendAtt,
+			                         const char* name) {
+				desc.ClearStages();
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fsModule);
+				desc.colorAttachments = {blendAtt};
+				desc.layout           = layout;
+				desc.renderPass       = rp;
+				return desc.Create(dev, cache, name);
+			};
+
+			preprocessPipeline  = MakePipeline(preprocessFS,  preprocessLayout,  ppRenderPass,        noBlend,  "auto exposure preprocess");
+			downsamplePipeline  = MakePipeline(passthroughFS, preprocessLayout,  ppRenderPass,        noBlend,  "auto exposure downsample");
+			// computeGainPipeline is compatible with both gainFirstRenderPass and gainRenderPass
+			// (same format and sample count); build against gainFirstRenderPass.
+			computeGainPipeline = MakePipeline(gainFS,        computeGainLayout, gainFirstRenderPass, srcAlpha, "auto exposure gain");
+			applyPipeline       = MakePipeline(applyFS,       applyLayout,       ppRenderPass,        noBlend,  "auto exposure apply");
+		}
+
+		void VulkanAutoExposureFilter::InitExposureImage() {
+			VkDevice dev     = device->GetDevice();
+			VmaAllocator vma = device->GetAllocator();
+
+			VkImageCreateInfo imgInfo{};
+			imgInfo.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+			imgInfo.imageType     = VK_IMAGE_TYPE_2D;
+			imgInfo.format        = colorFormat;
+			imgInfo.extent        = {1, 1, 1};
+			imgInfo.mipLevels     = 1;
+			imgInfo.arrayLayers   = 1;
+			imgInfo.samples       = VK_SAMPLE_COUNT_1_BIT;
+			imgInfo.tiling        = VK_IMAGE_TILING_OPTIMAL;
+			imgInfo.usage         = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+			imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+			VmaAllocationCreateInfo allocInfo{};
+			allocInfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+
+			if (vmaCreateImage(vma, &imgInfo, &allocInfo,
+			                   &exposureImage, &exposureAlloc, nullptr) != VK_SUCCESS)
+				SPRaise("Failed to allocate exposure accumulator image");
+
+			VkImageViewCreateInfo viewInfo{};
+			viewInfo.sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+			viewInfo.image            = exposureImage;
+			viewInfo.viewType         = VK_IMAGE_VIEW_TYPE_2D;
+			viewInfo.format           = colorFormat;
+			viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+			if (vkCreateImageView(dev, &viewInfo, nullptr, &exposureImageView) != VK_SUCCESS)
+				SPRaise("Failed to create exposure image view");
+
+			VkSamplerCreateInfo samplerInfo{};
+			samplerInfo.sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+			samplerInfo.magFilter               = VK_FILTER_LINEAR;
+			samplerInfo.minFilter               = VK_FILTER_LINEAR;
+			samplerInfo.addressModeU            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			samplerInfo.addressModeV            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			samplerInfo.addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			samplerInfo.anisotropyEnable        = VK_FALSE;
+			samplerInfo.maxAnisotropy           = 1.0f;
+			samplerInfo.borderColor             = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+			samplerInfo.unnormalizedCoordinates = VK_FALSE;
+			samplerInfo.compareEnable           = VK_FALSE;
+			samplerInfo.mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+
+			if (vkCreateSampler(dev, &samplerInfo, nullptr, &linearSampler) != VK_SUCCESS)
+				SPRaise("Failed to create post-process sampler");
+
+			// The framebuffer is compatible with both gain render passes because
+			// they share the same format and sample count.
+			VkFramebufferCreateInfo fbInfo{};
+			fbInfo.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+			fbInfo.renderPass      = gainFirstRenderPass;
+			fbInfo.attachmentCount = 1;
+			fbInfo.pAttachments    = &exposureImageView;
+			fbInfo.width           = 1;
+			fbInfo.height          = 1;
+			fbInfo.layers          = 1;
+
+			if (vkCreateFramebuffer(dev, &fbInfo, nullptr, &exposureFramebuffer) != VK_SUCCESS)
+				SPRaise("Failed to create exposure framebuffer");
+		}
+
+		// ─────────────────────────────────────────────────────────────
+		//  Per-frame helpers
+		// ─────────────────────────────────────────────────────────────
+
+		void VulkanAutoExposureFilter::DrawFullscreen(VkCommandBuffer cmd,
+		                                               VkRenderPass rp,
+		                                               VkFramebuffer fb,
+		                                               uint32_t width, uint32_t height,
+		                                               VkPipeline pipeline,
+		                                               VkPipelineLayout layout,
+		                                               VkDescriptorSet ds) {
+			VkClearValue cv{};
+			cv.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+
+			VkRenderPassBeginInfo rpBegin{};
+			rpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+			rpBegin.renderPass        = rp;
+			rpBegin.framebuffer       = fb;
+			rpBegin.renderArea.extent = {width, height};
+			rpBegin.clearValueCount   = 1;
+			rpBegin.pClearValues      = &cv;
+
+			vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+			VkViewport viewport{0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f};
+			VkRect2D   scissor{{0, 0}, {width, height}};
+			vkCmdSetViewport(cmd, 0, 1, &viewport);
+			vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+			                        layout, 0, 1, &ds, 0, nullptr);
+			vkCmdDraw(cmd, 3, 1, 0, 0);
+
+			vkCmdEndRenderPass(cmd);
+		}
+
+		// ─────────────────────────────────────────────────────────────
+		//  Filter()
+		// ─────────────────────────────────────────────────────────────
+
+		void VulkanAutoExposureFilter::Filter(VkCommandBuffer cmd,
+		                                       VulkanImage* input,
+		                                       VulkanImage* output,
+		                                       float dt) {
+			SPADES_MARK_FUNCTION();
+
+			// ── 1. Downsample + preprocess ────────────────────────────────
+			// First level: brightness extraction.  Subsequent levels: passthrough
+			// (bilinear average via linear filtering on the smaller target).
+
+			std::vector<Handle<VulkanImage>> tempImages;
+			VulkanTemporaryImagePool* pool = renderer.GetTemporaryImagePool();
+
+			VkImageView srcView = input->GetImageView();
+			uint32_t    w       = static_cast<uint32_t>(renderer.GetRenderWidth());
+			uint32_t    h       = static_cast<uint32_t>(renderer.GetRenderHeight());
+			bool        first   = true;
+
+			while (w > 1 || h > 1) {
+				uint32_t nw = (w + 1) / 2;
+				uint32_t nh = (h + 1) / 2;
+
+				Handle<VulkanImage> dst = pool->Acquire(nw, nh, colorFormat);
+				VkFramebuffer fb = framebuffers.Get(ppRenderPass, *dst);
+				VkDescriptorSet ds = singleSamplerSets->Get(srcView, linearSampler);
+
+				DrawFullscreen(cmd, ppRenderPass, fb, nw, nh,
+				               first ? preprocessPipeline : downsamplePipeline,
+				               preprocessLayout, ds);
+
+				srcView = dst->GetImageView();
+				tempImages.push_back(dst);
+				w = nw;  h = nh;  first = false;
+			}
+
+			// ── 2. Compute-gain pass ──────────────────────────────────────
+			// Blend the 1×1 brightness into the persistent exposure accumulator
+			// using temporal smoothing.  The blend rate is carried in alpha.
+
+			float minExp = std::min(std::max((float)r_hdrAutoExposureMin, -10.0f), 10.0f);
+			float maxExp = std::min(std::max((float)r_hdrAutoExposureMax, minExp),  10.0f);
+			float speed  = std::max((float)r_hdrAutoExposureSpeed, 0.0f);
+			float rate   = 1.0f - std::pow(0.01f, dt * speed);
+
+			GainParams gainPC{
+			    std::pow(2.0f, minExp),
+			    std::pow(2.0f, maxExp),
+			    rate
+			};
+
+			VkDescriptorSet gainDS = singleSamplerSets->Get(srcView, linearSampler);
+
+			if (!exposureInitialized) {
+				// First frame: use gainFirstRenderPass (CLEAR to white, UNDEFINED initial).
+				// Clear value (1,1,1,1) initialises the accumulator to unity gain,
+				// matching the GL renderer's constructor clear.
+				VkClearValue cv{};
+				cv.color = {{1.0f, 1.0f, 1.0f, 1.0f}};
+
+				VkRenderPassBeginInfo rpBegin{};
+				rpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+				rpBegin.renderPass        = gainFirstRenderPass;
+				rpBegin.framebuffer       = exposureFramebuffer;
+				rpBegin.renderArea.extent = {1, 1};
+				rpBegin.clearValueCount   = 1;
+				rpBegin.pClearValues      = &cv;
+
+				vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+				VkViewport vp{0, 0, 1, 1, 0, 1};
+				VkRect2D   sc{{0, 0}, {1, 1}};
+				vkCmdSetViewport(cmd, 0, 1, &vp);
+				vkCmdSetScissor(cmd, 0, 1, &sc);
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, computeGainPipeline);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        computeGainLayout, 0, 1, &gainDS, 0, nullptr);
+				PushConstants(cmd, computeGainLayout, VK_SHADER_STAGE_FRAGMENT_BIT, gainPC);
+				vkCmdDraw(cmd, 3, 1, 0, 0);
+				vkCmdEndRenderPass(cmd);
+
+				exposureInitialized = true;
+			} else {
+				// Subsequent frames: transition SHADER_READ_ONLY → COLOR_ATTACHMENT,
+				// then use gainRenderPass (LOAD) so blending accumulates the gain.
+				VkImageMemoryBarrier bar{};
+				bar.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+				bar.oldLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				bar.newLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+				bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				bar.image               = exposureImage;
+				bar.subresourceRange    = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+				bar.srcAccessMask       = VK_ACCESS_SHADER_READ_BIT;
+				bar.dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+				                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+				vkCmdPipelineBarrier(cmd,
+				    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+				    0, 0, nullptr, 0, nullptr, 1, &bar);
+
+				VkClearValue cv{};
+				cv.color = {{0.0f, 0.0f, 0.0f, 0.0f}}; // unused (LOAD op)
+
+				VkRenderPassBeginInfo rpBegin{};
+				rpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+				rpBegin.renderPass        = gainRenderPass;
+				rpBegin.framebuffer       = exposureFramebuffer;
+				rpBegin.renderArea.extent = {1, 1};
+				rpBegin.clearValueCount   = 1;
+				rpBegin.pClearValues      = &cv;
+
+				vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+				VkViewport vp{0, 0, 1, 1, 0, 1};
+				VkRect2D   sc{{0, 0}, {1, 1}};
+				vkCmdSetViewport(cmd, 0, 1, &vp);
+				vkCmdSetScissor(cmd, 0, 1, &sc);
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, computeGainPipeline);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        computeGainLayout, 0, 1, &gainDS, 0, nullptr);
+				PushConstants(cmd, computeGainLayout, VK_SHADER_STAGE_FRAGMENT_BIT, gainPC);
+				vkCmdDraw(cmd, 3, 1, 0, 0);
+				vkCmdEndRenderPass(cmd);
+			}
+
+			// After gainRenderPass the exposure image is in SHADER_READ_ONLY_OPTIMAL.
+
+			// ── 3. Apply pass ─────────────────────────────────────────────
+			// Multiply the scene colour by the accumulated gain.
+
+			uint32_t rw = static_cast<uint32_t>(renderer.GetRenderWidth());
+			uint32_t rh = static_cast<uint32_t>(renderer.GetRenderHeight());
+
+			VkFramebuffer applyFB = framebuffers.Get(ppRenderPass, *output);
+
+			// Binding 0: the scene, binding 1: the accumulated gain.
+			const VkDescriptorImageInfo applyImages[2]{
+			    {linearSampler, input->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {linearSampler, exposureImageView,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			};
+			VkWriteDescriptorSet applyWrites[2]{};
+			for (uint32_t i = 0; i < 2; ++i) {
+				applyWrites[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				applyWrites[i].dstBinding      = i;
+				applyWrites[i].descriptorCount = 1;
+				applyWrites[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				applyWrites[i].pImageInfo      = &applyImages[i];
+			}
+			VkDescriptorSet applyDS = dualSamplerSets->Get(applyWrites, 2);
+
+			// Inline apply draw so we can push the invGamma constant between
+			// pipeline-bind and draw. invGamma = 1.0 / r_hdrGamma, clamped
+			// to a safe range in case the cvar is set to an absurd value.
+			{
+				float gammaVal = static_cast<float>(r_hdrGamma);
+				if (!(gammaVal > 0.01f && gammaVal < 100.0f))
+					gammaVal = 2.2f;
+				float invGamma = 1.0f / gammaVal;
+
+				VkClearValue cv{};
+				cv.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+
+				VkRenderPassBeginInfo rpBegin{};
+				rpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+				rpBegin.renderPass        = ppRenderPass;
+				rpBegin.framebuffer       = applyFB;
+				rpBegin.renderArea.extent = {rw, rh};
+				rpBegin.clearValueCount   = 1;
+				rpBegin.pClearValues      = &cv;
+
+				vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+				VkViewport viewport{0.0f, 0.0f, (float)rw, (float)rh, 0.0f, 1.0f};
+				VkRect2D   scissor{{0, 0}, {rw, rh}};
+				vkCmdSetViewport(cmd, 0, 1, &viewport);
+				vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, applyPipeline);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        applyLayout, 0, 1, &applyDS, 0, nullptr);
+				PushConstants(cmd, applyLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
+				              ApplyParams{invGamma});
+				vkCmdDraw(cmd, 3, 1, 0, 0);
+
+				vkCmdEndRenderPass(cmd);
+			}
+
+			// Return temporary downsample images to the pool.
+			for (auto& img : tempImages)
+				pool->Return(img.GetPointerOrNull());
+		}
+
+	} // namespace draw
+} // namespace spades

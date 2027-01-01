@@ -1,0 +1,978 @@
+/*
+ Copyright (c) 2013 Fran6nd
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ OpenSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ OpenSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include "VulkanFramebufferManager.h"
+#include "VulkanSettings.h"
+#include "VulkanImage.h"
+#include "VulkanSceneStencil.h"
+#include <Gui/SDLVulkanDevice.h>
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Core/Settings.h>
+
+
+namespace spades {
+	namespace draw {
+
+		VulkanFramebufferManager::VulkanFramebufferManager(Handle<gui::SDLVulkanDevice> dev,
+		                                                   VulkanSettings& settings,
+		                                                   int renderWidth, int renderHeight)
+		    : device(dev),
+		      doingPostProcessing(false),
+		      renderWidth(renderWidth),
+		      renderHeight(renderHeight),
+		      renderFramebuffer(VK_NULL_HANDLE),
+		      mirrorFramebuffer(VK_NULL_HANDLE),
+		      renderPass(VK_NULL_HANDLE),
+		      continueRenderPass(VK_NULL_HANDLE),
+		      mirrorPrepassRenderPass(VK_NULL_HANDLE),
+		      mirrorRenderPass(VK_NULL_HANDLE),
+		      mirrorContinueRenderPass(VK_NULL_HANDLE),
+		      spriteRenderPass(VK_NULL_HANDLE),
+		      spriteFramebuffer(VK_NULL_HANDLE) {
+			SPADES_MARK_FUNCTION();
+
+			SPLog("Initializing Vulkan framebuffer manager");
+
+			useHighPrec = (bool)(int)settings.r_highPrec;
+			useHdr = (bool)(int)settings.r_hdr;
+			useSRGB = (bool)(int)settings.r_srgb;
+
+			// MSAA sample count for the scene attachments, resolved (and clamped to
+			// hardware support) once at device creation. > 1 enables the multisample
+			// scene + resolve path; 1 keeps the original single-sample path.
+			sampleCount = device->GetSampleCount();
+			useMSAA = sampleCount > VK_SAMPLE_COUNT_1_BIT;
+
+			// Determine color format
+			if (useSRGB) {
+				SPLog("Using SRGB color format");
+				fbColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+				useHighPrec = false;
+			} else if (useHdr) {
+				SPLog("Using HDR color format");
+				fbColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+			} else {
+				// The lit shaders output linear color with no terminal gamma
+				// encode; an 8-bit UNORM scene FB would band badly and (until
+				// it is encoded for the swapchain) sample ~2x too bright in filters that
+				// assume linear precision. Prefer 10-bit linear whenever the
+				// hardware allows, regardless of r_highPrec.
+				VkFormatProperties colorProps;
+				vkGetPhysicalDeviceFormatProperties(device->GetPhysicalDevice(),
+				                                    VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+				                                    &colorProps);
+				const VkFormatFeatureFlags needed =
+				    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT |
+				    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+				if ((colorProps.optimalTilingFeatures & needed) == needed) {
+					SPLog(useHighPrec ? "Using high precision color format"
+					                  : "Using high precision color format "
+					                    "(auto: linear scene FB requires >8bpc)");
+					fbColorFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+				} else {
+					SPLog("Using standard RGBA8 color format");
+					fbColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
+				}
+			}
+
+			// The scene depth buffer must carry stencil: the x-ray pass reads a bit
+			// the world stamps while the scene is drawn (see VulkanSceneStencil.h).
+			//
+			// D32_SFLOAT_S8_UINT comes first for its precision; D24_UNORM_S8_UINT is
+			// the fallback for hardware that has no float depth-stencil format.
+			// Vulkan guarantees at least one of the two. Whichever it is, it is read
+			// through VulkanDepthResolveFilter, as depth.
+			{
+				auto supportsDepthStencil = [&](VkFormat fmt) {
+					VkFormatProperties props;
+					vkGetPhysicalDeviceFormatProperties(device->GetPhysicalDevice(), fmt, &props);
+					return (props.optimalTilingFeatures &
+					        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+				};
+
+				if (supportsDepthStencil(VK_FORMAT_D32_SFLOAT_S8_UINT)) {
+					fbDepthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
+					SPLog("Using D32_SFLOAT_S8_UINT depth format");
+				} else if (supportsDepthStencil(VK_FORMAT_D24_UNORM_S8_UINT)) {
+					fbDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
+					SPLog("D32_SFLOAT_S8_UINT not supported, using D24_UNORM_S8_UINT depth format");
+				} else {
+					SPRaise("No depth+stencil attachment format is supported by this device");
+				}
+			}
+
+			CreateRenderPass((int)settings.r_water >= 3);
+
+			// Create main render framebuffer
+			SPLog("Creating main render framebuffer");
+			renderColorImage = Handle<VulkanImage>::New(
+			    device, renderWidth, renderHeight, fbColorFormat,
+			    VK_IMAGE_TILING_OPTIMAL,
+			    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+			        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+			    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, sampleCount);
+			renderColorImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+			renderColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+			                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+			// The depth-resolve filter samples the attachment, both aspects; everything
+			// else samples what it draws from them (`sceneDepthSampleImage`).
+			{
+				const VkImageUsageFlags depthUsage =
+				  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+				renderDepthImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, fbDepthFormat,
+				    VK_IMAGE_TILING_OPTIMAL, depthUsage,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, sampleCount);
+				renderDepthImage->CreateImageView(VK_IMAGE_ASPECT_DEPTH_BIT);
+				// The framebuffer needs the stencil aspect too, and a sampled view
+				// may carry only one aspect, so the attachment gets its own view.
+				renderDepthImage->CreateAttachmentImageView();
+				// The stencil resolve samples the other aspect
+				renderDepthImage->CreateStencilImageView();
+				renderDepthImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
+				                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+			}
+
+			// The depth and the stencil as everything downstream samples them:
+			// single-sample colour images, an R32_SFLOAT holding the raw depth and an
+			// R8_UINT holding the stencil, so that the post filters, the water and
+			// the ambient occlusion read them as plain textures whatever the
+			// attachment's format and sample count are. VulkanDepthResolveFilter
+			// draws them.
+			const VkImageUsageFlags sampleUsage =
+			  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+			{
+				sceneDepthSampleImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, kSampledDepthFormat,
+				    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				sceneDepthSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+				sceneDepthSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
+				                                     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+				sceneStencilSampleImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, kSampledStencilFormat,
+				    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				sceneStencilSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+				// An integer image is never filtered
+				sceneStencilSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
+				                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+			}
+
+			// The single-sample colour the post-process chain samples, filled by
+			// vkCmdResolveImage. Only needed when multisampling.
+			if (useMSAA) {
+				renderColorResolveImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, fbColorFormat,
+				    VK_IMAGE_TILING_OPTIMAL,
+				    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+				        VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				renderColorResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+				renderColorResolveImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+				                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+			}
+
+			VkImageView attachments[] = {
+			    renderColorImage->GetImageView(),
+			    renderDepthImage->GetAttachmentImageView()
+			};
+
+			VkFramebufferCreateInfo fbInfo = {};
+			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+			fbInfo.renderPass = renderPass;
+			fbInfo.attachmentCount = 2;
+			fbInfo.pAttachments = attachments;
+			fbInfo.width = renderWidth;
+			fbInfo.height = renderHeight;
+			fbInfo.layers = 1;
+
+			VkDevice vkDevice = device->GetDevice();
+			if (vkCreateFramebuffer(vkDevice, &fbInfo, nullptr, &renderFramebuffer) != VK_SUCCESS) {
+				SPRaise("Failed to create Vulkan render framebuffer");
+			}
+			SPLog("Main render framebuffer created");
+
+			// Create sprite framebuffer (color-only, for soft sprite rendering)
+			{
+				VkImageView spriteAttachments[] = {
+				    renderColorImage->GetImageView()
+				};
+
+				VkFramebufferCreateInfo spriteFbInfo = {};
+				spriteFbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+				spriteFbInfo.renderPass = spriteRenderPass;
+				spriteFbInfo.attachmentCount = 1;
+				spriteFbInfo.pAttachments = spriteAttachments;
+				spriteFbInfo.width = renderWidth;
+				spriteFbInfo.height = renderHeight;
+				spriteFbInfo.layers = 1;
+
+				if (vkCreateFramebuffer(vkDevice, &spriteFbInfo, nullptr, &spriteFramebuffer) != VK_SUCCESS) {
+					SPRaise("Failed to create Vulkan sprite framebuffer");
+				}
+				SPLog("Sprite framebuffer created");
+			}
+
+			// The water's mirror, by the water's quality (`r_water`, fixed for the
+			// session). At r_water >= 2 the reflected scene is drawn into targets
+			// of the scene's sample count, as the scene pipelines draw it, and
+			// resolved for the water shader under MSAA, depth too at r_water >= 3 or
+			// for SSAO.
+			// Below that the water reflects no scene, so there is no mirror.
+			const int waterQuality = (int)settings.r_water;
+			if (waterQuality >= 2) {
+				SPLog("Creating mirror framebuffer for water reflections");
+				mirrorColorImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, fbColorFormat,
+				    VK_IMAGE_TILING_OPTIMAL,
+				    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+				        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, sampleCount);
+				mirrorColorImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+				mirrorColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+				                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+				// Sampled by the depth-resolve filter, as the scene's
+				const VkImageUsageFlags mirrorDepthUsage =
+				  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+				mirrorDepthImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, fbDepthFormat,
+				    VK_IMAGE_TILING_OPTIMAL, mirrorDepthUsage,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, sampleCount);
+				mirrorDepthImage->CreateImageView(VK_IMAGE_ASPECT_DEPTH_BIT);
+				mirrorDepthImage->CreateAttachmentImageView();
+				mirrorDepthImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
+				                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+				VkImageView mirrorAttachments[] = {
+				    mirrorColorImage->GetImageView(),
+				    mirrorDepthImage->GetAttachmentImageView()
+				};
+
+				VkFramebufferCreateInfo mirrorFbInfo = {};
+				mirrorFbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+				mirrorFbInfo.renderPass = renderPass;
+				mirrorFbInfo.attachmentCount = 2;
+				mirrorFbInfo.pAttachments = mirrorAttachments;
+				mirrorFbInfo.width = renderWidth;
+				mirrorFbInfo.height = renderHeight;
+				mirrorFbInfo.layers = 1;
+
+				if (vkCreateFramebuffer(vkDevice, &mirrorFbInfo, nullptr, &mirrorFramebuffer) != VK_SUCCESS) {
+					SPRaise("Failed to create Vulkan mirror framebuffer");
+				}
+
+				// The mirror's depth as the scene's is sampled (`sceneDepthSampleImage`),
+				// for the mirror's ambient occlusion and the water's depth-aware
+				// reflections (r_water 3)
+				if ((int)settings.r_ssao != 0 || waterQuality >= 3) {
+					mirrorDepthSampleImage = Handle<VulkanImage>::New(
+					    device, renderWidth, renderHeight, kSampledDepthFormat,
+					    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
+					    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+					mirrorDepthSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+					mirrorDepthSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
+					                                      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+				}
+
+				if (useMSAA) {
+					// The single-sample colour the water shader samples
+					mirrorColorResolveImage = Handle<VulkanImage>::New(
+					    device, renderWidth, renderHeight, fbColorFormat,
+					    VK_IMAGE_TILING_OPTIMAL,
+					    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+					    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+					mirrorColorResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+					mirrorColorResolveImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+					                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+				}
+				SPLog("Mirror framebuffer created");
+			}
+
+			// The scene as the water sees it through itself (refraction), only with
+			// water: the water draws into the scene, so it cannot sample it
+			// directly. The depth behind the water is the scene's sampled depth,
+			// drawn before the water's pass, so only the colour is copied.
+			if (waterQuality > 0) {
+				SPLog("Creating screen copy images for water sampling");
+				screenCopyColorImage = Handle<VulkanImage>::New(
+				    device, renderWidth, renderHeight, fbColorFormat,
+				    VK_IMAGE_TILING_OPTIMAL,
+				    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				screenCopyColorImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+				screenCopyColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+				                                    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+			}
+
+			// Add main render buffer to managed buffers
+			Buffer buf;
+			buf.framebuffer = renderFramebuffer;
+			buf.colorImage = renderColorImage;
+			buf.depthImage = renderDepthImage;
+			buf.refCount = 0;
+			buf.w = renderWidth;
+			buf.h = renderHeight;
+			buf.colorFormat = fbColorFormat;
+			buffers.push_back(buf);
+		}
+
+		VulkanFramebufferManager::~VulkanFramebufferManager() {
+			SPADES_MARK_FUNCTION();
+			VkDevice vkDevice = device->GetDevice();
+
+			// Clean up managed buffers (except the first one which is the main render buffer)
+			for (size_t i = 1; i < buffers.size(); i++) {
+				if (buffers[i].framebuffer != VK_NULL_HANDLE) {
+					vkDestroyFramebuffer(vkDevice, buffers[i].framebuffer, nullptr);
+				}
+			}
+
+			if (renderFramebuffer != VK_NULL_HANDLE) {
+				vkDestroyFramebuffer(vkDevice, renderFramebuffer, nullptr);
+			}
+
+			if (mirrorFramebuffer != VK_NULL_HANDLE) {
+				vkDestroyFramebuffer(vkDevice, mirrorFramebuffer, nullptr);
+			}
+
+			if (spriteFramebuffer != VK_NULL_HANDLE) {
+				vkDestroyFramebuffer(vkDevice, spriteFramebuffer, nullptr);
+			}
+
+			if (renderPass != VK_NULL_HANDLE) {
+				vkDestroyRenderPass(vkDevice, renderPass, nullptr);
+			}
+
+			if (continueRenderPass != VK_NULL_HANDLE) {
+				vkDestroyRenderPass(vkDevice, continueRenderPass, nullptr);
+			}
+
+			for (VkRenderPass pass :
+			     {mirrorPrepassRenderPass, mirrorRenderPass, mirrorContinueRenderPass})
+				if (pass != VK_NULL_HANDLE)
+					vkDestroyRenderPass(vkDevice, pass, nullptr);
+
+			if (spriteRenderPass != VK_NULL_HANDLE) {
+				vkDestroyRenderPass(vkDevice, spriteRenderPass, nullptr);
+			}
+
+			buffers.clear();
+		}
+
+		void VulkanFramebufferManager::CreateRenderPass(bool mirrorDepthRead) {
+			SPADES_MARK_FUNCTION();
+
+			VkAttachmentDescription colorAttachment = {};
+			colorAttachment.format = fbColorFormat;
+			colorAttachment.samples = sampleCount;
+			colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+			colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+			colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+			colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+			colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			colorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+			VkAttachmentDescription depthAttachment = {};
+			depthAttachment.format = fbDepthFormat;
+			depthAttachment.samples = sampleCount;
+			depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+			depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+			// Stencil is the x-ray pass's "the world is the nearest surface here" mark
+			// (VulkanSceneStencil.h). It is cleared to 0 with the rest of the scene and
+			// has to survive to whichever later pass draws the reveal.
+			depthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+			depthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+			depthAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			depthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+			VkAttachmentReference colorAttachmentRef = {};
+			colorAttachmentRef.attachment = 0;
+			colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+			VkAttachmentReference depthAttachmentRef = {};
+			depthAttachmentRef.attachment = 1;
+			depthAttachmentRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+			VkSubpassDescription subpass = {};
+			subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+			subpass.colorAttachmentCount = 1;
+			subpass.pColorAttachments = &colorAttachmentRef;
+			subpass.pDepthStencilAttachment = &depthAttachmentRef;
+
+			// This pass's attachments are reused every frame: the previous frame
+			// wrote them via storeOp, post-process passes sampled them, and
+			// barriers/blits moved them between layouts. The dependency has to
+			// make all of those available, not just order execution against
+			// them. A srcAccessMask of 0 orders the stages but leaves the prior
+			// writes unavailable, which validation reports as WRITE_AFTER_WRITE
+			// against this pass's own layout transition.
+			VkSubpassDependency dependency = {};
+			dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+			dependency.dstSubpass = 0;
+			dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+			                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+			                          VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+			                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+			                          VK_PIPELINE_STAGE_TRANSFER_BIT;
+			dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+			                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+			                           VK_ACCESS_SHADER_READ_BIT |
+			                           VK_ACCESS_TRANSFER_READ_BIT |
+			                           VK_ACCESS_TRANSFER_WRITE_BIT;
+			dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+			                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+			                          VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+			dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+			                           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+			                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+			                           VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+			VkAttachmentDescription attachments[] = {colorAttachment, depthAttachment};
+
+			VkRenderPassCreateInfo renderPassInfo = {};
+			renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+			renderPassInfo.attachmentCount = 2;
+			renderPassInfo.pAttachments = attachments;
+			renderPassInfo.subpassCount = 1;
+			renderPassInfo.pSubpasses = &subpass;
+			renderPassInfo.dependencyCount = 1;
+			renderPassInfo.pDependencies = &dependency;
+
+			VkDevice vkDevice = device->GetDevice();
+			if (vkCreateRenderPass(vkDevice, &renderPassInfo, nullptr, &renderPass) != VK_SUCCESS) {
+				SPRaise("Failed to create Vulkan render pass");
+			}
+
+			// The continue pass: the scene pass again, loading what is in its targets
+			// instead of clearing them. The water's, and the lit pass's after a depth
+			// pre-pass. Only load ops and layouts differ, so it stays compatible.
+			VkAttachmentDescription continueColorAttachment = colorAttachment;
+			continueColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			continueColorAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+			VkAttachmentDescription continueDepthAttachment = depthAttachment;
+			continueDepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			// Keep the world marks the scene pass stamped: the x-ray pass runs at the
+			// end of this pass whenever water is enabled.
+			continueDepthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			continueDepthAttachment.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+			VkAttachmentDescription continueAttachments[] = {continueColorAttachment,
+			                                                 continueDepthAttachment};
+
+			VkRenderPassCreateInfo continueRenderPassInfo = renderPassInfo;
+			continueRenderPassInfo.pAttachments = continueAttachments;
+
+			if (vkCreateRenderPass(vkDevice, &continueRenderPassInfo, nullptr, &continueRenderPass) !=
+			    VK_SUCCESS) {
+				SPRaise("Failed to create the Vulkan scene continue render pass");
+			}
+
+			// The mirror's: its depth pre-pass, and the same two, with neither
+			// loading nor storing stencil, which only the main view's x-ray reveal
+			// reads (the mirror's pipelines only stamp it, comparing nothing), and
+			// the lit pass storing depth only where the water reads it. Only load
+			// and store ops differ, so they stay compatible with the mirror
+			// framebuffer and the scene pipelines.
+			const VkAttachmentStoreOp mirrorDepthStore =
+			  mirrorDepthRead ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+			VkRenderPassCreateInfo mirrorRenderPassInfo = renderPassInfo;
+			VkAttachmentDescription mirrorAttachments[2];
+			mirrorRenderPassInfo.pAttachments = mirrorAttachments;
+			const VkAttachmentDescription* sources[3] = {attachments, attachments,
+			                                             continueAttachments};
+			VkRenderPass* passes[3] = {&mirrorPrepassRenderPass, &mirrorRenderPass,
+			                           &mirrorContinueRenderPass};
+			for (int i = 0; i < 3; i++) {
+				mirrorAttachments[0] = sources[i][0];
+				mirrorAttachments[1] = sources[i][1];
+				// The pre-pass's depth is the lit pass's to continue from
+				if (passes[i] != &mirrorPrepassRenderPass)
+					mirrorAttachments[1].storeOp = mirrorDepthStore;
+				mirrorAttachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+				mirrorAttachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+				if (vkCreateRenderPass(vkDevice, &mirrorRenderPassInfo, nullptr, passes[i]) !=
+				    VK_SUCCESS) {
+					SPRaise("Failed to create the Vulkan mirror render pass");
+				}
+			}
+
+			// Create sprite render pass (color-only, no depth attachment) for soft sprite rendering
+			VkAttachmentDescription spriteColorAttachment = colorAttachment;
+			spriteColorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+			spriteColorAttachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+			VkSubpassDescription spriteSubpass = {};
+			spriteSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+			spriteSubpass.colorAttachmentCount = 1;
+			spriteSubpass.pColorAttachments = &colorAttachmentRef;
+			spriteSubpass.pDepthStencilAttachment = nullptr;
+
+			VkSubpassDependency spriteDependency = {};
+			spriteDependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+			spriteDependency.dstSubpass = 0;
+			spriteDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			spriteDependency.srcAccessMask = 0;
+			spriteDependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			spriteDependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+			VkRenderPassCreateInfo spriteRenderPassInfo = {};
+			spriteRenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+			spriteRenderPassInfo.attachmentCount = 1;
+			spriteRenderPassInfo.pAttachments = &spriteColorAttachment;
+			spriteRenderPassInfo.subpassCount = 1;
+			spriteRenderPassInfo.pSubpasses = &spriteSubpass;
+			spriteRenderPassInfo.dependencyCount = 1;
+			spriteRenderPassInfo.pDependencies = &spriteDependency;
+
+			if (vkCreateRenderPass(vkDevice, &spriteRenderPassInfo, nullptr, &spriteRenderPass) != VK_SUCCESS) {
+				SPRaise("Failed to create Vulkan sprite render pass");
+			}
+		}
+
+		void VulkanFramebufferManager::PrepareSceneRendering(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+			doingPostProcessing = false;
+
+			// Begin render pass
+			VkRenderPassBeginInfo renderPassInfo = {};
+			renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+			renderPassInfo.renderPass = renderPass;
+			renderPassInfo.framebuffer = renderFramebuffer;
+			renderPassInfo.renderArea.offset = {0, 0};
+			renderPassInfo.renderArea.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight};
+
+			VkClearValue clearValues[2];
+			clearValues[0].color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+			clearValues[1].depthStencil = {1.0f, 0};
+
+			renderPassInfo.clearValueCount = 2;
+			renderPassInfo.pClearValues = clearValues;
+
+			vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+		}
+
+		VulkanFramebufferManager::BufferHandle
+		VulkanFramebufferManager::PrepareForWaterRendering(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+
+			// Create or reuse a buffer for water rendering
+			BufferHandle handle = CreateBufferHandle(-1, -1, true);
+
+			// Copy current render target to the water buffer
+			// This will be used as input for water rendering
+			// (Implementation depends on how water rendering works)
+
+			return handle;
+		}
+
+		void VulkanFramebufferManager::ResolveScene(VkCommandBuffer commandBuffer,
+		                                            VkImageLayout currentColorLayout) {
+			SPADES_MARK_FUNCTION();
+
+			if (!useMSAA)
+				return; // single-sample: post-process reads renderColorImage directly
+
+			VkImage msColor = renderColorImage->GetImage();
+			VkImage resolved = renderColorResolveImage->GetImage();
+
+			// Multisampled colour: currentColorLayout -> TRANSFER_SRC.
+			VkImageMemoryBarrier toSrc{};
+			toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			toSrc.oldLayout = currentColorLayout;
+			toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			toSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toSrc.image = msColor;
+			toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			toSrc.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+			toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+
+			// Resolve destination: UNDEFINED -> TRANSFER_DST (previous contents unneeded).
+			VkImageMemoryBarrier toDst{};
+			toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			toDst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toDst.image = resolved;
+			toDst.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			toDst.srcAccessMask = 0;
+			toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+			VkImageMemoryBarrier pre[2] = {toSrc, toDst};
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 2, pre);
+
+			VkImageResolve region{};
+			region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			region.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
+			vkCmdResolveImage(commandBuffer,
+				msColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				resolved, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				1, &region);
+
+			// Resolved colour: TRANSFER_DST -> SHADER_READ_ONLY for the post-process chain.
+			VkImageMemoryBarrier toRead{};
+			toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			toRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toRead.image = resolved;
+			toRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &toRead);
+
+			// Leave renderColorImage in TRANSFER_SRC; the renderer's image-state
+			// tracking treats the resolved image as the post-process input from here.
+		}
+
+		void VulkanFramebufferManager::ResolveMirrorColor(VkCommandBuffer commandBuffer,
+		                                                  VkImageLayout currentColorLayout) {
+			SPADES_MARK_FUNCTION();
+
+			if (!useMSAA)
+				return;
+
+			VkImage msColor = mirrorColorImage->GetImage();
+			VkImage resolved = mirrorColorResolveImage->GetImage();
+
+			VkImageMemoryBarrier pre[2]{};
+			pre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			pre[0].oldLayout = currentColorLayout;
+			pre[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			pre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[0].image = msColor;
+			pre[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			pre[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+			pre[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+
+			pre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			pre[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			pre[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			pre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[1].image = resolved;
+			pre[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			pre[1].srcAccessMask = 0;
+			pre[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 2, pre);
+
+			VkImageResolve region{};
+			region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			region.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
+			vkCmdResolveImage(commandBuffer,
+				msColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				resolved, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+			VkImageMemoryBarrier toRead{};
+			toRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			toRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			toRead.image = resolved;
+			toRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &toRead);
+		}
+
+		void VulkanFramebufferManager::CopySceneForWaterSampling(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+
+			// The scene's colour into the single-sample screen copy the refraction
+			// samples: resolved when multisampled, copied otherwise. The depth
+			// behind the water is the scene's sampled depth, drawn before the
+			// water's pass (GetWaterRefractionDepthImage()), so nothing is done for
+			// it here. Both images end in SHADER_READ_ONLY: the copy to be sampled,
+			// the scene's colour as the water's pass expects to find it.
+			VkImage srcColor = renderColorImage->GetImage();
+			VkImage dstColor = screenCopyColorImage->GetImage();
+
+			VkImageMemoryBarrier pre[2]{};
+			pre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			pre[0].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			pre[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			pre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[0].image = srcColor;
+			pre[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			pre[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			pre[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+
+			pre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			pre[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			pre[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			pre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			pre[1].image = dstColor;
+			pre[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			pre[1].srcAccessMask = 0;
+			pre[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 2, pre);
+
+			const VkImageSubresourceLayers colorLayers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			const VkExtent3D extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
+			if (useMSAA) {
+				VkImageResolve region{};
+				region.srcSubresource = colorLayers;
+				region.dstSubresource = colorLayers;
+				region.extent = extent;
+				vkCmdResolveImage(commandBuffer,
+					srcColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					dstColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+			} else {
+				VkImageCopy region{};
+				region.srcSubresource = colorLayers;
+				region.dstSubresource = colorLayers;
+				region.extent = extent;
+				vkCmdCopyImage(commandBuffer,
+					srcColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					dstColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+			}
+
+			VkImageMemoryBarrier post[2]{};
+			post[0] = pre[1];
+			post[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			post[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			post[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			post[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+			post[1] = pre[0];
+			post[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			post[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			post[1].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+			post[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+			vkCmdPipelineBarrier(commandBuffer,
+				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+				0, 0, nullptr, 0, nullptr, 2, post);
+		}
+
+		VulkanFramebufferManager::BufferHandle VulkanFramebufferManager::StartPostProcessing() {
+			SPADES_MARK_FUNCTION();
+			doingPostProcessing = true;
+
+			// Return the main render buffer for post-processing
+			return BufferHandle(this, 0);
+		}
+
+		void VulkanFramebufferManager::MakeSureAllBuffersReleased() {
+			SPADES_MARK_FUNCTION();
+
+			for (size_t i = 0; i < buffers.size(); i++) {
+				SPAssert(buffers[i].refCount == 0);
+			}
+		}
+
+		VulkanFramebufferManager::BufferHandle
+		VulkanFramebufferManager::CreateBufferHandle(int w, int h, bool alpha) {
+			VkFormat format;
+			if (alpha) {
+				format = useSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+			} else {
+				format = fbColorFormat;
+			}
+			return CreateBufferHandle(w, h, format);
+		}
+
+		VulkanFramebufferManager::BufferHandle
+		VulkanFramebufferManager::CreateBufferHandle(int w, int h, VkFormat colorFormat) {
+			SPADES_MARK_FUNCTION();
+
+			if (w < 0)
+				w = renderWidth;
+			if (h < 0)
+				h = renderHeight;
+
+			// During the main rendering pass the first buffer is allocated to the render target
+			// and cannot be allocated for pre/postprocessing pass
+			for (size_t i = doingPostProcessing ? 0 : 1; i < buffers.size(); i++) {
+				Buffer& b = buffers[i];
+				if (b.refCount > 0)
+					continue;
+				if (b.w != w || b.h != h)
+					continue;
+				if (b.colorFormat != colorFormat)
+					continue;
+				return BufferHandle(this, i);
+			}
+
+			if (buffers.size() > 128) {
+				SPRaise("Maximum number of framebuffers exceeded");
+			}
+
+			SPLog("New VulkanColorBuffer requested (w = %d, h = %d, format = %d)", w, h,
+			      (int)colorFormat);
+
+			// Create new buffer
+			Handle<VulkanImage> colorImage = Handle<VulkanImage>::New(
+			    device, w, h, colorFormat,
+			    VK_IMAGE_TILING_OPTIMAL,
+			    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+			        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+			    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+			colorImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
+			colorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
+			                          VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+
+			Handle<VulkanImage> depthImage = Handle<VulkanImage>::New(
+			    device, w, h, fbDepthFormat,
+			    VK_IMAGE_TILING_OPTIMAL,
+			    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+			    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+			depthImage->CreateImageView(VK_IMAGE_ASPECT_DEPTH_BIT);
+			depthImage->CreateAttachmentImageView();
+
+			VkImageView attachments[] = {
+			    colorImage->GetImageView(),
+			    depthImage->GetAttachmentImageView()
+			};
+
+			VkFramebufferCreateInfo fbInfo = {};
+			fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+			fbInfo.renderPass = renderPass;
+			fbInfo.attachmentCount = 2;
+			fbInfo.pAttachments = attachments;
+			fbInfo.width = w;
+			fbInfo.height = h;
+			fbInfo.layers = 1;
+
+			VkFramebuffer framebuffer;
+			VkDevice vkDevice = device->GetDevice();
+			if (vkCreateFramebuffer(vkDevice, &fbInfo, nullptr, &framebuffer) != VK_SUCCESS) {
+				SPRaise("Failed to create Vulkan framebuffer");
+			}
+			SPLog("Framebuffer created");
+
+			Buffer buf;
+			buf.framebuffer = framebuffer;
+			buf.colorImage = colorImage;
+			buf.depthImage = depthImage;
+			buf.refCount = 0;
+			buf.w = w;
+			buf.h = h;
+			buf.colorFormat = colorFormat;
+			buffers.push_back(buf);
+			return BufferHandle(this, buffers.size() - 1);
+		}
+
+#pragma mark - BufferHandle
+
+		VulkanFramebufferManager::BufferHandle::BufferHandle()
+		    : manager(nullptr), bufferIndex(0), valid(false) {}
+
+		VulkanFramebufferManager::BufferHandle::BufferHandle(VulkanFramebufferManager* m, size_t index)
+		    : manager(m), bufferIndex(index), valid(true) {
+			SPAssert(bufferIndex < manager->buffers.size());
+			Buffer& b = manager->buffers[bufferIndex];
+			b.refCount++;
+		}
+
+		VulkanFramebufferManager::BufferHandle::BufferHandle(const BufferHandle& other)
+		    : manager(other.manager), bufferIndex(other.bufferIndex), valid(other.valid) {
+			if (valid) {
+				Buffer& b = manager->buffers[bufferIndex];
+				b.refCount++;
+			}
+		}
+
+		VulkanFramebufferManager::BufferHandle::~BufferHandle() {
+			Release();
+		}
+
+		void VulkanFramebufferManager::BufferHandle::operator=(const BufferHandle& other) {
+			if (valid)
+				manager->buffers[bufferIndex].refCount--;
+			manager = other.manager;
+			bufferIndex = other.bufferIndex;
+			valid = other.valid;
+			if (valid)
+				manager->buffers[bufferIndex].refCount++;
+		}
+
+		void VulkanFramebufferManager::BufferHandle::Release() {
+			if (valid) {
+				Buffer& b = manager->buffers[bufferIndex];
+				SPAssert(b.refCount > 0);
+				b.refCount--;
+				valid = false;
+			}
+		}
+
+		VkFramebuffer VulkanFramebufferManager::BufferHandle::GetFramebuffer() {
+			SPAssert(valid);
+			Buffer& b = manager->buffers[bufferIndex];
+			return b.framebuffer;
+		}
+
+		Handle<VulkanImage> VulkanFramebufferManager::BufferHandle::GetColorImage() {
+			SPAssert(valid);
+			Buffer& b = manager->buffers[bufferIndex];
+			return b.colorImage;
+		}
+
+		Handle<VulkanImage> VulkanFramebufferManager::BufferHandle::GetDepthImage() {
+			SPAssert(valid);
+			Buffer& b = manager->buffers[bufferIndex];
+			return b.depthImage;
+		}
+
+		int VulkanFramebufferManager::BufferHandle::GetWidth() {
+			SPAssert(valid);
+			Buffer& b = manager->buffers[bufferIndex];
+			return b.w;
+		}
+
+		int VulkanFramebufferManager::BufferHandle::GetHeight() {
+			SPAssert(valid);
+			Buffer& b = manager->buffers[bufferIndex];
+			return b.h;
+		}
+
+	} // namespace draw
+} // namespace spades

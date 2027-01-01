@@ -397,8 +397,7 @@ namespace spades {
 				"fully hidden. Can improve FPS, but may crash some drivers."));
 			l.AddToggleField(_Tr("Preferences", "Object Outlines"), "r_outlines");
 			l.AddHelp(_Tr("Preferences",
-				"Draws cartoon-style outlines around players and map. "
-				"OpenGL renderer only."));
+				"Draws cartoon-style outlines around players and map."));
 
 			l.AddHeading(_Tr("Preferences", "Post-processing"));
 			l.AddToggleField(_Tr("Preferences", "Depth Of Field"), "r_depthOfField");

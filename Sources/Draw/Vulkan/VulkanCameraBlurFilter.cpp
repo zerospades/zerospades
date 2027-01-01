@@ -1,0 +1,321 @@
+/*
+ Copyright (c) 2013 Fran6nd
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ OpenSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ OpenSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "VulkanCameraBlurFilter.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
+#include "VulkanPushConstants.h"
+#include "VulkanFramebufferManager.h"
+#include "VulkanImage.h"
+#include "VulkanRenderer.h"
+#include "VulkanRenderPassUtils.h"
+#include "VulkanTemporaryImagePool.h"
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Gui/SDLVulkanDevice.h>
+
+namespace spades {
+	namespace draw {
+
+		namespace {
+			struct CameraBlurPC {
+				float reverseMatrix[16];
+				float shutterTimeScale;
+			};
+			static_assert(sizeof(CameraBlurPC) <= kPortablePushConstantsSize,
+			              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
+
+			// Rotation-only "reverse" of the view difference matrix; straight
+			// port of GLCameraBlurFilter's ReverseMatrix.
+#define M(r, c) (d.m[(r) + (c)*4])
+			Matrix4 ReverseMatrix(Matrix4 d) {
+				return Matrix4(
+				  M(1, 2) * M(2, 1) - M(1, 1) * M(2, 2), M(1, 0) * M(2, 2) - M(1, 2) * M(2, 0),
+				  M(1, 1) * M(2, 0) - M(1, 0) * M(2, 1), 0, M(0, 1) * M(2, 2) - M(0, 2) * M(2, 1),
+				  M(0, 2) * M(2, 0) - M(0, 0) * M(2, 2), M(0, 0) * M(2, 1) - M(0, 1) * M(2, 0), 0,
+				  0, 0, 0, 0, M(0, 2) * M(1, 1) - M(0, 1) * M(1, 2),
+				  M(0, 0) * M(1, 2) - M(0, 2) * M(1, 0), M(0, 1) * M(1, 0) - M(0, 0) * M(1, 1), 1);
+			}
+#undef M
+
+			float MyACos(float v) { return v >= 1.0f ? 0.0f : acosf(v); }
+		} // namespace
+
+		VulkanCameraBlurFilter::VulkanCameraBlurFilter(VulkanRenderer& r)
+		    : VulkanPostProcessFilter(r),
+		      colorFormat(VK_FORMAT_UNDEFINED),
+		      linearSampler(VK_NULL_HANDLE),
+		      ppRenderPass(VK_NULL_HANDLE),
+		      dualSamplerDSL(VK_NULL_HANDLE),
+		      blurLayout(VK_NULL_HANDLE),
+		      blurPipeline(VK_NULL_HANDLE),
+		      framebuffers(device) {
+			SPADES_MARK_FUNCTION();
+
+			prevMatrix = Matrix4::Identity();
+			colorFormat = r.GetFramebufferManager()->GetMainColorFormat();
+
+			InitRenderPass();
+			InitDescriptorSetLayout();
+			InitPipeline();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, dualSamplerDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
+		}
+
+		VulkanCameraBlurFilter::~VulkanCameraBlurFilter() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice dev = device->GetDevice();
+
+			framebuffers.Clear();
+			textureSets.reset();
+
+			if (blurPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, blurPipeline, nullptr);
+			if (blurLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, blurLayout, nullptr);
+			if (dualSamplerDSL != VK_NULL_HANDLE)
+				vkDestroyDescriptorSetLayout(dev, dualSamplerDSL, nullptr);
+			if (linearSampler != VK_NULL_HANDLE) vkDestroySampler(dev, linearSampler, nullptr);
+			if (ppRenderPass != VK_NULL_HANDLE) vkDestroyRenderPass(dev, ppRenderPass, nullptr);
+		}
+
+		void VulkanCameraBlurFilter::InitRenderPass() {
+			VkDevice dev = device->GetDevice();
+
+			VkSubpassDependency dep{};
+			dep.srcSubpass = VK_SUBPASS_EXTERNAL;
+			dep.dstSubpass = 0;
+			dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+			dep.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+			dep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+			ppRenderPass = CreateSimpleColorRenderPass(
+			    dev, colorFormat,
+			    VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+			    VK_IMAGE_LAYOUT_UNDEFINED,
+			    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+			    &dep);
+
+			VkSamplerCreateInfo si{};
+			si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+			si.magFilter = VK_FILTER_LINEAR;
+			si.minFilter = VK_FILTER_LINEAR;
+			si.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			si.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+			si.maxAnisotropy = 1.0f;
+			si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+			si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+
+			if (vkCreateSampler(dev, &si, nullptr, &linearSampler) != VK_SUCCESS)
+				SPRaise("Failed to create camera blur sampler");
+		}
+
+		void VulkanCameraBlurFilter::InitDescriptorSetLayout() {
+			VkDescriptorSetLayoutBinding b[2]{};
+			for (int i = 0; i < 2; ++i) {
+				b[i].binding = (uint32_t)i;
+				b[i].descriptorCount = 1;
+				b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				b[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			}
+
+			VkDescriptorSetLayoutCreateInfo info{};
+			info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			info.bindingCount = 2;
+			info.pBindings = b;
+
+			if (vkCreateDescriptorSetLayout(device->GetDevice(), &info, nullptr,
+			                                &dualSamplerDSL) != VK_SUCCESS)
+				SPRaise("Failed to create camera blur descriptor set layout");
+		}
+
+		void VulkanCameraBlurFilter::InitPipeline() {
+			VkDevice dev = device->GetDevice();
+			VkPipelineCache cache = renderer.GetPipelineCache();
+
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/CameraBlur.vk.vs.spv");
+			VulkanShaderModule fs(dev, "Shaders/Vulkan/PostFilters/CameraBlur.vk.fs.spv");
+
+			// One push-constant block shared by both stages (mat4 + float).
+			VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+			                        sizeof(CameraBlurPC)};
+			VkPipelineLayoutCreateInfo li{};
+			li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			li.setLayoutCount = 1;
+			li.pSetLayouts = &dualSamplerDSL;
+			li.pushConstantRangeCount = 1;
+			li.pPushConstantRanges = &pcr;
+			if (vkCreatePipelineLayout(dev, &li, nullptr, &blurLayout) != VK_SUCCESS)
+				SPRaise("Failed to create camera blur pipeline layout");
+
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = blurLayout;
+			desc.renderPass = ppRenderPass;
+			blurPipeline = desc.Create(dev, cache, "camera blur");
+		}
+
+		bool VulkanCameraBlurFilter::Apply(VkCommandBuffer cmd, VulkanImage* input,
+		                                   VulkanImage* output, float intensity,
+		                                   float radialBlur) {
+			SPADES_MARK_FUNCTION();
+
+			// CPU-side setup is a straight port of GLCameraBlurFilter::Filter.
+			if (radialBlur > 0.0f)
+				radialBlur = 1.0f - radialBlur;
+			else
+				radialBlur = 1.0f;
+
+			bool hasRadialBlur = radialBlur < 0.9999f;
+
+			const client::SceneDefinition& def = renderer.GetSceneDef();
+			Matrix4 newMatrix = Matrix4::Identity();
+			Vector3 axes[] = {def.viewAxis[0], def.viewAxis[1], def.viewAxis[2]};
+			axes[0] /= std::tan(def.fovX * 0.5f);
+			axes[1] /= std::tan(def.fovY * 0.5f);
+			newMatrix.m[0] = axes[0].x;
+			newMatrix.m[1] = axes[1].x;
+			newMatrix.m[2] = axes[2].x;
+			newMatrix.m[4] = axes[0].y;
+			newMatrix.m[5] = axes[1].y;
+			newMatrix.m[6] = axes[2].y;
+			newMatrix.m[8] = axes[0].z;
+			newMatrix.m[9] = axes[1].z;
+			newMatrix.m[10] = axes[2].z;
+
+			Matrix4 inverseNewMatrix = newMatrix.Inversed();
+			Matrix4 diffMatrix = prevMatrix * inverseNewMatrix;
+			prevMatrix = newMatrix;
+			Matrix4 reverseMatrix = ReverseMatrix(diffMatrix);
+
+			if (diffMatrix.m[0] < 0.3f || diffMatrix.m[5] < 0.3f || diffMatrix.m[10] < 0.3f) {
+				// camera cut; too much rotation to reproject
+				if (hasRadialBlur)
+					diffMatrix = Matrix4::Identity();
+				else
+					return false;
+			}
+
+			float movePixels = MyACos(diffMatrix.m[0]);
+			float shutterTimeScale = intensity;
+			movePixels = std::max(movePixels, MyACos(diffMatrix.m[5]));
+			movePixels = std::max(movePixels, MyACos(diffMatrix.m[10]));
+			movePixels = tanf(movePixels) / tanf(def.fovX * 0.5f);
+			movePixels *= (float)renderer.GetRenderWidth() * 0.5f;
+			movePixels *= shutterTimeScale;
+
+			movePixels =
+			    std::max(movePixels, (1.0f - radialBlur) * renderer.GetRenderWidth() * 0.5f);
+
+			if (movePixels < 1.0f)
+				return false;
+
+			int levels = (int)ceilf(logf(movePixels) / logf(5.0f));
+			if (levels <= 0)
+				levels = 1;
+
+			if (hasRadialBlur)
+				radialBlur *= radialBlur;
+			reverseMatrix = Matrix4::Scale(radialBlur, radialBlur, 1.0f) * reverseMatrix;
+
+			Handle<VulkanImage> depthImg =
+			    renderer.GetFramebufferManager()->GetResolvedDepthImage();
+			auto* pool = renderer.GetTemporaryImagePool();
+
+			CameraBlurPC pc{};
+			std::memcpy(pc.reverseMatrix, reverseMatrix.m, sizeof(pc.reverseMatrix));
+
+			uint32_t w = static_cast<uint32_t>(output->GetWidth());
+			uint32_t h = static_cast<uint32_t>(output->GetHeight());
+
+			// Iterated smear; each pass shrinks the shutter by 5x. Ping-pong
+			// through pool temporaries, final pass lands in `output`.
+			std::vector<Handle<VulkanImage>> keepAlive;
+			VulkanImage* src = input;
+			for (int i = 0; i < levels; i++) {
+				VulkanImage* dst;
+				if (i == levels - 1) {
+					dst = output;
+				} else {
+					Handle<VulkanImage> tmp = pool->Acquire(w, h, colorFormat);
+					dst = tmp.GetPointerOrNull();
+					keepAlive.push_back(std::move(tmp));
+				}
+
+				VkFramebuffer fb = framebuffers.Get(ppRenderPass, *dst);
+
+				// Binding 0: the colour to smear, binding 1: the scene depth.
+				const VkDescriptorImageInfo imgs[2] = {
+				    {linearSampler, src->GetImageView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+				    {depthImg->GetSampler(), depthImg->GetImageView(),
+				     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+				VkWriteDescriptorSet writes[2]{};
+				for (uint32_t b = 0; b < 2; ++b) {
+					writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writes[b].dstBinding = b;
+					writes[b].descriptorCount = 1;
+					writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					writes[b].pImageInfo = &imgs[b];
+				}
+				VkDescriptorSet ds = textureSets->Get(writes, 2);
+
+				VkRenderPassBeginInfo rpBegin{};
+				rpBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+				rpBegin.renderPass = ppRenderPass;
+				rpBegin.framebuffer = fb;
+				rpBegin.renderArea.extent = {w, h};
+
+				vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+				VkViewport viewport{0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f};
+				VkRect2D scissor{{0, 0}, {w, h}};
+				vkCmdSetViewport(cmd, 0, 1, &viewport);
+				vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blurPipeline);
+				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blurLayout, 0, 1,
+				                        &ds, 0, nullptr);
+
+				pc.shutterTimeScale = shutterTimeScale;
+				vkCmdPushConstants(cmd, blurLayout,
+				                   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+				                   sizeof(pc), &pc);
+
+				vkCmdDraw(cmd, 3, 1, 0, 0);
+				vkCmdEndRenderPass(cmd);
+
+				shutterTimeScale /= 5.0f;
+				src = dst;
+			}
+
+			return true;
+		}
+
+	} // namespace draw
+} // namespace spades

@@ -1,0 +1,235 @@
+/*
+ Copyright (c) 2026 Fran6nd
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ OpenSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ OpenSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include "VulkanCavityOutlineFilter.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
+#include "VulkanPushConstants.h"
+#include "VulkanFramebufferManager.h"
+#include "VulkanImage.h"
+#include "VulkanRenderer.h"
+#include <Client/SceneDefinition.h>
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Core/Math.h>
+#include <Gui/SDLVulkanDevice.h>
+#include <algorithm>
+#include <cstring>
+
+namespace spades {
+	namespace draw {
+
+		namespace {
+			// How dark an edge is at its peak: black. Outlines are either on or
+			// off (r_outlines), and look the same to every player.
+			constexpr float kStrength = 1.0F;
+			// The depth jump an edge takes, as a share of the nearest tap's
+			// depth: 5%, for voxel-sized steps at the usual viewing distances
+			constexpr float kRelativeThreshold = 0.05F;
+		} // namespace
+
+		// Push constants. Matches CavityOutline.vk.fs layout exactly.
+		struct CavityPushConstants {
+			float invViewport[4];           // xy = 1/size, z = parallel projection, w = spare the water
+			float zNearFarFogStrength[4];   // x=zNear, y=zFar, z=fogDistance, w=strength
+			float thresholds[4];            // x=relative depth threshold
+			float rayX[4];                  // the inverse projection-view's column 0
+			float rayY[4];                  // ... column 1
+			float rayW[4];                  // ... column 2 at NDC z 0.5, plus column 3
+			float eye[4];
+			float front[4];
+		};
+		static_assert(sizeof(CavityPushConstants) <= kPortablePushConstantsSize,
+		              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
+
+		VulkanCavityOutlineFilter::VulkanCavityOutlineFilter(VulkanRenderer& r)
+		    : renderer(r), device(r.GetDevice()) {
+			SPADES_MARK_FUNCTION();
+
+			InitDescriptorSetLayout();
+			InitPipeline();
+
+			textureSets.reset(new VulkanDescriptorSetCache(
+			  device, texturesDSL, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kNumBindings}}));
+
+			noWaves = Handle<VulkanImage>(
+			  new VulkanImage(device, 1, 1, 2, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL,
+			                  VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+			  false);
+			noWaves->CreateSampler();
+		}
+
+		void VulkanCavityOutlineFilter::Prepare(VkCommandBuffer cmd) {
+			if (noWavesReady)
+				return;
+			// Never read: only its layout has to be right
+			noWaves->TransitionLayout(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
+			                          VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+			noWavesReady = true;
+		}
+
+		VulkanCavityOutlineFilter::~VulkanCavityOutlineFilter() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice dev = device->GetDevice();
+
+			textureSets.reset();
+
+			if (cavityPipeline != VK_NULL_HANDLE) vkDestroyPipeline(dev, cavityPipeline, nullptr);
+			if (cavityLayout   != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, cavityLayout, nullptr);
+			if (texturesDSL    != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, texturesDSL, nullptr);
+		}
+
+		void VulkanCavityOutlineFilter::InitDescriptorSetLayout() {
+			VkDevice dev = device->GetDevice();
+
+			VkDescriptorSetLayoutBinding bindings[kNumBindings]{};
+			for (uint32_t i = 0; i < kNumBindings; ++i) {
+				bindings[i].binding         = i;
+				bindings[i].descriptorCount = 1;
+				bindings[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				bindings[i].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+			}
+
+			VkDescriptorSetLayoutCreateInfo info{};
+			info.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			info.bindingCount = kNumBindings;
+			info.pBindings    = bindings;
+
+			if (vkCreateDescriptorSetLayout(dev, &info, nullptr, &texturesDSL) != VK_SUCCESS)
+				SPRaise("Failed to create cavity outline descriptor set layout");
+		}
+
+		void VulkanCavityOutlineFilter::InitPipeline() {
+			VkDevice         dev   = device->GetDevice();
+			VkPipelineCache  cache = renderer.GetPipelineCache();
+
+			// Reuse the shared fullscreen-triangle vertex shader; the cavity
+			// fragment shader does all the per-pixel work.
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule fs(dev, "Shaders/Vulkan/PostFilters/CavityOutline.vk.fs.spv");
+
+			VkPushConstantRange pcr{};
+			pcr.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			pcr.offset     = 0;
+			pcr.size       = sizeof(CavityPushConstants);
+
+			VkPipelineLayoutCreateInfo li{};
+			li.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			li.setLayoutCount         = 1;
+			li.pSetLayouts            = &texturesDSL;
+			li.pushConstantRangeCount = 1;
+			li.pPushConstantRanges    = &pcr;
+			if (vkCreatePipelineLayout(dev, &li, nullptr, &cavityLayout) != VK_SUCCESS)
+				SPRaise("Failed to create cavity outline pipeline layout");
+
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+			desc.multisample.rasterizationSamples = renderer.GetFramebufferManager()->GetSampleCount();
+			// Towards black by the shader's alpha: the scene times (1 - alpha),
+			// its alpha kept
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ZERO,
+			  VK_BLEND_FACTOR_ONE)};
+			desc.layout     = cavityLayout;
+			desc.renderPass = renderer.GetFramebufferManager()->GetSpriteRenderPass();
+			cavityPipeline  = desc.Create(dev, cache, "cavity outline");
+		}
+
+		void VulkanCavityOutlineFilter::Draw(VkCommandBuffer cmd, VulkanImage* waves,
+		                                     int waveLevel) {
+			SPADES_MARK_FUNCTION();
+
+			const client::SceneDefinition& def = renderer.GetSceneDef();
+			const uint32_t rw = static_cast<uint32_t>(renderer.GetRenderWidth());
+			const uint32_t rh = static_cast<uint32_t>(renderer.GetRenderHeight());
+
+			CavityPushConstants pc{};
+			pc.invViewport[0] = 1.0F / static_cast<float>(rw);
+			pc.invViewport[1] = 1.0F / static_cast<float>(rh);
+			// How the depth is to be read back: see `linearise` in the shader
+			pc.invViewport[2] = def.orthogonal ? 1.0F : 0.0F;
+			// The view rays the water test follows are a frustum's
+			pc.invViewport[3] = def.orthogonal ? 0.0F : 1.0F;
+
+			pc.zNearFarFogStrength[0] = def.zNear;
+			pc.zNearFarFogStrength[1] = def.zFar;
+			pc.zNearFarFogStrength[2] = renderer.GetFogDistance();
+			pc.zNearFarFogStrength[3] = kStrength;
+			pc.thresholds[0] = kRelativeThreshold;
+			if (!waves)
+				waveLevel = 0;
+			pc.thresholds[1] = static_cast<float>(waveLevel);
+			VulkanImage& waveImage = waves ? *waves : *noWaves;
+
+			const Matrix4 inverse = renderer.GetProjectionViewMatrix().Inversed();
+			for (int i = 0; i < 4; ++i) {
+				pc.rayX[i] = inverse.m[0 * 4 + i];
+				pc.rayY[i] = inverse.m[1 * 4 + i];
+				pc.rayW[i] = inverse.m[2 * 4 + i] * 0.5F + inverse.m[3 * 4 + i];
+			}
+			pc.eye[0] = def.viewOrigin.x;
+			pc.eye[1] = def.viewOrigin.y;
+			pc.eye[2] = def.viewOrigin.z;
+			pc.front[0] = def.viewAxis[2].x;
+			pc.front[1] = def.viewAxis[2].y;
+			pc.front[2] = def.viewAxis[2].z;
+
+			VulkanFramebufferManager& fbm = *renderer.GetFramebufferManager();
+			Handle<VulkanImage> depthImg = fbm.GetResolvedDepthImage();
+			Handle<VulkanImage> stencilImg = fbm.GetResolvedStencilImage();
+
+			VkDescriptorImageInfo imgs[kNumBindings]{
+			    {depthImg->GetSampler(), depthImg->GetImageView(),
+			     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {stencilImg->GetSampler(), stencilImg->GetImageView(),
+			     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {waveImage.GetSampler(), waveImage.GetImageView(),
+			     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			};
+			VkWriteDescriptorSet writes[kNumBindings]{};
+			for (uint32_t i = 0; i < kNumBindings; ++i) {
+				writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[i].dstBinding      = i;
+				writes[i].descriptorCount = 1;
+				writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[i].pImageInfo      = &imgs[i];
+			}
+			const VkDescriptorSet set = textureSets->Get(writes, kNumBindings);
+
+			// The taps are found from the fragment's own position, so the way
+			// up of the viewport does not matter
+			VkViewport viewport{0.0f, 0.0f, (float)rw, (float)rh, 0.0f, 1.0f};
+			VkRect2D   scissor{{0, 0}, {rw, rh}};
+			vkCmdSetViewport(cmd, 0, 1, &viewport);
+			vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cavityPipeline);
+			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+			                        cavityLayout, 0, 1, &set, 0, nullptr);
+			vkCmdPushConstants(cmd, cavityLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
+			                   0, sizeof(pc), &pc);
+			vkCmdDraw(cmd, 3, 1, 0, 0);
+		}
+
+	} // namespace draw
+} // namespace spades

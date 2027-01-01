@@ -1,0 +1,242 @@
+/*
+ Copyright (c) 2026 Fran6nd, ZeroSpades developers.
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ ZeroSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ ZeroSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with ZeroSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include "VulkanGlareRenderer.h"
+#include "VulkanPushConstants.h"
+
+#include <array>
+#include <cmath>
+
+#include "VulkanFramebufferManager.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanImage.h"
+#include "VulkanRenderer.h"
+#include "VulkanShaderModule.h"
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Gui/SDLVulkanDevice.h>
+
+namespace spades {
+	namespace draw {
+		namespace {
+			/** `Glare.vert` and `Glare.frag`'s push constants. */
+			struct GlarePushConstants {
+				float drawRange[4];
+				float color[3];
+				float firstPersonDepthEnd;
+				float sourceCoord[2];
+				float sourceSpread[2];
+				float sourceDepth;
+				float zNear;
+				float zFar;
+				float outputIsLinear;
+			};
+			static_assert(sizeof(GlarePushConstants) <= kPortablePushConstantsSize,
+			              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
+			static_assert(sizeof(GlarePushConstants) <= 128,
+			              "push constants past 128 bytes are not portable");
+
+			/** The radius of a glaring lamp's lens, in blocks: how much of the scene
+			 * around it is looked at to tell whether it is in sight. */
+			constexpr float kSourceRadius = 0.1F;
+
+			/** How far nearer than the lamp something has to be drawn to hide it, in
+			 * blocks: the headlamp it shines from is drawn about as far as it. */
+			constexpr float kSourceOcclusionMargin = 0.25F;
+		} // namespace
+
+		VulkanGlareRenderer::VulkanGlareRenderer(VulkanRenderer& renderer,
+		                                         VkRenderPass swapchainRenderPass)
+		    : renderer(renderer), device(renderer.GetDevice()->GetDevice()) {
+			SPADES_MARK_FUNCTION();
+
+			// The glare's image, and the scene's depth, which the vertex shader reads
+			// around the lamp too
+			std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+			for (std::uint32_t i = 0; i < bindings.size(); i++) {
+				bindings[i].binding = i;
+				bindings[i].descriptorCount = 1;
+				bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			}
+			bindings[1].stageFlags |= VK_SHADER_STAGE_VERTEX_BIT;
+			VkDescriptorSetLayoutCreateInfo layoutInfo{};
+			layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			layoutInfo.bindingCount = static_cast<std::uint32_t>(bindings.size());
+			layoutInfo.pBindings = bindings.data();
+			if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &setLayout) != VK_SUCCESS)
+				SPRaise("Failed to create the glare descriptor set layout");
+
+			sets.reset(new VulkanDescriptorSetCache(
+			  renderer.GetDevice(), setLayout, {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}}));
+
+			VkPushConstantRange pushRange{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+			                              0, sizeof(GlarePushConstants)};
+			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			pipelineLayoutInfo.setLayoutCount = 1;
+			pipelineLayoutInfo.pSetLayouts = &setLayout;
+			pipelineLayoutInfo.pushConstantRangeCount = 1;
+			pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+			if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) !=
+			    VK_SUCCESS)
+				SPRaise("Failed to create the glare pipeline layout");
+
+			CreatePipeline(swapchainRenderPass);
+		}
+
+		VulkanGlareRenderer::~VulkanGlareRenderer() {
+			SPADES_MARK_FUNCTION();
+
+			sets.reset();
+			if (pipeline != VK_NULL_HANDLE)
+				vkDestroyPipeline(device, pipeline, nullptr);
+			if (pipelineLayout != VK_NULL_HANDLE)
+				vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+			if (setLayout != VK_NULL_HANDLE)
+				vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+		}
+
+		void VulkanGlareRenderer::CreatePipeline(VkRenderPass swapchainRenderPass) {
+			VulkanShaderModule vertexModule(device, "Shaders/Vulkan/Glare.vert.spv");
+			VulkanShaderModule fragmentModule(device, "Shaders/Vulkan/Glare.frag.spv");
+
+			// A quad made from the vertex index
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertexModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentModule);
+			desc.inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+			// Added onto the frame: what is underneath stays.
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE)};
+			desc.layout = pipelineLayout;
+			desc.renderPass = swapchainRenderPass;
+			pipeline = desc.Create(device, renderer.GetPipelineCache(), "glare");
+		}
+
+		void VulkanGlareRenderer::SwapchainRenderPassChanged(VkRenderPass swapchainRenderPass) {
+			vkDestroyPipeline(device, pipeline, nullptr);
+			pipeline = VK_NULL_HANDLE;
+			CreatePipeline(swapchainRenderPass);
+		}
+
+		void VulkanGlareRenderer::Clear() { glares.clear(); }
+
+		void VulkanGlareRenderer::Add(VulkanImage& image, const client::GlareParam& param) {
+			Glare glare;
+			glare.image = image;
+			glare.param = param;
+			glares.push_back(std::move(glare));
+		}
+
+		void VulkanGlareRenderer::Render(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+
+			if (glares.empty())
+				return;
+
+			Handle<VulkanImage> depth = renderer.GetFramebufferManager()->GetResolvedDepthImage();
+			if (!depth)
+				return;
+
+			const client::SceneDefinition& def = renderer.GetSceneDef();
+			const Matrix4& projectionView = renderer.GetProjectionViewMatrix();
+
+			// From the 2D units the glares are sized in to normalized device ones
+			const float ndcPerUnitX = 2.0F / renderer.ScreenWidth();
+			const float ndcPerUnitY = 2.0F / renderer.ScreenHeight();
+
+			// Drawn in the swapchain's pass, over the finished scene and under the 2D
+			// layer: the window's size, whatever the scene's (`r_scale`). The depth it
+			// tests is read at normalized coordinates, right at any size.
+			const VkExtent2D extent = renderer.GetDevice()->GetSwapchainExtent();
+			const VkViewport viewport{0.0F, 0.0F, (float)extent.width, (float)extent.height,
+			                          0.0F, 1.0F};
+			const VkRect2D scissor{{0, 0}, extent};
+
+			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+			vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+			vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+			const float tanHalfX = std::tan(def.fovX * 0.5F);
+			const float tanHalfY = std::tan(def.fovY * 0.5F);
+
+			GlarePushConstants push{};
+			push.firstPersonDepthEnd = VulkanRenderer::kFirstPersonDepthEnd;
+			push.zNear = def.zNear;
+			push.zFar = def.zFar;
+			push.outputIsLinear = renderer.GetDevice()->SwapchainEncodesSrgb() ? 1.0F : 0.0F;
+
+			for (const Glare& glare : glares) {
+				const client::GlareParam& param = glare.param;
+
+				// `w` is how far ahead of the camera the light is.
+				const Vector4 clip = projectionView * param.origin;
+				if (clip.w <= def.zNear)
+					continue;
+				const float centreX = clip.x / clip.w;
+				const float centreY = clip.y / clip.w;
+
+				VulkanImage* image = glare.image.GetPointerOrNull();
+
+				const std::array<VkDescriptorImageInfo, 2> images{
+				  VkDescriptorImageInfo{image->GetSampler(), image->GetImageView(),
+				                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+				  VkDescriptorImageInfo{depth->GetSampler(), depth->GetImageView(),
+				                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+				std::array<VkWriteDescriptorSet, 2> writes{};
+				for (std::uint32_t i = 0; i < writes.size(); i++) {
+					writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writes[i].dstBinding = i;
+					writes[i].descriptorCount = 1;
+					writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					writes[i].pImageInfo = &images[i];
+				}
+				const VkDescriptorSet set =
+				  sets->Get(writes.data(), static_cast<std::uint32_t>(writes.size()));
+
+				const float halfWidth = param.radius * ndcPerUnitX;
+				const float halfHeight = param.radius * ndcPerUnitY;
+				push.drawRange[0] = centreX - halfWidth;
+				push.drawRange[1] = centreY - halfHeight;
+				push.drawRange[2] = centreX + halfWidth;
+				push.drawRange[3] = centreY + halfHeight;
+				push.color[0] = param.color.x;
+				push.color[1] = param.color.y;
+				push.color[2] = param.color.z;
+
+				// The lamp in the scene's depth, which runs from the top down, and how
+				// far its lens spreads over it
+				push.sourceCoord[0] = 0.5F + centreX * 0.5F;
+				push.sourceCoord[1] = 0.5F - centreY * 0.5F;
+				push.sourceSpread[0] = kSourceRadius / (clip.w * tanHalfX) * 0.5F;
+				push.sourceSpread[1] = kSourceRadius / (clip.w * tanHalfY) * 0.5F;
+				push.sourceDepth = clip.w - kSourceOcclusionMargin;
+
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        pipelineLayout, 0, 1, &set, 0, nullptr);
+				vkCmdPushConstants(commandBuffer, pipelineLayout,
+				                   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+				                   sizeof(push), &push);
+				vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+			}
+		}
+	} // namespace draw
+} // namespace spades

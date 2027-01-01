@@ -1,0 +1,525 @@
+/*
+ Copyright (c) 2013 Fran6nd
+
+ This file is part of ZeroSpades, a fork of OpenSpades.
+
+ OpenSpades is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ OpenSpades is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with OpenSpades.  If not, see <http://www.gnu.org/licenses/>.
+
+ */
+
+#include "VulkanMapRenderer.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
+#include "VulkanMapLighting.h"
+#include "VulkanSettings.h"
+#include "VulkanSpirvCache.h"
+#include "VulkanMapChunk.h"
+#include "VulkanRenderer.h"
+#include "VulkanSceneStencil.h"
+#include "VulkanShadowMapRenderer.h"
+#include "VulkanBuffer.h"
+#include "VulkanImage.h"
+#include "VulkanImageWrapper.h"
+#include "VulkanSceneLights.h"
+#include <Gui/SDLVulkanDevice.h>
+#include <Client/GameMap.h>
+#include <Core/Debug.h>
+#include <Core/Exception.h>
+#include <Core/Settings.h>
+#include <Core/FileManager.h>
+#include <Core/IStream.h>
+#include <vector>
+
+namespace spades {
+	namespace draw {
+
+		VulkanMapRenderer::VulkanMapRenderer(client::GameMap* map, VulkanRenderer& r)
+		    : renderer(r),
+		      device(r.GetDevice()),
+		      physicalLighting(false),
+		      basicPipeline(VK_NULL_HANDLE),
+		      basicMirrorPipeline(VK_NULL_HANDLE),
+		      depthPipeline(VK_NULL_HANDLE),
+		      depthMirrorPipeline(VK_NULL_HANDLE),
+		      pipelineLayout(VK_NULL_HANDLE),
+		      chunks(nullptr),
+		      chunkInfos(nullptr),
+		      gameMap(map) {
+			SPADES_MARK_FUNCTION();
+
+			{
+				physicalLighting = (int)renderer.GetSettings().r_physicalLighting != 0;
+			}
+
+			SPLog("Initializing Vulkan map renderer (physicalLighting=%d)", (int)physicalLighting);
+
+			int w = map->Width();
+			int h = map->Height();
+			int d = map->Depth();
+
+			numChunkWidth = w >> VulkanMapChunk::SizeBits;
+			numChunkHeight = h >> VulkanMapChunk::SizeBits;
+			numChunkDepth = d >> VulkanMapChunk::SizeBits;
+
+			if ((w & (VulkanMapChunk::Size - 1)) != 0)
+				numChunkWidth++;
+			if ((h & (VulkanMapChunk::Size - 1)) != 0)
+				numChunkHeight++;
+			if ((d & (VulkanMapChunk::Size - 1)) != 0)
+				numChunkDepth++;
+
+			numChunks = numChunkWidth * numChunkHeight * numChunkDepth;
+
+			SPLog("Chunk count: %d (%d x %d x %d)", numChunks, numChunkWidth, numChunkHeight,
+			      numChunkDepth);
+
+			chunks = new VulkanMapChunk*[numChunks];
+			chunkInfos = new ChunkRenderInfo[numChunks];
+
+			for (int i = 0; i < numChunks; i++) {
+				chunks[i] = nullptr;
+				chunkInfos[i].rendered = false;
+				chunkInfos[i].distance = 0.0f;
+			}
+
+			// Create chunks
+			for (int cx = 0; cx < numChunkWidth; cx++) {
+				for (int cy = 0; cy < numChunkHeight; cy++) {
+					for (int cz = 0; cz < numChunkDepth; cz++) {
+						int idx = GetChunkIndex(cx, cy, cz);
+						chunks[idx] = new VulkanMapChunk(*this, map, cx, cy, cz);
+					}
+				}
+			}
+
+			SPLog("Vulkan map renderer initialized");
+		}
+
+		VulkanMapRenderer::~VulkanMapRenderer() {
+			SPADES_MARK_FUNCTION();
+
+			if (chunks) {
+				for (int i = 0; i < numChunks; i++) {
+					if (chunks[i]) {
+						delete chunks[i];
+					}
+				}
+				delete[] chunks;
+			}
+
+			if (chunkInfos) {
+				delete[] chunkInfos;
+			}
+
+			DestroyPipelines();
+		}
+
+		void VulkanMapRenderer::PreloadShaders(VulkanRenderer& r) {
+			SPADES_MARK_FUNCTION();
+			SPLog("Preloading Vulkan map shaders");
+
+			if ((int)r.GetSettings().r_physicalLighting != 0) {
+				SpirvCache::Preload({"Shaders/Vulkan/BasicMapPhys.vert.spv",
+				                     "Shaders/Vulkan/BasicMapPhys.frag.spv"});
+			} else {
+				SpirvCache::Preload({"Shaders/Vulkan/BasicMap.vert.spv",
+				                     "Shaders/Vulkan/BasicMap.frag.spv"});
+			}
+			SpirvCache::Preload({"Shaders/Vulkan/ShadowMap.vert.spv",
+			                     "Shaders/Vulkan/ShadowMap.frag.spv"});
+		}
+
+		void VulkanMapRenderer::GameMapChanged(int x, int y, int z, client::GameMap* map) {
+			SPADES_MARK_FUNCTION();
+
+			if (map != gameMap)
+				return;
+
+			// The chunks holding the block or one next to it, as in GLMapRenderer:
+			// a block's faces and ambient occlusion reach no further. That is one
+			// chunk unless the block lies on a chunk's boundary.
+			const int fz = z & (VulkanMapChunk::Size - 1);
+			const int startZ = (fz == 0) ? -1 : 0;
+			const int endZ = (fz == VulkanMapChunk::Size - 1) ? 1 : 0;
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dy = -1; dy <= 1; dy++) {
+					for (int dz = startZ; dz <= endZ; dz++) {
+						const int xx = ((x + dx) >> VulkanMapChunk::SizeBits) & (numChunkWidth - 1);
+						const int yy = ((y + dy) >> VulkanMapChunk::SizeBits) & (numChunkHeight - 1);
+						const int zz = (z + dz) >> VulkanMapChunk::SizeBits;
+
+						if (zz < 0 || zz >= numChunkDepth)
+							continue;
+
+						VulkanMapChunk* chunk = GetChunk(xx, yy, zz);
+						if (chunk)
+							chunk->SetNeedsUpdate();
+					}
+				}
+			}
+		}
+
+		void VulkanMapRenderer::Realize() {
+			SPADES_MARK_FUNCTION();
+			// Realize chunks based on view origin
+			Vector3 viewOrigin = renderer.GetSceneDef().viewOrigin;
+			RealizeChunks(viewOrigin);
+		}
+
+		void VulkanMapRenderer::RealizeChunks(Vector3 eye) {
+			SPADES_MARK_FUNCTION();
+
+			float cullDistance = 128.0F;
+			float releaseDistance = cullDistance + 32.0F;
+
+			// Calculate distance and realize/unrealize chunks based on distance
+			for (int i = 0; i < numChunks; i++) {
+				VulkanMapChunk* chunk = chunks[i];
+				if (chunk) {
+					float dist = chunk->DistanceFromEye(eye);
+					chunkInfos[i].distance = dist;
+
+					// Frustum culling via distance-based LOD
+					if (dist < cullDistance) {
+						chunk->SetRealized(true);
+					} else if (dist > releaseDistance) {
+						chunk->SetRealized(false);
+					}
+				}
+			}
+
+			// Update realized chunks that need updates (must be done outside render passes)
+			for (int i = 0; i < numChunks; i++) {
+				VulkanMapChunk* chunk = chunks[i];
+				if (chunk && chunk->IsRealized()) {
+					chunk->UpdateIfNeeded();
+				}
+			}
+		}
+
+		void VulkanMapRenderer::RenderSunlightPass(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+
+			if (basicPipeline == VK_NULL_HANDLE) {
+				SPLog("Warning: Map pipeline not initialized - map will not render");
+				return;
+			}
+
+			// The water reflection (mirror) pass reflects the scene across the
+			// water plane with a negative-Z scale, which reverses triangle winding —
+			// render it with the reversed-winding sibling so back-face culling stays
+			// correct (GL flips glFrontFace here).
+			DrawVisibleChunks(commandBuffer,
+			                  renderer.IsRenderingMirror() ? basicMirrorPipeline : basicPipeline);
+		}
+
+		void VulkanMapRenderer::RenderDepthPrepass(VkCommandBuffer commandBuffer) {
+			SPADES_MARK_FUNCTION();
+
+			if (depthPipeline == VK_NULL_HANDLE)
+				return;
+			DrawVisibleChunks(commandBuffer,
+			                  renderer.IsRenderingMirror() ? depthMirrorPipeline : depthPipeline);
+		}
+
+		void VulkanMapRenderer::DrawVisibleChunks(VkCommandBuffer commandBuffer, VkPipeline pipeline) {
+			SPADES_MARK_FUNCTION();
+
+			Vector3 viewOrigin = renderer.GetSceneDef().viewOrigin;
+			IntVector3 c = viewOrigin.Floor();
+			c.x >>= VulkanMapChunk::SizeBits;
+			c.y >>= VulkanMapChunk::SizeBits;
+			c.z >>= VulkanMapChunk::SizeBits;
+
+			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+
+			// The map's own light (set 0) and the model shadows' cascades (set 1),
+			// once for the whole pass. The cascades' UBO says whether they were
+			// rendered this frame.
+			{
+				const VkDescriptorSet mapSets[2] = {
+				  renderer.GetMapLighting().GetDescriptorSet(),
+				  renderer.GetShadowMapRenderer().GetSamplingDescriptorSet()};
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        pipelineLayout, 0, 2, mapSets, 0, nullptr);
+			}
+
+			// The frame's dynamic lights (set 2), lit in this pass
+			VkDescriptorSet lightSet = renderer.GetSceneLights().GetDescriptorSet(
+			  renderer.GetCurrentFrameIndex());
+			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout,
+			                        2, 1, &lightSet, 0, nullptr);
+
+			// The view the pass sees the world through (set 3)
+			renderer.BindSceneView(commandBuffer, pipelineLayout);
+
+			// Draw from nearest to farthest for optimal depth testing
+			// Include all vertical chunks
+			for (int cz = 0; cz < numChunkDepth; cz++) {
+				DrawColumn(commandBuffer, c.x, c.y, cz);
+			}
+
+			// Draw in a spiral pattern outward from the camera
+			for (int dist = 1; dist <= 128 / VulkanMapChunk::Size; dist++) {
+				for (int x = c.x - dist; x <= c.x + dist; x++) {
+					for (int cz = 0; cz < numChunkDepth; cz++) {
+						DrawColumn(commandBuffer, x, c.y + dist, cz);
+						DrawColumn(commandBuffer, x, c.y - dist, cz);
+					}
+				}
+				for (int y = c.y - dist + 1; y <= c.y + dist - 1; y++) {
+					for (int cz = 0; cz < numChunkDepth; cz++) {
+						DrawColumn(commandBuffer, c.x + dist, y, cz);
+						DrawColumn(commandBuffer, c.x - dist, y, cz);
+					}
+				}
+			}
+		}
+
+		void VulkanMapRenderer::RenderShadowMapPass(VkCommandBuffer commandBuffer, VkPipelineLayout shadowPipelineLayout) {
+			SPADES_MARK_FUNCTION();
+
+			// Render all visible chunks for shadow mapping
+			// This is called from within the shadow map render pass set up by VulkanShadowMapRenderer
+			// Simply render all realized chunks
+			for (int i = 0; i < numChunks; i++) {
+				VulkanMapChunk* chunk = chunks[i];
+				if (chunk && chunk->IsRealized()) {
+					chunk->RenderShadowMapPass(commandBuffer, shadowPipelineLayout);
+				}
+			}
+		}
+
+		void VulkanMapRenderer::DrawColumn(VkCommandBuffer commandBuffer, int cx, int cy, int cz) {
+			SPADES_MARK_FUNCTION();
+
+			cx &= numChunkWidth - 1;
+			cy &= numChunkHeight - 1;
+			if (cz < 0 || cz >= numChunkDepth)
+				return;
+
+			VulkanMapChunk* chunk = GetChunk(cx, cy, cz);
+			if (chunk && chunk->IsRealized()) {
+				chunk->RenderSunlightPass(commandBuffer);
+			}
+		}
+
+		void VulkanMapRenderer::CreatePipelines(VkRenderPass renderPass) {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice vkDevice = device->GetDevice();
+
+			VulkanShaderModule vertShaderModule(vkDevice,
+			                                    physicalLighting
+			                                      ? "Shaders/Vulkan/BasicMapPhys.vert.spv"
+			                                      : "Shaders/Vulkan/BasicMap.vert.spv");
+			VulkanShaderModule fragShaderModule(vkDevice,
+			                                    physicalLighting
+			                                      ? "Shaders/Vulkan/BasicMapPhys.frag.spv"
+			                                      : "Shaders/Vulkan/BasicMap.frag.spv");
+
+			// Specialization constant: USE_RADIOSITY (SceneLight/MapLight.glsl),
+			// for the physical shader as for the basic one — picks the
+			// MapRadiosityNull vs MapRadiosity ambient permutation.
+			int32_t useRadiosity = (int)renderer.GetSettings().r_radiosity != 0 ? 1 : 0;
+			VkSpecializationMapEntry specEntry{};
+			specEntry.constantID = 0;
+			specEntry.offset = 0;
+			specEntry.size = sizeof(int32_t);
+			VkSpecializationInfo specInfo{};
+			specInfo.mapEntryCount = 1;
+			specInfo.pMapEntries = &specEntry;
+			specInfo.dataSize = sizeof(int32_t);
+			specInfo.pData = &useRadiosity;
+
+			// Set 0 = the map's own light (`VulkanMapLighting`), which the renderer
+			// points at this map's textures.
+			// Pipeline layout with push constants and shadow map descriptor set
+			VkPushConstantRange pushConstantRange{};
+			pushConstantRange.offset = 0;
+			pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+			pushConstantRange.size = sizeof(MapDrawConstants);
+
+			// Set 1 = the shadow renderer's model-shadow sampling layout (cascade UBO +
+			// depth maps), so the lit shaders can fold in dynamic model shadows.
+			// Set 2 = the frame's dynamic lights. Set 3 = the pass's view.
+			VkDescriptorSetLayout setLayouts[4] = {
+			    renderer.GetMapLighting().GetSetLayout(),
+			    renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
+			    renderer.GetSceneLights().GetSetLayout(),
+			    renderer.GetSceneViewSetLayout(),
+			};
+
+			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			pipelineLayoutInfo.setLayoutCount = 4;
+			pipelineLayoutInfo.pSetLayouts = setLayouts;
+			pipelineLayoutInfo.pushConstantRangeCount = 1;
+			pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
+
+			VkResult result =
+			  vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &pipelineLayout);
+			if (result != VK_SUCCESS) {
+				SPRaise("Failed to create pipeline layout (error code: %d)", result);
+			}
+
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule, &specInfo);
+
+			// Vertex input state - matches VulkanMapChunk::Vertex
+			// Vertex layout: uint8 x,y,z,pad + uint16 aoX,aoY + uint8 r,g,b,shading + int8 nx,ny,nz,pad2 + int8 sx,sy,sz,pad3
+			// Total size: 4 + 4 + 4 + 4 + 4 = 20 bytes
+			VkVertexInputBindingDescription bindingDescription{};
+			bindingDescription.binding = 0;
+			bindingDescription.stride = 20;
+			bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+			desc.vertexBindings = {bindingDescription};
+
+			std::vector<VkVertexInputAttributeDescription>& attributeDescriptions =
+			  desc.vertexAttributes;
+			attributeDescriptions.resize(5);
+
+			// Position (location 0) - x, y, z are uint8_t at offset 0
+			attributeDescriptions[0].binding = 0;
+			attributeDescriptions[0].location = 0;
+			attributeDescriptions[0].format = VK_FORMAT_R8G8B8A8_UINT;
+			attributeDescriptions[0].offset = 0;
+
+			// AO coordinates (location 1) - aoX, aoY are uint16_t at offset 4
+			attributeDescriptions[1].binding = 0;
+			attributeDescriptions[1].location = 1;
+			attributeDescriptions[1].format = VK_FORMAT_R16G16_UINT;
+			attributeDescriptions[1].offset = 4;
+
+			// Color (location 2) - colorRed, colorGreen, colorBlue, shading are
+			// uint8_t at offset 8. The 4th component is the per-face sun
+			// shading byte BasicMap.vert reads as color.w (GL parity); shaders
+			// that only need the colour declare a uvec3 and ignore it.
+			attributeDescriptions[2].binding = 0;
+			attributeDescriptions[2].location = 2;
+			attributeDescriptions[2].format = VK_FORMAT_R8G8B8A8_UINT;
+			attributeDescriptions[2].offset = 8;
+
+			// Normal (location 3) - nx, ny, nz are int8_t at offset 12
+			attributeDescriptions[3].binding = 0;
+			attributeDescriptions[3].location = 3;
+			attributeDescriptions[3].format = VK_FORMAT_R8G8B8A8_SINT;
+			attributeDescriptions[3].offset = 12;
+
+			// Fixed position (location 4) - sx, sy, sz are int8_t at offset 16.
+			// Face-center * 2 (chunk-local); used for map-shadow/AO/radiosity
+			// sampling to avoid voxel-boundary bleed (lit sliver on face edges).
+			attributeDescriptions[4].binding = 0;
+			attributeDescriptions[4].location = 4;
+			attributeDescriptions[4].format = VK_FORMAT_R8G8B8A8_SINT;
+			attributeDescriptions[4].offset = 16;
+
+			desc.rasterization.cullMode = VK_CULL_MODE_BACK_BIT;
+			// Vulkan has Y-down NDC (opposite to OpenGL's Y-up), so CCW in OpenGL = CW in Vulkan
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
+
+			// Match the scene render pass sample count (MSAA). Map geometry is
+			// opaque, so plain multisample coverage antialiases its silhouettes.
+			desc.multisample.rasterizationSamples = device->GetSampleCount();
+
+			// Depth stencil. The world stamps its own bit as it is drawn so the x-ray
+			// pass can tell "behind the world" from "behind another model", and
+			// clears the no-outline bit, as it is outlined; the model passes stamp
+			// both bits again where they land in front.
+			desc.depthStencil.depthTestEnable = VK_TRUE;
+			desc.depthStencil.depthWriteEnable = VK_TRUE;
+			// Less or equal, as GL's sunlight pass: after a depth pre-pass the lit
+			// pass meets the very depth its own vertex stage wrote there
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+			desc.depthStencil.stencilTestEnable = VK_TRUE;
+			desc.depthStencil.front = MakeSurfaceStampStencilOp(kStencilBitWorld);
+			desc.depthStencil.back = desc.depthStencil.front;
+
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = pipelineLayout;
+			desc.renderPass = renderPass;
+
+			basicPipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "map");
+
+			// Reversed-winding sibling for the water reflection (mirror) pass. The
+			// mirror view applies a negative-Z scale that flips triangle winding,
+			// so the front face must be reversed to keep back-face culling correct
+			// (matches GL toggling glFrontFace between the normal and mirror passes).
+			desc.rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+			basicMirrorPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "mirrored map");
+
+			// The depth pre-pass's: the same vertex stage alone (with `invariant
+			// gl_Position`, so the depth matches the lit pass's bit for bit), no
+			// colour, no stencil: the lit pass stamps the surface bits.
+			desc.ClearStages();
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
+
+			VkPipelineDepthStencilStateCreateInfo prepassDepthStencil{};
+			prepassDepthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+			prepassDepthStencil.depthTestEnable = VK_TRUE;
+			prepassDepthStencil.depthWriteEnable = VK_TRUE;
+			prepassDepthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+			desc.depthStencil = prepassDepthStencil;
+
+			VkPipelineColorBlendAttachmentState noColor{};
+			noColor.colorWriteMask = 0;
+			desc.colorAttachments = {noColor};
+
+			depthPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "map depth pre-pass");
+
+			desc.rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+			depthMirrorPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "mirrored map depth pre-pass");
+
+			SPLog("Map renderer pipeline created successfully");
+
+			// (Outlines are produced by the screen-space cavity post-process
+			// pass — see VulkanCavityOutlineFilter — so the map renderer no
+			// longer owns an outline pipeline.)
+		}
+
+		void VulkanMapRenderer::DestroyPipelines() {
+			SPADES_MARK_FUNCTION();
+
+			VkDevice vkDevice = device->GetDevice();
+
+			for (VkPipeline* p : {&depthPipeline, &depthMirrorPipeline}) {
+				if (*p != VK_NULL_HANDLE) {
+					vkDestroyPipeline(vkDevice, *p, nullptr);
+					*p = VK_NULL_HANDLE;
+				}
+			}
+
+			if (basicPipeline != VK_NULL_HANDLE) {
+				vkDestroyPipeline(vkDevice, basicPipeline, nullptr);
+				basicPipeline = VK_NULL_HANDLE;
+			}
+
+			if (basicMirrorPipeline != VK_NULL_HANDLE) {
+				vkDestroyPipeline(vkDevice, basicMirrorPipeline, nullptr);
+				basicMirrorPipeline = VK_NULL_HANDLE;
+			}
+
+			if (pipelineLayout != VK_NULL_HANDLE) {
+				vkDestroyPipelineLayout(vkDevice, pipelineLayout, nullptr);
+				pipelineLayout = VK_NULL_HANDLE;
+			}
+		}
+
+	} // namespace draw
+} // namespace spades
