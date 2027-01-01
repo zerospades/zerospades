@@ -186,6 +186,8 @@ namespace spades {
 			// What full obstruction leaves of a sound (-3 dB), and of its highs (-20 dB more).
 			static constexpr float kObstructionGain = 0.7F;
 			static constexpr float kObstructionGainHF = 0.1F;
+			// Of the highs, in units of OpenAL's 0.05 dB per block: 5 dB at 100 blocks.
+			static constexpr float kAirAbsorption = 1.0F;
 
 			client::GameMap* map;
 
@@ -284,6 +286,10 @@ namespace spades {
 						al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, internal->reverbFXSlot, 0,
 										AL_FILTER_NULL);
 						ALCheckErrorPrecise();
+						// The air takes the highs of a far sound, which tells how far it is.
+						al::qalSourcef(handle, AL_AIR_ABSORPTION_FACTOR,
+									   local ? 0.0F : kAirAbsorption);
+						ALCheckErrorPrecise();
 					}
 					eaxSource = true;
 					this->local = local;
@@ -309,6 +315,8 @@ namespace spades {
 										AL_FILTER_NULL);
 						ALCheckErrorPrecise();
 						al::qalSourcei(handle, AL_DIRECT_FILTER, 0);
+						ALCheckErrorPrecise();
+						al::qalSourcef(handle, AL_AIR_ABSORPTION_FACTOR, 0.0F);
 						ALCheckErrorPrecise();
 					}
 					ALCheckError();
