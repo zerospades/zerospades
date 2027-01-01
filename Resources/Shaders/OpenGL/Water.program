@@ -1,9 +1,10 @@
 Shaders/OpenGL/Water.fs
-Shaders/OpenGL/DynamicLight/LightsTileOnly.fs
+Shaders/OpenGL/DynamicLight/Lights.fs
 Shaders/OpenGL/WaterDynamicLight.fs
 Shaders/OpenGL/Water.vs
 # The water's shadows: no SSAO, which is not computed for the water surface, and
 # the ambient light of a surface facing up, which spares samplers for the dynamic
-# lights within the limit of 16.
+# lights within the limit of 16, the map's occupancy among them: the lights walk
+# the map where their occlusion maps prove nothing, as they do on the ground.
 *shadow-water*
 Shaders/OpenGL/Fog.vs
