@@ -201,12 +201,12 @@ void main() {
 	for (float i = dither / 16.0; i <= 1.0; i += 1.0 / 16.0) {
 		float rayDepth = mix(origDepth, targetDepth, i);
 		refractTargetSS = mix(origScrPos, targetScrPos, i);
-		depth = texture(depthTexture, refractTargetSS).x;
+		depth = textureLod(depthTexture, refractTargetSS, 0.0).x;
 		if (depth < rayDepth && // ray intersects the object
 			depth > rayDepth - 0.1) { // (perhaps ray's actually going behind the object!)
 			i = max(0.0, i - 1.0 / 16.0);
 			refractTargetSS = mix(origScrPos, targetScrPos, i);
-			depth = texture(depthTexture, refractTargetSS).x;
+			depth = textureLod(depthTexture, refractTargetSS, 0.0).x;
 			break;
 		}
 	}
@@ -301,12 +301,12 @@ void main() {
 	for (float i = dither / 16.0; i <= 1.0; i += 1.0 / 16.0) {
 		float rayDepth = mix(origDepth, targetDepth, i);
 		reflectTargetSS = mix(origScrPos, targetScrPos, i);
-		depth = texture(mirrorDepthTexture, reflectTargetSS).x;
+		depth = textureLod(mirrorDepthTexture, reflectTargetSS, 0.0).x;
 		if (depth < rayDepth && // ray intersects the object
 			depth > rayDepth - 0.1) { // (perhaps ray's actually going behind the object!)
 			i = max(0.0, i - 1.0 / 16.0);
 			reflectTargetSS = mix(origScrPos, targetScrPos, i);
-			depth = texture(mirrorDepthTexture, reflectTargetSS).x;
+			depth = textureLod(mirrorDepthTexture, reflectTargetSS, 0.0).x;
 			break;
 		}
 	}
@@ -354,7 +354,7 @@ void main() {
 		for (float i = dither / 32.0; i <= 1.0; i += 1.0 / 32.0) {
 			float rayDepth = mix(origDepth, targetDepth, i);
 			reflectTargetSS = mix(origScrPos, targetScrPos, i);
-			depth = texture(depthTexture, reflectTargetSS).x;
+			depth = textureLod(depthTexture, reflectTargetSS, 0.0).x;
 			if (depth < rayDepth && // ray intersects the object
 				depth > rayDepth - 0.1) { // (perhaps ray's actually going behind the object!)
 				//i = max(0.0, i - 1.0 / 32.0);
@@ -365,7 +365,7 @@ void main() {
 		}
 
 		reflectedSky = depth > 0.99999;
-		reflected = texture(screenTexture, reflectTargetSS).xyz;
+		reflected = textureLod(screenTexture, reflectTargetSS, 0.0).xyz;
 	}
 
 	vec3 ongoing = normalize(worldPositionFromOrigin);

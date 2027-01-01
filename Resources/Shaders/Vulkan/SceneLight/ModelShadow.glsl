@@ -50,10 +50,12 @@ float SampleModelCascade(sampler2D tex, vec3 c) {
 	// Local Z 0 = sun side; an occluder with smaller stored depth is nearer the
 	// sun, so this fragment is shadowed. Bias avoids self-shadow acne.
 	float ref = c.z - 0.0015;
-	float s00 = step(ref, texture(tex, base).r);
-	float s10 = step(ref, texture(tex, base + vec2(texel.x, 0.0)).r);
-	float s01 = step(ref, texture(tex, base + vec2(0.0, texel.y)).r);
-	float s11 = step(ref, texture(tex, base + texel).r);
+	// Read by explicit level: the taps are past a branch not every fragment
+	// takes, where the derivatives an implicit level needs are undefined.
+	float s00 = step(ref, textureLod(tex, base, 0.0).r);
+	float s10 = step(ref, textureLod(tex, base + vec2(texel.x, 0.0), 0.0).r);
+	float s01 = step(ref, textureLod(tex, base + vec2(0.0, texel.y), 0.0).r);
+	float s11 = step(ref, textureLod(tex, base + texel, 0.0).r);
 
 	return mix(mix(s00, s10, frac.x), mix(s01, s11, frac.x), frac.y);
 }
