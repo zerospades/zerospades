@@ -52,7 +52,9 @@ namespace spades {
 
 			// Swapchain
 			VkSwapchainKHR swapchain;
-			VkFormat swapchainImageFormat;
+			/** Undefined until the first swapchain is made; every later one keeps it. */
+			VkFormat swapchainImageFormat = VK_FORMAT_UNDEFINED;
+			VkColorSpaceKHR swapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 			bool swapchainReadable = false;
 			VkExtent2D swapchainExtent;
 			/** How the swapchain presents, as chosen from `r_vsync`. */
