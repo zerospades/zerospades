@@ -131,9 +131,14 @@ namespace spades {
 
 		ConfirmScreen::ConfirmScreen(UIElement* owner, const std::string& text, float height,
 		                             bool showOverlay)
-		    : MessageBoxScreen(owner, text,
-		                       {_Tr("MessageBox", "OK"), _Tr("MessageBox", "Cancel")}, height,
-		                       showOverlay) {
+		    : ConfirmScreen(owner, text, _Tr("MessageBox", "OK"), _Tr("MessageBox", "Cancel"),
+		                    height, showOverlay) {}
+
+		ConfirmScreen::ConfirmScreen(UIElement* owner, const std::string& text,
+		                             const std::string& okCaption,
+		                             const std::string& cancelCaption, float height,
+		                             bool showOverlay)
+		    : MessageBoxScreen(owner, text, {okCaption, cancelCaption}, height, showOverlay) {
 			SetButtonHotKeyText(0, _Tr("Client", "[Enter]"));
 			SetButtonHotKeyText(1, _Tr("Client", "[Esc]"));
 		}

@@ -29,6 +29,7 @@
 #include <Core/Settings.h>
 #include <Core/ShellApi.h>
 #include <Core/Strings.h>
+#include <Gui/FileTypeRegistration.h>
 #include <Gui/MainScreenHelper.h>
 #include <Gui/ModsScreenHelper.h>
 #include <Gui/OfficialMods.h>
@@ -46,6 +47,9 @@
 DEFINE_SPADES_SETTING(cg_protocolVersion, "3");
 DEFINE_SPADES_SETTING(cg_lastQuickConnectHost, "127.0.0.1");
 DEFINE_SPADES_SETTING(cg_serverlistSort, "16385");
+// Whether the user has answered the registration question, which is asked once
+// (see OfferFileTypeRegistration).
+DEFINE_SPADES_SETTING(cl_fileTypesAsked, "0");
 
 namespace spades {
 	namespace gui {
@@ -1266,6 +1270,61 @@ namespace spades {
 					al->Run();
 				}
 			}
+
+			// Says, frame by frame, that the menus are what the player is looking
+			// at with no dialog before them: what the main screen waits for to
+			// join a server the desktop asked for.
+			if (IsEnabled())
+				helper->menuIdle = true;
+
+			// Then, with nothing else asked of the player.
+			if (IsEnabled())
+				OfferFileTypeRegistration();
+		}
+
+		void MainScreenMainMenu::OfferFileTypeRegistration() {
+			// Dealt with once per run, and only then: menus rebuilt while the
+			// question is up (the window was resized) ask it again.
+			if (helper->fileTypesQuestionSettled)
+				return;
+
+			// Not on a start made for something else: a file, a link or a mod
+			// to try is what the player is after, not a question.
+			if ((int)cl_fileTypesAsked != 0 || helper->StartedForSomethingElse() ||
+			    !CanOfferFileTypeRegistration()) {
+				helper->fileTypesQuestionSettled = true;
+				return;
+			}
+
+			Handle<ConfirmScreen> cs = Handle<ConfirmScreen>::New(
+			  this,
+			  _Tr("MainScreen",
+			      "Open server links with ZeroSpades?\n\n"
+			      "ZeroSpades can join a server straight from an aos:// link in your web "
+			      "browser, and open voxel model files from the file manager.\n\n"
+			      "Nothing another program opens today is taken from it. You can do this "
+			      "later in Setup, under Misc."),
+			  _Tr("MainScreen", "Set up"), _Tr("MainScreen", "Not now"), 220.0F, true);
+			cs->closed = [this](UIElement& s) { OnFileTypeRegistrationAnswered(s); };
+			cs->Run();
+		}
+
+		void MainScreenMainMenu::OnFileTypeRegistrationAnswered(UIElement& sender) {
+			ConfirmScreen* cs = dynamic_cast<ConfirmScreen*>(&sender);
+			if (cs == nullptr)
+				return;
+			// Answered, one way or the other: not asked again. Setup changes it
+			// later (under Misc), as does the command line.
+			// Written down now: a run that ends badly would ask again.
+			helper->fileTypesQuestionSettled = true;
+			cl_fileTypesAsked = 1;
+			Settings::GetInstance()->Flush();
+			if (!cs->GetResult())
+				return;
+
+			const std::string msg = RegisterFileTypesAndReport();
+			Handle<AlertScreen> al = Handle<AlertScreen>::New(this, msg, 160.0F, true);
+			al->Run();
 		}
 	} // namespace gui
 } // namespace spades

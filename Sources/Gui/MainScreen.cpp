@@ -39,11 +39,14 @@ namespace spades {
 		MainScreen::MainScreen(Handle<client::IRenderer> _renderer,
 		                       Handle<client::IAudioDevice> _audioDevice,
 		                       Handle<client::FontManager> _fontManager,
-		                       const std::string& openDocumentPath)
+		                       const std::string& openDocumentPath,
+		                       const std::string& serverAddress)
 		    : renderer(std::move(_renderer)),
 		      audioDevice(std::move(_audioDevice)),
 		      fontManager(std::move(_fontManager)),
-		      pendingDocumentPath(openDocumentPath) {
+		      pendingDocumentPath(openDocumentPath),
+		      pendingServerAddress(serverAddress),
+		      startedForTarget(!openDocumentPath.empty() || !serverAddress.empty()) {
 			SPADES_MARK_FUNCTION();
 			if (!renderer)
 				SPInvalidArgument("renderer");
@@ -276,6 +279,23 @@ namespace spades {
 				OpenDocumentFile(path);
 				return;
 			}
+			// Asked by the desktop to join a server: from here, where a game client
+			// may be created, and once the menus are idle, as a click on Connect
+			// needs them to be. A dialog that is up is answered first.
+			const bool menuIdle = helper->menuIdle;
+			helper->menuIdle = false;
+			if (ui && !subview && menuIdle && !pendingServerAddress.empty()) {
+				std::string address;
+				address.swap(pendingServerAddress);
+				SPLog("Joining '%s', as the desktop asked", address.c_str());
+				// Through the helper, which is what a click in the server list
+				// goes through: it names the server on the loading screen. With
+				// protocol 0.75 (3), unless the address ends with another.
+				std::string msg = helper->ConnectServer(address, 3);
+				if (!msg.empty())
+					helper->errorMessage = msg;
+				return;
+			}
 			if (!subview)
 				return;
 
@@ -314,6 +334,17 @@ namespace spades {
 				throw;
 			}
 
+		}
+
+		void MainScreen::OpenServerAddress(const std::string& address) {
+			SPADES_MARK_FUNCTION();
+			// A game or an editor is not left for a link: whoever is in one
+			// would lose it to a click made somewhere else.
+			if (subview) {
+				SPLog("Not joining '%s': a game or an editor is open", address.c_str());
+				return;
+			}
+			pendingServerAddress = address;
 		}
 
 		void MainScreen::OpenDocumentFile(const std::string& path) {

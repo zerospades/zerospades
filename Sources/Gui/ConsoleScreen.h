@@ -52,6 +52,7 @@ namespace spades {
 			bool AcceptsTextInput() override;
 			AABB2 GetTextInputRect() override;
 			void WheelEvent(float x, float y) override;
+			void OpenServerAddress(const std::string& address) override;
 			bool NeedsAbsoluteMouseCoordinate() override;
 			void RunFrame(float dt) override;
 			void RunFrameLate(float dt) override;

@@ -165,6 +165,8 @@ namespace spades {
 			void AddServerListRow(const std::string& url);
 			void OnAddServerListPressed();
 			void OnServerListPromptClosed(ui::UIElement& sender);
+			/** Says `text` in a dialog in front of the panel. */
+			void ShowMessage(const std::string& text);
 
 		public:
 			/** `modalOwner` is what a dialog opened from the panel stands in front of. */

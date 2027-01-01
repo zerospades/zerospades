@@ -152,6 +152,10 @@ namespace spades {
 
 		void StartupScreen::Start() { startRequested = true; }
 
+		void StartupScreen::OpenServerAddress(const std::string& address) {
+			g_openServerAddress = address;
+		}
+
 		void StartupScreen::Run() {
 			SDL_InitSubSystem(SDL_INIT_VIDEO);
 
@@ -192,8 +196,9 @@ namespace spades {
 				startFlag = runner.RunAndGetStartFlag();
 			}
 
+			// With the server a link asked for while the setup was up, if any.
 			if (startFlag)
-				spades::StartMainScreen();
+				spades::StartMainScreen(std::string(), g_openServerAddress);
 		}
 	} // namespace gui
 } // namespace spades

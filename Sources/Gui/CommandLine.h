@@ -75,6 +75,25 @@ namespace spades {
 	void PrintCommandLineHelp(const char* program);
 
 	/**
+	 * Whether `arg` is a link of the scheme the desktop hands this program
+	 * (`aos:`, in any case), well formed or not. Such a thing is a server
+	 * address or nothing: it is never taken for a file, whatever it ends with.
+	 */
+	bool IsServerLink(const std::string& arg);
+
+	/**
+	 * The server address in what a desktop hands over for an `aos://` link, as
+	 * a browser passes the link it was asked to open: the scheme in lower case
+	 * whatever case it came in, and without the slash a link may end with.
+	 *
+	 * A link comes from a web page, so only what an address is made of gets
+	 * through: a host name, a dotted address or a number, then a port (1 to
+	 * 65535), a protocol version (`:0.75`, `:0.76`), or a port and a version in
+	 * that order. Empty for anything else.
+	 */
+	std::string ServerAddressFromArgument(const std::string& arg);
+
+	/**
 	 * A local path from what a desktop hands over: a `file://` URL as a file
 	 * manager passes one (percent-encoded), or a path, returned unchanged.
 	 */
