@@ -3,34 +3,18 @@
 Open work only; what is done is in the git history. The GL renderer in
 `Sources/Draw/OpenGL/` defines the visual result, not how Vulkan gets there.
 
-## Wrong results
+## Refused or left out rather than drawn
 
-- [ ] **Depth copies wrong under `D24_UNORM_S8_UINT`** — the 1x path copies the depth
+- [ ] **`D24_UNORM_S8_UINT` without multisampling** — the 1x path copies the depth
       aspect bit for bit into an R32F image (`CopyDepthForSampling`), which only reads
-      as depth for `D32_SFLOAT_S8_UINT`. A GPU without that format falls back to D24,
-      whose packed 24-bit integers then read as garbage floats. Convert in a fragment
-      or compute pass there, or refuse Vulkan in setup without D32S8.
-
-- [ ] **Lit models without a map** — the model pipelines take a set without
-      bindings as set 1 when there is no shadow map renderer, yet every lit model
-      shader reads `ShadowSampling` and the cascades there, and `DrawInstances`
-      binds sets 0 and 1 only with a map. A scene that draws a model before a map
-      is set makes an invalid pipeline. Keep placeholder sets alive without a map,
-      as `VulkanSceneLights::noOccupancy` does for the lights.
-
-## Unchecked device support
-
-- [ ] **Optional formats have no fallback** — `R32G32_SFLOAT` filtered (ambient
-      shadows), `A2R10G10B10_UNORM` (radiosity), `D32_SFLOAT` depth (cascades,
-      model previews) and 512-texel 3D images are only reported in the log at
-      device setup (`SDLVulkanDevice::ResolveSampleCount`). Fall back
-      (`R16G16_SFLOAT`, `A2B10G10R10` with a swizzled encode) or refuse Vulkan.
-- [ ] **A swapchain remade in another format** — the 2D render passes and
-      pipelines are built once from the first swapchain's format and not rebuilt
-      should a recreated swapchain pick another.
-- [ ] **Pipeline cache payload** — only the header is validated; a file cut short
-      while being written keeps a valid header. Write to a temporary file and
-      rename, with a length and checksum beside the blob.
+      as depth for `D32_SFLOAT_S8_UINT`. A GPU without that format is refused unless
+      `r_multisamples` is on, whose resolve pass reads any format. A single-sample
+      variant of that pass would serve it.
+- [ ] **Models without a map** — `RenderModel` leaves them out, as the model
+      pipelines bind the map's shadow textures and the cascades' sampling set. GL
+      draws them. No screen of the game does that; a script could. Placeholder sets
+      kept alive without a map, as `VulkanSceneLights::noOccupancy` is for the
+      lights, would draw them.
 
 ## Renderer contract of the UI scale / high-DPI work
 
@@ -43,9 +27,6 @@ re-read whenever the swapchain is made again. What is left of that contract:
       with `mipLevels = 1` (the 6x8 pixel font's enlarged atlases); the default
       falls back to `CreateImage`, whose mip chain blurs that font at fractional
       scales.
-- [ ] **Screenshots hold the scene only** — `ReadBitmap` reads the scene's
-      resolved colour image, so a screenshot leaves out the 2D layer GL's
-      includes (the model editor's bars, the HUD).
 
 ## Unscheduled ideas
 
