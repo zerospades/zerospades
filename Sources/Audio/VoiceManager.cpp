@@ -487,7 +487,7 @@ namespace spades {
 		// Gives `v` a source if it deserves one. `v.score` must be up to date.
 		bool VoiceManager::TryStart(Voice& v, Clock::time_point now) {
 			// The playing voices: how many, the weakest world one, the oldest one,
-			// and one already fading out.
+			// and the one furthest into its fade-out.
 			std::size_t live = 0;
 			Voice* weakest = nullptr;
 			Voice* oldest = nullptr;
@@ -496,7 +496,7 @@ namespace spades {
 				if (o.source < 0)
 					continue;
 				if (o.fadingOut) {
-					if (!fading)
+					if (!fading || o.fadeStart < fading->fadeStart)
 						fading = &o;
 					continue;
 				}
@@ -509,23 +509,22 @@ namespace spades {
 				if (!weakest || o.score < weakest->score)
 					weakest = &o;
 			}
-
 			bool local = v.kind != VoiceKind::World;
+
+			// The voice that gives its source at once, when none is free: the one
+			// furthest into its fade, so that the spare sources do not limit how fast
+			// voices are replaced. Without one, a world voice waits; a local one never
+			// does, and takes the weakest world voice, else the oldest.
+			Voice* cut = nullptr;
 			if (freeSources.empty()) {
-				// A world voice waits for a source. A local one never does: it cuts
-				// short a fading voice, else the weakest world one, else the oldest.
-				Voice* victim = fading ? fading : weakest ? weakest : oldest;
-				if (!local || !victim)
+				cut = fading ? fading : !local ? nullptr : weakest ? weakest : oldest;
+				if (!cut)
 					return false;
-				// A voice that was being stopped ends; any other waits.
-				if (victim->fadingOut && !victim->parking)
-					Release(*victim);
-				else
-					Park(*victim);
-				stats.stolen++;
-			} else if (live >= budget) {
-				// The weakest world voice fades out for a local voice, or for a world
-				// one that is clearly louder.
+			}
+
+			// Past the budget, the weakest world voice fades out for a local voice, or
+			// for a world one that is clearly louder.
+			if (live >= budget && cut != weakest) {
 				bool steals = weakest && (local || v.score >= weakest->score * kStealMargin);
 				if (steals) {
 					FadeOut(*weakest, now);
@@ -533,6 +532,16 @@ namespace spades {
 					stats.stolen++;
 				} else if (!local) {
 					return false;
+				}
+			}
+
+			if (cut) {
+				// A voice that was being stopped ends; any other waits.
+				if (cut->fadingOut && !cut->parking) {
+					Release(*cut);
+				} else {
+					Park(*cut);
+					stats.stolen++;
 				}
 			}
 
