@@ -774,8 +774,8 @@ namespace spades {
 		}
 
 		// Get screen copy images for refraction (copy of main scene, not the render
-		// target). Under MSAA these are the single-sample resolves; identical to the
-		// screen-copy images at 1x.
+		// target): the colour's single-sample copy, and the scene's depth as it
+		// is sampled, drawn before the water's pass.
 		Handle<VulkanImage> screenImage = fbManager->GetWaterRefractionColorImage();
 		Handle<VulkanImage> depthImage = fbManager->GetWaterRefractionDepthImage();
 

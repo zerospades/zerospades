@@ -28,20 +28,19 @@
 namespace spades {
 	namespace draw {
 
-		// Resolves a multisampled depth attachment into a single-sample
-		// R32_SFLOAT colour image (sample 0). Only used when MSAA is on, because
-		// vkCmdResolveImage does not support depth. See DepthResolve.vk.fs for why
-		// the result is a colour image rather than a depth target.
+		// Draws a depth attachment into a single-sample R32_SFLOAT colour image:
+		// sample 0 of a multisampled one, which vkCmdResolveImage does not resolve,
+		// or a single-sample one's depth, which no copy turns into a colour image
+		// whatever its format. Everything that reads the depth reads what this
+		// draws. See DepthResolve.vk.fs for why the result is a colour image
+		// rather than a depth target.
 		//
-		// Call Resolve(cmd, msaaDepth, output):
-		//   * msaaDepth must be in SHADER_READ_ONLY_OPTIMAL (depth aspect view).
+		// Call Resolve(cmd, depth, output):
+		//   * depth must be in SHADER_READ_ONLY_OPTIMAL (depth aspect view).
 		//   * output is an R32_SFLOAT colour image; it ends in
 		//     SHADER_READ_ONLY_OPTIMAL, ready for the depth-reading filters / water.
 		//
-		// The output format (R32_SFLOAT) is the canonical resolved-depth format
-		// used across the renderer; exposed so callers can create matching images.
-		//
-		// ResolveStencil(cmd, msaaDepth, output) does the same for the stencil
+		// ResolveStencil(cmd, depth, output) does the same for the stencil
 		// aspect, through its sampled view (VulkanImage::GetStencilImageView), into
 		// an R8_UINT image (VulkanFramebufferManager::kSampledStencilFormat).
 		class VulkanDepthResolveFilter : public VulkanPostProcessFilter {
@@ -50,7 +49,7 @@ namespace spades {
 
 			VkRenderPass ppRenderPass;
 			VkRenderPass stencilRenderPass; // into an R8_UINT target
-			VkDescriptorSetLayout msDepthDSL;
+			VkDescriptorSetLayout sourceDSL;
 
 			VkPipelineLayout resolveLayout;
 			VkPipeline resolvePipeline;
@@ -63,7 +62,7 @@ namespace spades {
 			// flight share them.
 			struct Target {
 				VulkanImage* output;
-				// The multisampled aspect's sampled view
+				// The attachment's aspect's sampled view
 				VkImageView sourceView;
 				bool stencil;
 				VkFramebuffer framebuffer;
@@ -87,19 +86,16 @@ namespace spades {
 			void Draw(VkCommandBuffer cmd, Target& target);
 
 		public:
-			static constexpr VkFormat kResolvedDepthFormat = VK_FORMAT_R32_SFLOAT;
-
 			VulkanDepthResolveFilter(VulkanRenderer& renderer);
 			~VulkanDepthResolveFilter();
 
-			/** Resolves `msaaDepth` into `output`, unless it already did since the
+			/** Resolves `depth` into `output`, unless it already did since the
 			 * depth last changed (`Invalidate`) */
-			void Resolve(VkCommandBuffer cmd, VulkanImage* msaaDepth, VulkanImage* output);
-			/** Resolves the stencil of `msaaDepth`, in SHADER_READ_ONLY_OPTIMAL, into
+			void Resolve(VkCommandBuffer cmd, VulkanImage* depth, VulkanImage* output);
+			/** Resolves the stencil of `depth`, in SHADER_READ_ONLY_OPTIMAL, into
 			 * `output`, an R8_UINT image left in SHADER_READ_ONLY_OPTIMAL. Every
 			 * call resolves: call it once the stencil's last stamp is drawn. */
-			void ResolveStencil(VkCommandBuffer cmd, VulkanImage* msaaDepth,
-			                    VulkanImage* output);
+			void ResolveStencil(VkCommandBuffer cmd, VulkanImage* depth, VulkanImage* output);
 			/** The depths may have changed since their last resolve: each is
 			 * resolved again */
 			void Invalidate();

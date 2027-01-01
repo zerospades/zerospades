@@ -180,8 +180,8 @@ namespace spades {
 			// scanner shader) with the depth image's own nearest sampler.
 			// A sampler2DShadow hardware-compare sampler was used previously,
 			// but hardware depth-compare is invalid on the R32F color image
-			// that CopySceneDepthForSampling / the MSAA depth-resolve pass
-			// produce (see VulkanFramebufferManager), so the compare is done
+			// that the depth-resolve pass draws (see VulkanFramebufferManager),
+			// so the compare is done
 			// in-shader instead (LensFlareScanner.vk.fs).
 		}
 

@@ -34,15 +34,8 @@ namespace spades {
 	namespace draw {
 		class VulkanSettings;
 		class VulkanImage;
-		class VulkanBuffer;
 
 		class VulkanFramebufferManager {
-			/** Copies `aspect` of `depth`, an attachment, into `sample`, an image
-			 * sampled by fragment shaders and compute: R32F for the depth, R8_UINT for
-			 * the stencil; `depth` stays an attachment */
-			void CopyDepthForSampling(VkCommandBuffer commandBuffer, VulkanImage& depth,
-			                          VkImageAspectFlagBits aspect, VulkanImage& sample);
-
 		public:
 			class BufferHandle {
 				VulkanFramebufferManager *manager;
@@ -97,50 +90,41 @@ namespace spades {
 			// single-sample *Resolve images below before post-processing.
 			VkSampleCountFlagBits sampleCount;
 			bool useMSAA;
-			// Whether the 1x depth copies hold the depth as it is now: set by a
-			// copy, cleared by `InvalidateDepthSamples`
-			bool sceneDepthSampleCurrent = false;
-			bool mirrorDepthSampleCurrent = false;
 
 			// Main render framebuffer
 			VkFramebuffer renderFramebuffer;
 			Handle<VulkanImage> renderColorImage;
 			Handle<VulkanImage> renderDepthImage;
 
-			// Sampled copy of the scene depth (the 1x attachment has no SAMPLED usage)
+			// The scene's depth and stencil as they are sampled: single-sample
+			// colour images (`kSampledDepthFormat`, `kSampledStencilFormat`) that
+			// VulkanDepthResolveFilter draws from the attachment, whatever its format
+			// and sample count
 			Handle<VulkanImage> sceneDepthSampleImage;
-			// And of its stencil, at 1x
 			Handle<VulkanImage> sceneStencilSampleImage;
-			// The mirror's, at 1x with SSAO or r_water 3
+			// The mirror's depth likewise, with SSAO or r_water 3
 			Handle<VulkanImage> mirrorDepthSampleImage;
-			// What the copies into those pass through, at 1x
-			Handle<VulkanBuffer> depthCopyBuffer;
 
-			// Single-sample resolve targets for the scene attachments. Only created
-			// when useMSAA; the post-process chain and any code that *reads* the
-			// finished scene samples these instead of the multisampled attachments
-			// (which can't be linearly sampled). When MSAA is off these stay null and
-			// GetResolved*Image() falls back to the render images.
+			// Single-sample resolve of the scene's colour. Only created when
+			// useMSAA; the post-process chain and any code that *reads* the finished
+			// scene samples it instead of the multisampled attachment. When MSAA is
+			// off it stays null and GetResolvedColorImage() falls back to the render
+			// image.
 			Handle<VulkanImage> renderColorResolveImage;
-			Handle<VulkanImage> renderDepthResolveImage;
-			Handle<VulkanImage> renderStencilResolveImage;
 
 			// Mirror framebuffer for water reflections
 			VkFramebuffer mirrorFramebuffer;
 			Handle<VulkanImage> mirrorColorImage;
 			Handle<VulkanImage> mirrorDepthImage;
 
-			// Single-sample resolves of the mirror images, so the water shader can
+			// Single-sample resolve of the mirror's colour, so the water shader can
 			// sample reflections under MSAA (the mirror attachments are multisampled
-			// for pipeline compatibility with the scene). Colour is R8/16-format like
-			// the scene; depth is the R32F raw-depth convention. Only when useMSAA.
+			// for pipeline compatibility with the scene). Only when useMSAA.
 			Handle<VulkanImage> mirrorColorResolveImage;
-			Handle<VulkanImage> mirrorDepthResolveImage;
 
 			// Screen copy images for water refraction sampling
 			// (can't sample from render targets during the water pass)
 			Handle<VulkanImage> screenCopyColorImage;
-			Handle<VulkanImage> screenCopyDepthImage;
 
 			// Render pass used for all framebuffers
 			VkRenderPass renderPass;
@@ -164,7 +148,9 @@ namespace spades {
 			void CreateRenderPass(bool mirrorDepthRead);
 
 		public:
-			/** The format the scene's stencil is sampled in, copied or resolved */
+			/** The formats the depth and the stencil are sampled in, once drawn from
+			 * the attachment by VulkanDepthResolveFilter */
+			static constexpr VkFormat kSampledDepthFormat = VK_FORMAT_R32_SFLOAT;
 			static constexpr VkFormat kSampledStencilFormat = VK_FORMAT_R8_UINT;
 
 			/** Makes the targets, sized and formatted from the renderer's latched
@@ -187,41 +173,23 @@ namespace spades {
 			Handle<VulkanImage> GetColorImage() { return renderColorImage; }
 
 			// Single-sample views of the finished scene for everything downstream
-			// (post-process, water screen copy, framebuffer readback). Identical to
-			// GetColorImage()/GetDepthImage() when MSAA is off.
+			// (post-process, water screen copy, framebuffer readback). The colour is
+			// GetColorImage() itself when MSAA is off.
 			Handle<VulkanImage> GetResolvedColorImage() {
 				return useMSAA ? renderColorResolveImage : renderColorImage;
 			}
-			Handle<VulkanImage> GetResolvedDepthImage() {
-				return useMSAA ? renderDepthResolveImage : sceneDepthSampleImage;
-			}
+			/** The scene's depth as a single-sample R32F image holding the raw depth,
+			 * read in SHADER_READ_ONLY once VulkanDepthResolveFilter's Resolve drew it */
+			Handle<VulkanImage> GetResolvedDepthImage() { return sceneDepthSampleImage; }
 			/** The scene's stencil as a single-sample R8_UINT image, read in
-			 * SHADER_READ_ONLY: its resolve under MSAA (VulkanDepthResolveFilter's
-			 * ResolveStencil), its copy at 1x (`CopySceneStencilForSampling`). Holds
-			 * the surface bits of VulkanSceneStencil.h once the scene is drawn. */
-			Handle<VulkanImage> GetResolvedStencilImage() {
-				return useMSAA ? renderStencilResolveImage : sceneStencilSampleImage;
-			}
+			 * SHADER_READ_ONLY once VulkanDepthResolveFilter's ResolveStencil drew
+			 * it. Holds the surface bits of VulkanSceneStencil.h once the scene is
+			 * drawn. */
+			Handle<VulkanImage> GetResolvedStencilImage() { return sceneStencilSampleImage; }
 			bool IsMSAA() const { return useMSAA; }
-			/** Tells the depth copies below the depth may have changed since they
-			 * last ran (a new frame, or a draw writing depth after the pre-pass),
-			 * so that each copies again; until then a repeated copy is skipped */
-			void InvalidateDepthSamples();
-
-			// Depth in/out: ATTACHMENT_OPTIMAL; copy ends SHADER_READ_ONLY. No-op under MSAA.
-			void CopySceneDepthForSampling(VkCommandBuffer commandBuffer);
-			/** The scene's stencil into its single-sample copy, as the depth above:
-			 * once its last stamp is drawn, every time, since the depth's copy may
-			 * be taken before the lit pass stamps it. No-op under MSAA. */
-			void CopySceneStencilForSampling(VkCommandBuffer commandBuffer);
-			/** The mirror's depth into its single-sample copy, at 1x with SSAO or
-			 * r_water 3 */
-			void CopyMirrorDepthForSampling(VkCommandBuffer commandBuffer);
-			/** The mirror's depth sampled as the scene's (`GetResolvedDepthImage`): its
-			 * resolve under MSAA, its copy at 1x; R32F, read in SHADER_READ_ONLY */
-			Handle<VulkanImage> GetMirrorResolvedDepthImage() {
-				return useMSAA ? mirrorDepthResolveImage : mirrorDepthSampleImage;
-			}
+			/** The mirror's depth sampled as the scene's (`GetResolvedDepthImage`),
+			 * with SSAO or r_water 3: null otherwise */
+			Handle<VulkanImage> GetMirrorResolvedDepthImage() { return mirrorDepthSampleImage; }
 			VkSampleCountFlagBits GetSampleCount() const { return sampleCount; }
 
 			// Resolves the multisampled scene colour into renderColorResolveImage
@@ -229,7 +197,7 @@ namespace spades {
 			// MSAA is off. Call once after all scene passes (main + water + sprites)
 			// and before post-processing. `currentColorLayout` is the layout the
 			// multisampled colour attachment is in at call time; the resolved image
-			// is left in SHADER_READ_ONLY_OPTIMAL. Depth is resolved separately by
+			// is left in SHADER_READ_ONLY_OPTIMAL. Depth is drawn separately by
 			// VulkanDepthResolveFilter.
 			void ResolveScene(VkCommandBuffer commandBuffer, VkImageLayout currentColorLayout);
 
@@ -271,23 +239,16 @@ namespace spades {
 
 			void CopySceneForWaterSampling(VkCommandBuffer commandBuffer);
 
-			// Single-sample images the water shader samples. These hide MSAA: at 1x
-			// they are the original copy targets; under MSAA they are the resolved
-			// versions (refraction depth reuses the scene's resolved depth, since the
-			// depth behind the water is the scene depth before the water pass).
+			// Single-sample images the water shader samples. The depth behind the
+			// water is the scene's sampled depth, drawn before the water's pass.
 			Handle<VulkanImage> GetWaterRefractionColorImage() { return screenCopyColorImage; }
-			Handle<VulkanImage> GetWaterRefractionDepthImage() {
-				return useMSAA ? renderDepthResolveImage : screenCopyDepthImage;
-			}
+			Handle<VulkanImage> GetWaterRefractionDepthImage() { return sceneDepthSampleImage; }
 			// The mirror the water reflects, at r_water >= 2 only: null below.
 			Handle<VulkanImage> GetWaterMirrorColorImage() {
 				return mirrorColorResolveImage ? mirrorColorResolveImage : mirrorColorImage;
 			}
-			// r_water >= 3 only: the mirror's depth resolved, or copied at 1x
-			Handle<VulkanImage> GetWaterMirrorDepthImage() {
-				return GetMirrorResolvedDepthImage();
-			}
-			Handle<VulkanImage> GetMirrorDepthResolveImage() { return mirrorDepthResolveImage; }
+			// r_water >= 3 only
+			Handle<VulkanImage> GetWaterMirrorDepthImage() { return mirrorDepthSampleImage; }
 		};
 	} // namespace draw
 } // namespace spades

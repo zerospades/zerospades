@@ -21,7 +21,6 @@
 #include "VulkanFramebufferManager.h"
 #include "VulkanSettings.h"
 #include "VulkanImage.h"
-#include "VulkanBuffer.h"
 #include "VulkanSceneStencil.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Core/Debug.h>
@@ -97,12 +96,10 @@ namespace spades {
 			// The scene depth buffer must carry stencil: the x-ray pass reads a bit
 			// the world stamps while the scene is drawn (see VulkanSceneStencil.h).
 			//
-			// D32_SFLOAT_S8_UINT comes first because its depth aspect is a plain
-			// 32-bit float, which is what CopyDepthToSampleImage's DEPTH -> R32_SFLOAT
-			// copy reinterprets. D24_UNORM_S8_UINT is the same 4 bytes per texel but a
-			// 24-bit unorm, so that copy would hand every depth-reading filter a
-			// garbage float; it is kept only as the fallback for hardware that has no
-			// float depth-stencil format. Vulkan guarantees at least one of the two.
+			// D32_SFLOAT_S8_UINT comes first for its precision; D24_UNORM_S8_UINT is
+			// the fallback for hardware that has no float depth-stencil format.
+			// Vulkan guarantees at least one of the two. Whichever it is, it is read
+			// through VulkanDepthResolveFilter, as depth.
 			{
 				auto supportsDepthStencil = [&](VkFormat fmt) {
 					VkFormatProperties props;
@@ -116,13 +113,6 @@ namespace spades {
 					SPLog("Using D32_SFLOAT_S8_UINT depth format");
 				} else if (supportsDepthStencil(VK_FORMAT_D24_UNORM_S8_UINT)) {
 					fbDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
-					// Under MSAA the depth is resolved by a shader pass, which reads
-					// it as depth whatever the format. The single-sample path copies
-					// its bits, which are a float's only for D32_SFLOAT_S8_UINT.
-					if (!useMSAA)
-						SPRaise("This device has no D32_SFLOAT_S8_UINT depth format, which the "
-						        "Vulkan renderer needs without multisampling: set r_multisamples "
-						        "to 2 or more, or use the OpenGL renderer");
 					SPLog("D32_SFLOAT_S8_UINT not supported, using D24_UNORM_S8_UINT depth format");
 				} else {
 					SPRaise("No depth+stencil attachment format is supported by this device");
@@ -143,16 +133,11 @@ namespace spades {
 			renderColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
 			                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
-			// No SAMPLED usage on the depth attachment at 1x: MoltenVK on Intel Macs
-			// gives the scene encoder a nil Metal depth attachment when the depth
-			// texture is renderable+sampled, silently disabling the depth test.
-			// Consumers sample sceneDepthSampleImage instead. Under MSAA the
-			// depth-resolve filter must sample the attachment, so SAMPLED stays.
+			// The depth-resolve filter samples the attachment, both aspects; everything
+			// else samples what it draws from them (`sceneDepthSampleImage`).
 			{
-				VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-				                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-				if (useMSAA)
-					depthUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+				const VkImageUsageFlags depthUsage =
+				  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 				renderDepthImage = Handle<VulkanImage>::New(
 				    device, renderWidth, renderHeight, fbDepthFormat,
 				    VK_IMAGE_TILING_OPTIMAL, depthUsage,
@@ -162,56 +147,40 @@ namespace spades {
 				// may carry only one aspect, so the attachment gets its own view.
 				renderDepthImage->CreateAttachmentImageView();
 				// The stencil resolve samples the other aspect
-				if (useMSAA)
-					renderDepthImage->CreateStencilImageView();
+				renderDepthImage->CreateStencilImageView();
 				renderDepthImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 				                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 			}
 
-			if (!useMSAA) {
-				// Store depth as R32_SFLOAT color image, NOT as D32_SFLOAT depth.
-				// MoltenVK translates sampler2D to Metal's texture2d<float>, but
-				// D32 depth textures require depth2d<float> — reading a D32 image
-				// through sampler2D silently returns 0 on Metal. Using R32F as the
-				// sample target (copied through `depthCopyBuffer`) lets all
-				// post-processing shaders (Fog2, LensFlare scanner, etc.) read
-				// depth as a plain float texture. The MSAA path already does this
-				// via VulkanDepthResolveFilter → R32F color target.
+			// The depth and the stencil as everything downstream samples them:
+			// single-sample colour images, an R32_SFLOAT holding the raw depth and an
+			// R8_UINT holding the stencil, so that the post filters, the water and
+			// the ambient occlusion read them as plain textures whatever the
+			// attachment's format and sample count are. VulkanDepthResolveFilter
+			// draws them.
+			const VkImageUsageFlags sampleUsage =
+			  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+			{
 				sceneDepthSampleImage = Handle<VulkanImage>::New(
-				    device, renderWidth, renderHeight, VK_FORMAT_R32_SFLOAT,
-				    VK_IMAGE_TILING_OPTIMAL,
-				    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+				    device, renderWidth, renderHeight, kSampledDepthFormat,
+				    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
 				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 				sceneDepthSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
 				sceneDepthSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 				                                     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
-				// The scene's stencil, copied the same way: a stencil aspect is a byte
-				// a texel in a buffer, which goes into an R8_UINT image as it is.
 				sceneStencilSampleImage = Handle<VulkanImage>::New(
 				    device, renderWidth, renderHeight, kSampledStencilFormat,
-				    VK_IMAGE_TILING_OPTIMAL,
-				    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+				    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
 				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 				sceneStencilSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
 				// An integer image is never filtered
 				sceneStencilSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
 				                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-				// Vulkan 1.0 copies an image's depth aspect into a buffer, and a buffer
-				// into a colour image, but never one straight into the other
-				// (VUID-vkCmdCopyImage-srcImage-01548): the copies go through this.
-				// A depth aspect is 4 bytes a texel in a buffer; the mirror's depth,
-				// the same size, and the scene's stencil, a byte a texel, share it.
-				depthCopyBuffer = Handle<VulkanBuffer>::New(
-				    device, (VkDeviceSize)renderWidth * (VkDeviceSize)renderHeight * 4,
-				    VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 			}
 
-			// Single-sample resolve targets sampled by the post-process chain. Color
-			// is filled by vkCmdResolveImage; depth by a small depth-resolve pass
-			// (see VulkanDepthResolveFilter). Only needed when multisampling.
+			// The single-sample colour the post-process chain samples, filled by
+			// vkCmdResolveImage. Only needed when multisampling.
 			if (useMSAA) {
 				renderColorResolveImage = Handle<VulkanImage>::New(
 				    device, renderWidth, renderHeight, fbColorFormat,
@@ -222,31 +191,6 @@ namespace spades {
 				renderColorResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
 				renderColorResolveImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
 				                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-				// Resolved depth is stored as R32_SFLOAT *colour* (the raw sample-0
-				// depth value), filled by VulkanDepthResolveFilter. Depth-reading
-				// filters sample it as a normal sampler2D and read .r, exactly as they
-				// do the real depth image at 1x — see DepthResolve.vk.fs.
-				renderDepthResolveImage = Handle<VulkanImage>::New(
-				    device, renderWidth, renderHeight, VK_FORMAT_R32_SFLOAT,
-				    VK_IMAGE_TILING_OPTIMAL,
-				    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-				        VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-				renderDepthResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
-				renderDepthResolveImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
-				                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-				// Resolved stencil, sample 0's as the depth's, filled by the same
-				// filter (StencilResolve.vk.fs)
-				renderStencilResolveImage = Handle<VulkanImage>::New(
-				    device, renderWidth, renderHeight, kSampledStencilFormat,
-				    VK_IMAGE_TILING_OPTIMAL,
-				    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-				renderStencilResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
-				renderStencilResolveImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
-				                                         VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 			}
 
 			VkImageView attachments[] = {
@@ -309,13 +253,9 @@ namespace spades {
 				mirrorColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
 				                                VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
-				// SAMPLED only under MSAA, where the depth-resolve filter reads it; at
-				// 1x it is read through its copy, `mirrorDepthSampleImage`, for the
-				// MoltenVK issue the scene's depth avoids (see `renderDepthImage`)
-				VkImageUsageFlags mirrorDepthUsage =
-				  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-				if (useMSAA)
-					mirrorDepthUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+				// Sampled by the depth-resolve filter, as the scene's
+				const VkImageUsageFlags mirrorDepthUsage =
+				  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 				mirrorDepthImage = Handle<VulkanImage>::New(
 				    device, renderWidth, renderHeight, fbDepthFormat,
 				    VK_IMAGE_TILING_OPTIMAL, mirrorDepthUsage,
@@ -343,14 +283,13 @@ namespace spades {
 					SPRaise("Failed to create Vulkan mirror framebuffer");
 				}
 
-				// At 1x the mirror's ambient occlusion and the water's depth-aware
-				// reflections (r_water 3) read a copy of its depth, as the scene's
-				// readers do (`sceneDepthSampleImage`)
-				if (!useMSAA && ((int)settings.r_ssao != 0 || waterQuality >= 3)) {
+				// The mirror's depth as the scene's is sampled (`sceneDepthSampleImage`),
+				// for the mirror's ambient occlusion and the water's depth-aware
+				// reflections (r_water 3)
+				if ((int)settings.r_ssao != 0 || waterQuality >= 3) {
 					mirrorDepthSampleImage = Handle<VulkanImage>::New(
-					    device, renderWidth, renderHeight, VK_FORMAT_R32_SFLOAT,
-					    VK_IMAGE_TILING_OPTIMAL,
-					    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+					    device, renderWidth, renderHeight, kSampledDepthFormat,
+					    VK_IMAGE_TILING_OPTIMAL, sampleUsage,
 					    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 					mirrorDepthSampleImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
 					mirrorDepthSampleImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
@@ -358,7 +297,7 @@ namespace spades {
 				}
 
 				if (useMSAA) {
-					// Single-sample resolves the water shader samples
+					// The single-sample colour the water shader samples
 					mirrorColorResolveImage = Handle<VulkanImage>::New(
 					    device, renderWidth, renderHeight, fbColorFormat,
 					    VK_IMAGE_TILING_OPTIMAL,
@@ -367,27 +306,14 @@ namespace spades {
 					mirrorColorResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
 					mirrorColorResolveImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
 					                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-					// Its depth for the depth-aware reflections (r_water 3) and the
-					// mirror's screen-space ambient occlusion
-					if (waterQuality >= 3 || (int)settings.r_ssao != 0) {
-						mirrorDepthResolveImage = Handle<VulkanImage>::New(
-						    device, renderWidth, renderHeight, VK_FORMAT_R32_SFLOAT,
-						    VK_IMAGE_TILING_OPTIMAL,
-						    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-						    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-						mirrorDepthResolveImage->CreateImageView(VK_IMAGE_ASPECT_COLOR_BIT);
-						mirrorDepthResolveImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
-						                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-					}
 				}
 				SPLog("Mirror framebuffer created");
 			}
 
 			// The scene as the water sees it through itself (refraction), only with
 			// water: the water draws into the scene, so it cannot sample it
-			// directly. Under MSAA the depth behind the water is the scene's
-			// resolved depth, so only the colour is copied then.
+			// directly. The depth behind the water is the scene's sampled depth,
+			// drawn before the water's pass, so only the colour is copied.
 			if (waterQuality > 0) {
 				SPLog("Creating screen copy images for water sampling");
 				screenCopyColorImage = Handle<VulkanImage>::New(
@@ -399,16 +325,6 @@ namespace spades {
 				screenCopyColorImage->CreateSampler(VK_FILTER_LINEAR, VK_FILTER_LINEAR,
 				                                    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
-				if (!useMSAA) {
-					screenCopyDepthImage = Handle<VulkanImage>::New(
-					    device, renderWidth, renderHeight, fbDepthFormat,
-					    VK_IMAGE_TILING_OPTIMAL,
-					    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-					    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-					screenCopyDepthImage->CreateImageView(VK_IMAGE_ASPECT_DEPTH_BIT);
-					screenCopyDepthImage->CreateSampler(VK_FILTER_NEAREST, VK_FILTER_NEAREST,
-					                                    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-				}
 			}
 
 			// Add main render buffer to managed buffers
@@ -805,238 +721,24 @@ namespace spades {
 		void VulkanFramebufferManager::CopySceneForWaterSampling(VkCommandBuffer commandBuffer) {
 			SPADES_MARK_FUNCTION();
 
-			if (useMSAA) {
-				// MSAA: resolve the multisampled scene colour into the single-sample
-				// screen copy for refraction. The depth behind the water is the scene
-				// depth before the water pass, which is already resolved into
-				// renderDepthResolveImage (GetWaterRefractionDepthImage()), so no depth
-				// copy happens here. Layouts on exit match the 1x path: the screen copy
-				// is SHADER_READ for sampling and the scene colour is back in
-				// SHADER_READ for the water pass's COLOR_ATTACHMENT transition.
-				VkImage srcColor = renderColorImage->GetImage();    // multisampled, SHADER_READ
-				VkImage dstColor = screenCopyColorImage->GetImage(); // single-sample
+			// The scene's colour into the single-sample screen copy the refraction
+			// samples: resolved when multisampled, copied otherwise. The depth
+			// behind the water is the scene's sampled depth, drawn before the
+			// water's pass (GetWaterRefractionDepthImage()), so nothing is done for
+			// it here. Both images end in SHADER_READ_ONLY: the copy to be sampled,
+			// the scene's colour as the water's pass expects to find it.
+			VkImage srcColor = renderColorImage->GetImage();
+			VkImage dstColor = screenCopyColorImage->GetImage();
 
-				VkImageMemoryBarrier pre[2]{};
-				pre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				pre[0].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				pre[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-				pre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				pre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				pre[0].image = srcColor;
-				pre[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-				pre[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-				pre[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-				pre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				pre[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-				pre[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				pre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				pre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				pre[1].image = dstColor;
-				pre[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-				pre[1].srcAccessMask = 0;
-				pre[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-				vkCmdPipelineBarrier(commandBuffer,
-					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-					0, 0, nullptr, 0, nullptr, 2, pre);
-
-				VkImageResolve region{};
-				region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-				region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-				region.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
-				vkCmdResolveImage(commandBuffer,
-					srcColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-					dstColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-				VkImageMemoryBarrier post[2]{};
-				post[0] = pre[1];
-				post[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				post[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				post[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				post[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-				post[1] = pre[0];
-				post[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-				post[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				post[1].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-				post[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-				vkCmdPipelineBarrier(commandBuffer,
-					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-					0, 0, nullptr, 0, nullptr, 2, post);
-				return;
-			}
-
-			// Transition source images to TRANSFER_SRC_OPTIMAL
-			VkImageMemoryBarrier srcBarriers[2]{};
-			srcBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			srcBarriers[0].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			srcBarriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			srcBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarriers[0].image = renderColorImage->GetImage();
-			srcBarriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			srcBarriers[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-			srcBarriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-			srcBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			srcBarriers[1].oldLayout = useMSAA ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			                                   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-			srcBarriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			srcBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			srcBarriers[1].image = renderDepthImage->GetImage();
-			srcBarriers[1].subresourceRange = {DepthStencilBarrierAspects(fbDepthFormat), 0, 1, 0, 1};
-			srcBarriers[1].srcAccessMask = useMSAA ? VK_ACCESS_SHADER_READ_BIT
-			                                       : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-			srcBarriers[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-			// Transition destination images to TRANSFER_DST_OPTIMAL
-			VkImageMemoryBarrier dstBarriers[2]{};
-			dstBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			dstBarriers[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			dstBarriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			dstBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarriers[0].image = screenCopyColorImage->GetImage();
-			dstBarriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			dstBarriers[0].srcAccessMask = 0;
-			dstBarriers[0].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-			dstBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			dstBarriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			dstBarriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			dstBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			dstBarriers[1].image = screenCopyDepthImage->GetImage();
-			dstBarriers[1].subresourceRange = {DepthStencilBarrierAspects(fbDepthFormat), 0, 1, 0, 1};
-			dstBarriers[1].srcAccessMask = 0;
-			dstBarriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-			VkImageMemoryBarrier allBarriers[4] = {srcBarriers[0], srcBarriers[1], dstBarriers[0], dstBarriers[1]};
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				0, 0, nullptr, 0, nullptr, 4, allBarriers);
-
-			// Copy color
-			VkImageCopy colorCopy = {};
-			colorCopy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-			colorCopy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-			colorCopy.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
-			vkCmdCopyImage(commandBuffer,
-			               renderColorImage->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			               screenCopyColorImage->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			               1, &colorCopy);
-
-			// Copy depth
-			VkImageCopy depthCopy = {};
-			depthCopy.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-			depthCopy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-			depthCopy.extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
-			vkCmdCopyImage(commandBuffer,
-			               renderDepthImage->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			               screenCopyDepthImage->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			               1, &depthCopy);
-
-			// Transition screen copies to SHADER_READ_ONLY and source back to SHADER_READ_ONLY
-			VkImageMemoryBarrier postBarriers[4]{};
-			postBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			postBarriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			postBarriers[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			postBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[0].image = renderColorImage->GetImage();
-			postBarriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			postBarriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			postBarriers[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-			postBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			postBarriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			postBarriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-			postBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[1].image = renderDepthImage->GetImage();
-			postBarriers[1].subresourceRange = {DepthStencilBarrierAspects(fbDepthFormat), 0, 1, 0, 1};
-			postBarriers[1].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			postBarriers[1].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
-			postBarriers[2].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			postBarriers[2].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			postBarriers[2].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			postBarriers[2].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[2].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[2].image = screenCopyColorImage->GetImage();
-			postBarriers[2].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-			postBarriers[2].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			postBarriers[2].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-			postBarriers[3].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			postBarriers[3].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			postBarriers[3].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			postBarriers[3].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[3].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			postBarriers[3].image = screenCopyDepthImage->GetImage();
-			postBarriers[3].subresourceRange = {DepthStencilBarrierAspects(fbDepthFormat), 0, 1, 0, 1};
-			postBarriers[3].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			postBarriers[3].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				0, 0, nullptr, 0, nullptr, 4, postBarriers);
-		}
-
-		void VulkanFramebufferManager::InvalidateDepthSamples() {
-			sceneDepthSampleCurrent = false;
-			mirrorDepthSampleCurrent = false;
-		}
-
-		void VulkanFramebufferManager::CopySceneDepthForSampling(VkCommandBuffer commandBuffer) {
-			SPADES_MARK_FUNCTION();
-			// Copied once a frame unless the depth changed since: the ambient
-			// occlusion's copy after the pre-pass serves the post filters too
-			if (useMSAA || sceneDepthSampleCurrent)
-				return;
-			CopyDepthForSampling(commandBuffer, *renderDepthImage, VK_IMAGE_ASPECT_DEPTH_BIT,
-			                     *sceneDepthSampleImage);
-			sceneDepthSampleCurrent = true;
-		}
-
-		void VulkanFramebufferManager::CopySceneStencilForSampling(VkCommandBuffer commandBuffer) {
-			SPADES_MARK_FUNCTION();
-			if (useMSAA)
-				return;
-			CopyDepthForSampling(commandBuffer, *renderDepthImage, VK_IMAGE_ASPECT_STENCIL_BIT,
-			                     *sceneStencilSampleImage);
-		}
-
-		void VulkanFramebufferManager::CopyMirrorDepthForSampling(VkCommandBuffer commandBuffer) {
-			SPADES_MARK_FUNCTION();
-			SPAssert(mirrorDepthSampleImage);
-			if (mirrorDepthSampleCurrent)
-				return;
-			CopyDepthForSampling(commandBuffer, *mirrorDepthImage, VK_IMAGE_ASPECT_DEPTH_BIT,
-			                     *mirrorDepthSampleImage);
-			mirrorDepthSampleCurrent = true;
-		}
-
-		void VulkanFramebufferManager::CopyDepthForSampling(VkCommandBuffer commandBuffer,
-		                                                    VulkanImage& depth,
-		                                                    VkImageAspectFlagBits aspect,
-		                                                    VulkanImage& sample) {
-			// The target was last read by a fragment shader or compute (the ambient
-			// occlusion), and is read by either after
 			VkImageMemoryBarrier pre[2]{};
 			pre[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			pre[0].oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			pre[0].oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			pre[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 			pre[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			pre[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			pre[0].image = depth.GetImage();
-			pre[0].subresourceRange = {DepthStencilBarrierAspects(fbDepthFormat), 0, 1, 0, 1};
-			pre[0].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			pre[0].image = srcColor;
+			pre[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+			pre[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
 			pre[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 
 			pre[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1044,66 +746,50 @@ namespace spades {
 			pre[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 			pre[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			pre[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			pre[1].image = sample.GetImage();
-			// R32F or R8_UINT color target (not D32 depth) — see the sample images'
-			// creation.
+			pre[1].image = dstColor;
 			pre[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 			pre[1].srcAccessMask = 0;
 			pre[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-			// TRANSFER as a source too: the buffer may still be read by the last
-			// copy through it, which this one is not to overwrite
 			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-				  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
+				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
 				0, 0, nullptr, 0, nullptr, 2, pre);
 
-			// The aspect into the buffer, tightly packed from its start: the depth a
-			// 32-bit float a texel for D32_SFLOAT_S8_UINT, the stencil a byte; then
-			// the buffer, bit for bit, into the R32F or R8_UINT image
-			VkBufferImageCopy depthCopy{};
-			depthCopy.imageSubresource = {static_cast<VkImageAspectFlags>(aspect), 0, 0, 1};
-			depthCopy.imageExtent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
-			vkCmdCopyImageToBuffer(commandBuffer, depth.GetImage(),
-			                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			                       depthCopyBuffer->GetBuffer(), 1, &depthCopy);
-
-			VkBufferMemoryBarrier copied{};
-			copied.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-			copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-			copied.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			copied.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			copied.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			copied.buffer = depthCopyBuffer->GetBuffer();
-			copied.offset = 0;
-			copied.size = VK_WHOLE_SIZE;
-			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-			                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &copied, 0,
-			                     nullptr);
-
-			depthCopy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			vkCmdCopyBufferToImage(commandBuffer, depthCopyBuffer->GetBuffer(), sample.GetImage(),
-			                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &depthCopy);
+			const VkImageSubresourceLayers colorLayers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+			const VkExtent3D extent = {(uint32_t)renderWidth, (uint32_t)renderHeight, 1};
+			if (useMSAA) {
+				VkImageResolve region{};
+				region.srcSubresource = colorLayers;
+				region.dstSubresource = colorLayers;
+				region.extent = extent;
+				vkCmdResolveImage(commandBuffer,
+					srcColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					dstColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+			} else {
+				VkImageCopy region{};
+				region.srcSubresource = colorLayers;
+				region.dstSubresource = colorLayers;
+				region.extent = extent;
+				vkCmdCopyImage(commandBuffer,
+					srcColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					dstColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+			}
 
 			VkImageMemoryBarrier post[2]{};
-			post[0] = pre[0];
-			post[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			post[0].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-			post[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			post[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-			                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			post[0] = pre[1];
+			post[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			post[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			post[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			post[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-			post[1] = pre[1];
-			post[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			post[1] = pre[0];
+			post[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 			post[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			post[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			post[1].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 			post[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT,
-				VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-				  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 				0, 0, nullptr, 0, nullptr, 2, post);
 		}
 

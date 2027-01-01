@@ -639,8 +639,8 @@ namespace spades {
 			writes[1].pImageInfo = &imageInfos[0];
 			std::uint32_t writeCount = 2;
 			if (softParticles) {
-				// Resolved depth == raw depth at 1x; the single-sample R32F resolve
-				// under MSAA (a multisampled depth attachment can't be sampled here).
+				// The scene's depth as a single-sample R32F image, whatever the
+				// attachment's sample count
 				Handle<VulkanImage> depth = renderer.GetFramebufferManager()->GetResolvedDepthImage();
 				imageInfos[1] = {depth->GetSampler(), depth->GetImageView(),
 				                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};

@@ -242,8 +242,7 @@ namespace spades {
 			cavityOutlineFilter = stmp::make_unique<VulkanCavityOutlineFilter>(*this);
 			colorCorrectionFilter = stmp::make_unique<VulkanColorCorrectionFilter>(*this);
 			lensFlareFilter = stmp::make_unique<VulkanLensFlareFilter>(*this);
-			if (framebufferManager->IsMSAA())
-				depthResolveFilter = stmp::make_unique<VulkanDepthResolveFilter>(*this);
+			depthResolveFilter = stmp::make_unique<VulkanDepthResolveFilter>(*this);
 			ConfigureAmbientOcclusion();
 
 			inited = true;
@@ -622,8 +621,7 @@ namespace spades {
 		// framebuffer manager's images, so they go first and are made again after.
 		waterRenderer.reset();
 		ambientOcclusion.reset();
-		if (depthResolveFilter)
-			depthResolveFilter->ReleaseTargets();
+		depthResolveFilter->ReleaseTargets();
 		framebufferManager =
 		  stmp::make_unique<VulkanFramebufferManager>(device, settings, renderWidth, renderHeight);
 		waterRenderer = stmp::make_unique<VulkanWaterRenderer>(*this, map);
@@ -1121,61 +1119,49 @@ namespace spades {
 				return;
 
 			const bool mirror = view == VulkanSceneView::View::Mirror;
-			if (framebufferManager->IsMSAA()) {
-				// The multisampled depth, resolved by a fragment pass: never sampled
-				// at 1x, where a copy is (MoltenVK on Intel Macs loses a depth
-				// attachment that is also sampled)
-				VulkanImage& depth = mirror ? *framebufferManager->GetMirrorDepthImage()
-				                            : *framebufferManager->GetDepthImage();
-				VkImageMemoryBarrier depthBarrier{};
-				depthBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				depthBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				depthBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				depthBarrier.image = depth.GetImage();
-				depthBarrier.subresourceRange = {DepthStencilBarrierAspects(depth.GetFormat()), 0,
-				                                 1, 0, 1};
-				depthBarrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				depthBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				depthBarrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-				depthBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-				vkCmdPipelineBarrier(commandBuffer,
-				                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-				                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-				                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
-				                     nullptr, 1, &depthBarrier);
+			// The depth of the pre-pass, drawn into its sampled image
+			VulkanImage& depth = mirror ? *framebufferManager->GetMirrorDepthImage()
+			                            : *framebufferManager->GetDepthImage();
+			VkImageMemoryBarrier depthBarrier{};
+			depthBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+			depthBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			depthBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			depthBarrier.image = depth.GetImage();
+			depthBarrier.subresourceRange = {DepthStencilBarrierAspects(depth.GetFormat()), 0,
+			                                 1, 0, 1};
+			depthBarrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			depthBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			depthBarrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			depthBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer,
+			                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+			                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+			                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+			                     nullptr, 1, &depthBarrier);
 
-				SPAssert(depthResolveFilter);
-				VulkanImage& resolved = mirror ? *framebufferManager->GetMirrorResolvedDepthImage()
-				                               : *framebufferManager->GetResolvedDepthImage();
-				depthResolveFilter->Resolve(commandBuffer, &depth, &resolved);
-				VkMemoryBarrier resolvedToCompute{};
-				resolvedToCompute.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-				resolvedToCompute.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-				resolvedToCompute.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
-				                     &resolvedToCompute, 0, nullptr, 0, nullptr);
+			VulkanImage& resolved = mirror ? *framebufferManager->GetMirrorResolvedDepthImage()
+			                               : *framebufferManager->GetResolvedDepthImage();
+			depthResolveFilter->Resolve(commandBuffer, &depth, &resolved);
+			VkMemoryBarrier resolvedToCompute{};
+			resolvedToCompute.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+			resolvedToCompute.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+			resolvedToCompute.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+			                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+			                     &resolvedToCompute, 0, nullptr, 0, nullptr);
 
-				ambientOcclusion->Render(commandBuffer, currentFrameSlot, view, sceneDef);
+			ambientOcclusion->Render(commandBuffer, currentFrameSlot, view, sceneDef);
 
-				// Back to an attachment, for the lit pass to meet
-				depthBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				depthBarrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				depthBarrier.srcAccessMask = 0;
-				depthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-				                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-				vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-				                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-				                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-				                     0, 0, nullptr, 0, nullptr, 1, &depthBarrier);
-			} else {
-				// A copy of the depth, which stays an attachment
-				if (mirror)
-					framebufferManager->CopyMirrorDepthForSampling(commandBuffer);
-				else
-					framebufferManager->CopySceneDepthForSampling(commandBuffer);
-				ambientOcclusion->Render(commandBuffer, currentFrameSlot, view, sceneDef);
-			}
+			// Back to an attachment, for the lit pass to meet
+			depthBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			depthBarrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			depthBarrier.srcAccessMask = 0;
+			depthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+			                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+			vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+			                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+			                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+			                     0, 0, nullptr, 0, nullptr, 1, &depthBarrier);
 		}
 
 		void VulkanRenderer::RecordDepthPrepass(VkCommandBuffer commandBuffer,
@@ -2280,9 +2266,7 @@ namespace spades {
 			// Process deferred deletions at the start of each frame
 			ProcessDeferredDeletions();
 
-			// The depth copies and resolves of the last frame are not this one's
-			if (framebufferManager)
-				framebufferManager->InvalidateDepthSamples();
+			// The depth resolves of the last frame are not this one's
 			if (depthResolveFilter)
 				depthResolveFilter->Invalidate();
 
@@ -2481,31 +2465,23 @@ namespace spades {
 			mirrorBarriers[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 			mirrorBarriers[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-			// The depth is sampled only by the depth-resolve filter, under MSAA at
-			// r_water 3, the only case its pass stores it; otherwise it stays an
-			// attachment, copied at 1x and r_water 3, and every pass on it next
-			// starts from an undefined layout
-			const bool msaa = framebufferManager->IsMSAA();
-			const bool depthResolved = msaa && (int)settings.r_water >= 3;
+			// The depth is sampled only by the depth-resolve filter, at r_water 3,
+			// the only case its pass stores it; otherwise it stays an attachment,
+			// and every pass on it next starts from an undefined layout
+			const bool depthResolved = (int)settings.r_water >= 3;
 			vkCmdPipelineBarrier(commandBuffer,
 				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
 				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 				0, 0, nullptr, 0, nullptr, depthResolved ? 2 : 1, mirrorBarriers);
 
-			// Under MSAA the mirror attachments are multisampled (for pipeline
-			// compatibility with the scene), but the water shader samples reflections
-			// as a regular sampler2D. Resolve colour (and depth at r_water >= 3) into
-			// the single-sample images the water shader binds via GetWaterMirror*().
-			if (msaa) {
-				framebufferManager->ResolveMirrorColor(commandBuffer,
-					VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-				if ((int)settings.r_water >= 3 && depthResolveFilter) {
-					depthResolveFilter->Resolve(commandBuffer, mirrorDepth.GetPointerOrNull(),
-						framebufferManager->GetMirrorDepthResolveImage().GetPointerOrNull());
-				}
-			} else if ((int)settings.r_water >= 3) {
-				framebufferManager->CopyMirrorDepthForSampling(commandBuffer);
-			}
+			// The water shader samples reflections as a regular sampler2D: the
+			// colour, resolved when multisampled, and at r_water >= 3 the depth,
+			// drawn into its sampled image (GetWaterMirror*()).
+			framebufferManager->ResolveMirrorColor(commandBuffer,
+				VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			if (depthResolved)
+				depthResolveFilter->Resolve(commandBuffer, mirrorDepth.GetPointerOrNull(),
+					framebufferManager->GetMirrorResolvedDepthImage().GetPointerOrNull());
 		}
 
 		// If we're rendering a 3D scene, render it to the offscreen framebuffer first
@@ -2579,14 +2555,11 @@ namespace spades {
 
 			// Ghost model pass: depth prepass then semi-transparent color pass
 		if (modelRenderer) {
-			// The ghosts write depth the pre-pass did not: what was copied or
-			// resolved from it for the ambient occlusion no longer serves later
-			// readers, which copy or resolve it again
-			if (modelRenderer->HasGhosts()) {
-				framebufferManager->InvalidateDepthSamples();
-				if (depthResolveFilter)
-					depthResolveFilter->Invalidate();
-			}
+			// The ghosts write depth the pre-pass did not: what was resolved from
+			// it for the ambient occlusion no longer serves later readers, which
+			// resolve it again
+			if (modelRenderer->HasGhosts())
+				depthResolveFilter->Invalidate();
 			modelRenderer->Prerender(commandBuffer, true);
 			modelRenderer->RenderSunlightPass(commandBuffer, true);
 		}
@@ -2629,16 +2602,13 @@ namespace spades {
 			Handle<VulkanImage> offscreenColor = framebufferManager->GetColorImage();
 			Handle<VulkanImage> offscreenDepth = framebufferManager->GetDepthImage();
 
-			// Under MSAA the scene depth is multisampled and can't be sampled as a
-			// regular sampler2D. It is final after the opaque pass (sprites are
-			// colour-only, water doesn't write depth), so resolve it once here into
-			// the single-sample R32F resolved-depth image and reuse it for everything
-			// downstream: soft particles, water refraction/reflection depth, and the
-			// depth-reading post filters (all via GetResolvedDepthImage()). The raw
-			// multisampled depth is left in SHADER_READ_ONLY, so the per-branch depth
-			// barriers below are skipped under MSAA.
-			const bool msaaScene = framebufferManager->IsMSAA();
-			if (msaaScene && depthResolveFilter) {
+			// The depth is final after the opaque pass (sprites are colour-only,
+			// water doesn't write depth), so it is drawn once here into its
+			// single-sample R32F image, which everything downstream reads: soft
+			// particles, water refraction/reflection depth, and the depth-reading
+			// post filters (all via GetResolvedDepthImage()). The attachment is left
+			// in SHADER_READ_ONLY.
+			{
 				VkImageMemoryBarrier dRead{};
 				dRead.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 				dRead.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -2664,12 +2634,12 @@ namespace spades {
 			}
 
 			{
-				// Transition both colour and depth to shader read-only so the water
-				// pass and the depth-reading post filters can sample them. Soft
+				// Transition the colour to shader read-only so the water pass and
+				// the post filters can sample it. Soft
 				// particles are NOT drawn here: they sample scene depth and so must be
 				// drawn after the water pass (otherwise water occludes them), in a
 				// color-only pass below — see the relocated soft-particle pass.
-				VkImageMemoryBarrier barriers[2]{};
+				VkImageMemoryBarrier barriers[1]{};
 				barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 				barriers[0].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 				barriers[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -2684,34 +2654,11 @@ namespace spades {
 				barriers[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 				barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-				barriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-				barriers[1].oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				barriers[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				barriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				barriers[1].image = offscreenDepth->GetImage();
-				barriers[1].subresourceRange.aspectMask = DepthStencilBarrierAspects(offscreenDepth->GetFormat());
-				barriers[1].subresourceRange.baseMipLevel = 0;
-				barriers[1].subresourceRange.levelCount = 1;
-				barriers[1].subresourceRange.baseArrayLayer = 0;
-				barriers[1].subresourceRange.layerCount = 1;
-				barriers[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-				barriers[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-				// Colour only: under MSAA the depth was already transitioned and
-				// resolved above; at 1x it stays in ATTACHMENT layout (never sampled).
+				// Colour only: the depth was already transitioned and resolved above.
 				vkCmdPipelineBarrier(commandBuffer,
 					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
 					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 					0, 0, nullptr, 0, nullptr, 1u, barriers);
-			}
-
-			// Depth is final here (sprites are colour-only, water doesn't write depth),
-			// and so is the stencil the outlines read
-			if (!msaaScene) {
-				framebufferManager->CopySceneDepthForSampling(commandBuffer);
-				if (OutlinesWanted())
-					framebufferManager->CopySceneStencilForSampling(commandBuffer);
 			}
 
 			// Clear transparent buffers once they've been drawn. Non-soft particles
@@ -2824,7 +2771,7 @@ namespace spades {
 				vkCmdPipelineBarrier(commandBuffer,
 					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
-					0, 0, nullptr, 0, nullptr, msaaScene ? 2u : 1u, backToAttachment);
+					0, 0, nullptr, 0, nullptr, 2, backToAttachment);
 
 				// Begin water render pass with LOAD_OP to preserve scene content
 				VkRenderPassBeginInfo waterRenderPassInfo{};
@@ -2913,7 +2860,7 @@ namespace spades {
 				vkCmdPipelineBarrier(commandBuffer,
 					VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
 					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-					0, 0, nullptr, 0, nullptr, msaaScene ? 2u : 1u, waterPostBarriers);
+					0, 0, nullptr, 0, nullptr, 2, waterPostBarriers);
 			}
 
 			// Clear for next frame, now that both of RenderXRayPass's call sites are
@@ -3005,19 +2952,14 @@ namespace spades {
 				spriteRenderer->Clear();
 			}
 
-			// Under MSAA, resolve the final multisampled scene colour for the
-			// post-process chain. offscreenColor is in SHADER_READ_ONLY_OPTIMAL here
-			// (every branch above ends that way). Depth was already resolved right
-			// after the opaque pass (it doesn't change afterward), so only colour is
-			// resolved now. After this, offscreenColor/offscreenDepth refer to the
-			// resolved images and the depth-reading filters pick them up via
-			// GetResolvedDepthImage().
-			if (msaaScene) {
-				framebufferManager->ResolveScene(commandBuffer,
-				                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-				offscreenColor = framebufferManager->GetResolvedColorImage();
-				offscreenDepth = framebufferManager->GetResolvedDepthImage();
-			}
+			// The final scene colour for the post-process chain, resolved when
+			// multisampled. offscreenColor is in SHADER_READ_ONLY_OPTIMAL here (every
+			// branch above ends that way). The depth was drawn into its sampled image
+			// right after the opaque pass and does not change afterward: the
+			// depth-reading filters pick it up via GetResolvedDepthImage().
+			framebufferManager->ResolveScene(commandBuffer,
+			                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			offscreenColor = framebufferManager->GetResolvedColorImage();
 
 			// --- Post-process ping-pong setup ---
 			// currentInput: image in SHADER_READ_ONLY_OPTIMAL, consumed by each filter.

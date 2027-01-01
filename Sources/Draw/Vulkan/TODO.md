@@ -3,14 +3,6 @@
 Open work only; what is done is in the git history. The GL renderer in
 `Sources/Draw/OpenGL/` defines the visual result, not how Vulkan gets there.
 
-## Refused or left out rather than drawn
-
-- [ ] **`D24_UNORM_S8_UINT` without multisampling** — the 1x path copies the depth
-      aspect bit for bit into an R32F image (`CopyDepthForSampling`), which only reads
-      as depth for `D32_SFLOAT_S8_UINT`. A GPU without that format is refused unless
-      `r_multisamples` is on, whose resolve pass reads any format. A single-sample
-      variant of that pass would serve it.
-
 ## Renderer contract of the UI scale / high-DPI work
 
 The 2D layer is in window units and the swapchain in pixels, as in GL: the

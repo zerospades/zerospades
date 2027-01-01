@@ -38,7 +38,7 @@ namespace spades {
 		      depthSampler(VK_NULL_HANDLE),
 		      ppRenderPass(VK_NULL_HANDLE),
 		      stencilRenderPass(VK_NULL_HANDLE),
-		      msDepthDSL(VK_NULL_HANDLE),
+		      sourceDSL(VK_NULL_HANDLE),
 		      resolveLayout(VK_NULL_HANDLE),
 		      resolvePipeline(VK_NULL_HANDLE),
 		      stencilResolvePipeline(VK_NULL_HANDLE),
@@ -65,7 +65,7 @@ namespace spades {
 			if (stencilResolvePipeline != VK_NULL_HANDLE)
 				vkDestroyPipeline(dev, stencilResolvePipeline, nullptr);
 			if (resolveLayout != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, resolveLayout, nullptr);
-			if (msDepthDSL != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, msDepthDSL, nullptr);
+			if (sourceDSL != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, sourceDSL, nullptr);
 			if (depthSampler != VK_NULL_HANDLE) vkDestroySampler(dev, depthSampler, nullptr);
 			if (ppRenderPass != VK_NULL_HANDLE) vkDestroyRenderPass(dev, ppRenderPass, nullptr);
 			if (stencilRenderPass != VK_NULL_HANDLE)
@@ -84,7 +84,7 @@ namespace spades {
 			dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
 			ppRenderPass = CreateSimpleColorRenderPass(
-			    dev, kResolvedDepthFormat,
+			    dev, VulkanFramebufferManager::kSampledDepthFormat,
 			    VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 			    VK_IMAGE_LAYOUT_UNDEFINED,
 			    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -126,7 +126,7 @@ namespace spades {
 			info.bindingCount = 1;
 			info.pBindings = &b;
 
-			if (vkCreateDescriptorSetLayout(device->GetDevice(), &info, nullptr, &msDepthDSL) != VK_SUCCESS)
+			if (vkCreateDescriptorSetLayout(device->GetDevice(), &info, nullptr, &sourceDSL) != VK_SUCCESS)
 				SPRaise("Failed to create depth-resolve descriptor set layout");
 		}
 
@@ -148,15 +148,23 @@ namespace spades {
 			VkPipelineLayoutCreateInfo li{};
 			li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
 			li.setLayoutCount = 1;
-			li.pSetLayouts = &msDepthDSL;
+			li.pSetLayouts = &sourceDSL;
 			if (vkCreatePipelineLayout(device->GetDevice(), &li, nullptr, &resolveLayout) !=
 			    VK_SUCCESS)
 				SPRaise("Failed to create depth-resolve pipeline layout");
 
+			// A multisampled attachment is read through a multisampled sampler, a
+			// single-sample one through a plain one; the sample count lasts as
+			// long as the renderer does
+			const bool multisampled = renderer.GetFramebufferManager()->IsMSAA();
 			resolvePipeline = CreateResolvePipeline(
-			  "Shaders/Vulkan/PostFilters/DepthResolve.vk.fs.spv", ppRenderPass);
+			  multisampled ? "Shaders/Vulkan/PostFilters/DepthResolve.vk.fs.spv"
+			               : "Shaders/Vulkan/PostFilters/DepthFetch.vk.fs.spv",
+			  ppRenderPass);
 			stencilResolvePipeline = CreateResolvePipeline(
-			  "Shaders/Vulkan/PostFilters/StencilResolve.vk.fs.spv", stencilRenderPass);
+			  multisampled ? "Shaders/Vulkan/PostFilters/StencilResolve.vk.fs.spv"
+			               : "Shaders/Vulkan/PostFilters/StencilFetch.vk.fs.spv",
+			  stencilRenderPass);
 		}
 
 		VkPipeline VulkanDepthResolveFilter::CreateResolvePipeline(const char* fragmentShader,
@@ -185,7 +193,7 @@ namespace spades {
 			rs.cullMode = VK_CULL_MODE_NONE;
 			rs.lineWidth = 1.0f;
 
-			// The resolve target is single-sample even though the source is not.
+			// The target is single-sample whatever the source is
 			VkPipelineMultisampleStateCreateInfo ms{};
 			ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
 			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -287,7 +295,7 @@ namespace spades {
 			ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 			ai.descriptorPool = descPool;
 			ai.descriptorSetCount = 1;
-			ai.pSetLayouts = &msDepthDSL;
+			ai.pSetLayouts = &sourceDSL;
 			if (vkAllocateDescriptorSets(device->GetDevice(), &ai, &t.set) != VK_SUCCESS)
 				SPRaise("Failed to allocate depth-resolve descriptor set");
 
@@ -319,13 +327,13 @@ namespace spades {
 		}
 
 		void VulkanDepthResolveFilter::Resolve(VkCommandBuffer cmd,
-		                                       VulkanImage* msaaDepth,
+		                                       VulkanImage* depth,
 		                                       VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
 
 			// The ambient occlusion's resolve after the depth pre-pass serves what
 			// reads the depth later in the frame, unless something wrote it since
-			Target& target = GetTarget(msaaDepth->GetImageView(), false, output);
+			Target& target = GetTarget(depth->GetImageView(), false, output);
 			if (target.resolved)
 				return;
 			target.resolved = true;
@@ -333,13 +341,13 @@ namespace spades {
 		}
 
 		void VulkanDepthResolveFilter::ResolveStencil(VkCommandBuffer cmd,
-		                                              VulkanImage* msaaDepth,
+		                                              VulkanImage* depth,
 		                                              VulkanImage* output) {
 			SPADES_MARK_FUNCTION();
-			SPAssert(msaaDepth->GetStencilImageView() != VK_NULL_HANDLE);
+			SPAssert(depth->GetStencilImageView() != VK_NULL_HANDLE);
 
 			// Every time: unlike the depth, the stencil changes after the pre-pass
-			Draw(cmd, GetTarget(msaaDepth->GetStencilImageView(), true, output));
+			Draw(cmd, GetTarget(depth->GetStencilImageView(), true, output));
 		}
 
 		void VulkanDepthResolveFilter::Draw(VkCommandBuffer cmd, Target& target) {

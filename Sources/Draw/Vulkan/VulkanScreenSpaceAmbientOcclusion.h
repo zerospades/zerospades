@@ -77,7 +77,7 @@ namespace spades {
 			/**
 			 * Records `view`'s occlusion into its output of frame slot `frameSlot`,
 			 * outside of a render pass, from the depth of its pre-pass, sampled as
-			 * the post filters do: its R32F resolve under MSAA, its R32F copy at 1x
+			 * the post filters do: the R32F image the depth-resolve pass draws
 			 * (`GetResolvedDepthImage`, `GetMirrorResolvedDepthImage`), in
 			 * SHADER_READ_ONLY_OPTIMAL and visible to compute.
 			 */
