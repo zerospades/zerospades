@@ -27,7 +27,8 @@
 namespace spades {
 	namespace draw {
 		VulkanModelRenderer::VulkanModelRenderer(VulkanRenderer& r)
-		    : device(r.GetDevice()),
+		    : renderer(r),
+		      device(r.GetDevice()),
 		      modelCount(0) {
 			SPADES_MARK_FUNCTION();
 		}
@@ -104,7 +105,10 @@ namespace spades {
 			for (const auto& m : models) {
 				VulkanModel* model = m.model;
 				model->renderId = -1;
-				model->Release();
+				// The frame being recorded draws from the model's buffers, and the
+				// client may drop the model before that frame is done: the model
+				// stays until no frame in flight can use it.
+				renderer.QueueForDeletion(Handle<RefCountedObject>(model, false));
 			}
 			models.clear();
 			modelCount = 0;

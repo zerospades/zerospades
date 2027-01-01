@@ -510,6 +510,7 @@ namespace spades {
 			}
 			waveTanksPlaceholder.clear();
 			waveStagingBufferPool.clear();
+			waveStagingFresh = false;
 
 			const float maxAniso = renderer.GetSettings().r_maxAnisotropy;
 			const size_t numLayers = (waterQuality >= 2) ? 3 : 1;
@@ -982,6 +983,22 @@ namespace spades {
 				t->Join();
 			}
 
+			// Take what they made into this frame slot's staging while no tank is
+			// running, as GL uploads between its join and its start: a tank
+			// rewrites its bitmap as soon as it is started again.
+			if (!waveTanksPlaceholder.empty()) {
+				IWaveTank* first = (IWaveTank*)waveTanksPlaceholder[0];
+				const size_t bmpSize = first->GetSize() * first->GetSize() * sizeof(uint32_t);
+				for (size_t i = 0; i < waveTanksPlaceholder.size(); i++) {
+					IWaveTank* tank = (IWaveTank*)waveTanksPlaceholder[i];
+					Handle<VulkanBuffer>& staging = waveStagingBufferPool[
+					  renderer.GetCurrentFrameIndex() * waveTanksPlaceholder.size() + i];
+					memcpy(staging->Map(), tank->GetBitmap(), bmpSize);
+					staging->Unmap();
+				}
+				waveStagingFresh = true;
+			}
+
 			// Start wave simulations for the next frame
 			for (size_t i = 0; i < waveTanksPlaceholder.size(); i++) {
 				IWaveTank* tank = (IWaveTank*)waveTanksPlaceholder[i];
@@ -997,27 +1014,25 @@ namespace spades {
 		void VulkanWaterRenderer::UploadWaveTextures(VkCommandBuffer commandBuffer) {
 			SPADES_MARK_FUNCTION();
 
-			// Upload wave data for all layers
-			if (!waveTanksPlaceholder.empty()) {
-				IWaveTank* t = (IWaveTank*)waveTanksPlaceholder[0];
-				size_t bmpSize = t->GetSize() * t->GetSize() * sizeof(uint32_t);
+			// Upload the wave data `UpdateSimulation` staged for this frame, if the
+			// frame has a scene: without one the waves stand still and stay unseen.
+			if (!waveTanksPlaceholder.empty() && waveStagingFresh) {
+				waveStagingFresh = false;
 
 				Handle<VulkanImage> targetImage = waveImageArray ? waveImageArray : waveImage;
 
-				// Transition to TRANSFER_DST_OPTIMAL
+				// Transition to TRANSFER_DST_OPTIMAL. The vertex shader reads the
+				// waves too, at r_water 2 and above.
 				targetImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 					VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-					VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+					VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+					VK_PIPELINE_STAGE_TRANSFER_BIT);
 
 				// Upload each layer using pooled staging buffers
 				for (size_t i = 0; i < waveTanksPlaceholder.size(); i++) {
-					IWaveTank* tank = (IWaveTank*)waveTanksPlaceholder[i];
 					// This frame slot's staging for the layer
 					Handle<VulkanBuffer>& staging = waveStagingBufferPool[
 					  renderer.GetCurrentFrameIndex() * waveTanksPlaceholder.size() + i];
-					void* data = staging->Map();
-					memcpy(data, tank->GetBitmap(), bmpSize);
-					staging->Unmap();
 
 					if (waveTanksPlaceholder.size() == 1) {
 						targetImage->CopyFromBuffer(commandBuffer, staging->GetBuffer());

@@ -49,7 +49,11 @@ namespace spades {
 			VmaAllocationCreateInfo vmaAllocInfo = {};
 			vmaAllocInfo.requiredFlags = memProperties;
 			if (memProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
-				vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+				// A buffer copied into is one read back (a screenshot), which
+				// memory meant for sequential writes may be very slow at
+				vmaAllocInfo.flags = (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+				                       ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+				                       : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
 			}
 
 			VkResult result = vmaCreateBuffer(device->GetAllocator(), &bufferInfo, &vmaAllocInfo,

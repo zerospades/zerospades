@@ -293,6 +293,9 @@ namespace spades {
 			framebufferManager.reset();
 			programManager = nullptr;
 
+			// The device is idle: nothing retired is still in use
+			deferredDeletions.clear();
+
 			if (temporaryImagePool) {
 				temporaryImagePool->Clear();
 			}
@@ -881,7 +884,8 @@ namespace spades {
 				uploadSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 				uploadSubmit.commandBufferCount = 1;
 				uploadSubmit.pCommandBuffers = &commandBuffer;
-				vkQueueSubmit(device->GetGraphicsQueue(), 1, &uploadSubmit, VK_NULL_HANDLE);
+				if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &uploadSubmit, VK_NULL_HANDLE) != VK_SUCCESS)
+					SPRaise("Failed to submit a one-time command buffer");
 				vkQueueWaitIdle(device->GetGraphicsQueue());
 				vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &commandBuffer);
 
@@ -1475,9 +1479,6 @@ namespace spades {
 			// layer (PresentFrame), and that submission waits for the image and
 			// signals the frame slot's fence. A scene drawn for EndSceneToBitmap
 			// is the frame's last submission: it signals the fence itself.
-			if (sceneToBitmap)
-				vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
-
 			RecordCommandBuffer(currentImageIndex);
 
 			VkSubmitInfo submitInfo{};
@@ -1485,9 +1486,16 @@ namespace spades {
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &commandBuffers[currentImageIndex];
 
+			// The fence is reset only now that the submission is certain to be
+			// tried: were recording to raise with the fence reset, nothing would
+			// signal it again and the next wait on it would never end.
+			if (sceneToBitmap)
+				vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
 			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo,
 			                                sceneToBitmap ? inFlightFences[currentFrameSlot]
 			                                              : VK_NULL_HANDLE);
+			if (result != VK_SUCCESS && sceneToBitmap)
+				RestoreFrameFence();
 			HandleSubmitResult(result, "scene");
 
 			frameImageHeld = sceneToBitmap;
@@ -1824,8 +1832,6 @@ namespace spades {
 				WaitForImageInFlight();
 			}
 
-			vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
-
 			// A 2D-only frame records what the scene would have (uploads, and the
 			// resources kept to placeholders) ahead of its 2D layer
 			VkCommandBuffer submitted[2];
@@ -1860,7 +1866,18 @@ namespace spades {
 			submitInfo.signalSemaphoreCount = 1;
 			submitInfo.pSignalSemaphores = signalSemaphores;
 
+			// Reset only now: see EndScene
+			vkResetFences(device->GetDevice(), 1, &inFlightFences[currentFrameSlot]);
 			VkResult result = vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, inFlightFences[currentFrameSlot]);
+			if (result != VK_SUCCESS) {
+				// Nothing will signal the fence or the semaphore the present would
+				// wait on: the frame is dropped.
+				RestoreFrameFence();
+				sceneUsedInThisFrame = false;
+				presentBlitSource = Handle<VulkanImage>();
+				HandleSubmitResult(result, withScene ? "present" : "2D");
+				return false;
+			}
 			HandleSubmitResult(result, withScene ? "present" : "2D");
 
 			if (readback != VK_NULL_HANDLE)
@@ -1972,12 +1989,14 @@ namespace spades {
 			allocInfo.commandBufferCount = 1;
 
 			VkCommandBuffer cmd;
-			vkAllocateCommandBuffers(device->GetDevice(), &allocInfo, &cmd);
+			if (vkAllocateCommandBuffers(device->GetDevice(), &allocInfo, &cmd) != VK_SUCCESS)
+				SPRaise("Failed to allocate command buffer for screenshot");
 
 			VkCommandBufferBeginInfo beginInfo{};
 			beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 			beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-			vkBeginCommandBuffer(cmd, &beginInfo);
+			if (vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
+				SPRaise("Failed to begin command buffer for screenshot");
 
 			// Offscreen image is in SHADER_READ_ONLY_OPTIMAL at end of frame.
 			VkImageMemoryBarrier barrier{};
@@ -2017,7 +2036,8 @@ namespace spades {
 			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &cmd;
-			vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS)
+				SPRaise("Failed to submit a one-time command buffer");
 			vkQueueWaitIdle(device->GetGraphicsQueue());
 			vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &cmd);
 
@@ -2217,6 +2237,21 @@ namespace spades {
 				waterRenderer->GameMapChanged(x, y, z, map);
 		}
 
+		void VulkanRenderer::RestoreFrameFence() {
+			// A fence can't be signalled by hand: the slot gets a new one, signalled
+			VkDevice vkDevice = device->GetDevice();
+			VkFence& fence = inFlightFences[currentFrameSlot];
+			for (VkFence& inFlight : imagesInFlight)
+				if (inFlight == fence)
+					inFlight = VK_NULL_HANDLE;
+			vkDestroyFence(vkDevice, fence, nullptr);
+			VkFenceCreateInfo fenceInfo{};
+			fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+			fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+			if (vkCreateFence(vkDevice, &fenceInfo, nullptr, &fence) != VK_SUCCESS)
+				SPRaise("Failed to create a frame fence");
+		}
+
 		void VulkanRenderer::HandleSubmitResult(VkResult result, const char* where) {
 			if (result == VK_SUCCESS) {
 				consecutiveSubmitFailures = 0;
@@ -2243,23 +2278,21 @@ namespace spades {
 		void VulkanRenderer::ProcessDeferredDeletions() {
 			SPADES_MARK_FUNCTION();
 
-			// Process deferred deletions for buffers that are no longer in use by the GPU
-			// We keep buffers alive for MAX_FRAMES_IN_FLIGHT frames to ensure the GPU is done with them
-			const uint32_t MAX_FRAMES_IN_FLIGHT = device->GetMaxFramesInFlight();
-
-			auto it = deferredDeletions.begin();
-			while (it != deferredDeletions.end()) {
-				// Calculate how many frames have passed since this buffer was marked for deletion
-				uint32_t framesPassed = frameNumber - it->frameIndex;
-
-				// If enough frames have passed, the GPU is guaranteed to be done with this buffer
-				if (framesPassed >= MAX_FRAMES_IN_FLIGHT) {
-					// The buffer will be automatically destroyed when the Handle reference is released
-					it = deferredDeletions.erase(it);
-				} else {
-					++it;
+			// The frame being recorded has waited on its slot's fence, so what that
+			// slot last submitted is done. An object goes once every slot has been
+			// waited on since it was queued: counting frames instead would let it go
+			// early, as a frame dropped for want of an image waits on nothing.
+			const uint32_t waited = 1u << currentFrameSlot;
+			auto kept = deferredDeletions.begin();
+			for (auto& deletion : deferredDeletions) {
+				deletion.pendingSlots &= ~waited;
+				if (deletion.pendingSlots != 0) {
+					if (&*kept != &deletion)
+						*kept = std::move(deletion);
+					++kept;
 				}
 			}
+			deferredDeletions.erase(kept, deferredDeletions.end());
 		}
 
 		void VulkanRenderer::FlushPendingUploads() {
@@ -2283,7 +2316,8 @@ namespace spades {
 			VkFence fence;
 			vkCreateFence(device->GetDevice(), &fenceInfo, nullptr, &fence);
 
-			vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, fence);
+			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, fence) != VK_SUCCESS)
+				SPRaise("Failed to submit a one-time command buffer");
 			vkWaitForFences(device->GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
 			vkDestroyFence(device->GetDevice(), fence, nullptr);
 
@@ -2308,12 +2342,17 @@ namespace spades {
 	}
 
 	void VulkanRenderer::QueueBufferForDeletion(Handle<VulkanBuffer> buffer) {
-			if (buffer) {
-				DeferredDeletion deletion;
-				deletion.buffer = buffer;
-				deletion.frameIndex = frameNumber;
-				deferredDeletions.push_back(deletion);
-			}
+			if (buffer)
+				QueueForDeletion(Handle<RefCountedObject>(buffer.GetPointerOrNull()));
+		}
+
+		void VulkanRenderer::QueueForDeletion(Handle<RefCountedObject> object) {
+			if (!object)
+				return;
+			DeferredDeletion deletion;
+			deletion.object = std::move(object);
+			deletion.pendingSlots = (1u << device->GetMaxFramesInFlight()) - 1u;
+			deferredDeletions.push_back(std::move(deletion));
 		}
 
 		void VulkanRenderer::RecordCommandBuffer(uint32_t imageIndex) {
@@ -2339,10 +2378,10 @@ namespace spades {
 			beginInfo.pInheritanceInfo = nullptr;
 
 			VkResult result = vkBeginCommandBuffer(commandBuffer, &beginInfo);
-			if (result != VK_SUCCESS) {
-				SPLog("Warning: Failed to begin recording command buffer");
-				return;
-			}
+			// The caller submits the buffer whatever happens here, and one that
+			// was not begun can't be
+			if (result != VK_SUCCESS)
+				SPRaise("Failed to begin recording the frame's command buffer (error code: %d)", result);
 
 			if (waterRenderer) {
 				waterRenderer->UploadWaveTextures(commandBuffer);
@@ -3118,7 +3157,13 @@ namespace spades {
 			// and the whole frame to come out over-bright.
 
 			// Fog shadow / atmospheric in-scatter
-			if ((int)settings.r_fogShadow && fogFilter && mapShadowRenderer && currentInput && currentOutput) {
+			// Fog2 reads the ambient shadows and the radiosity too, and draws
+			// nothing without them: the chain must not move on to an image that
+			// was not drawn to.
+			const bool fogTexturesReady =
+			  mapShadowRenderer &&
+			  (!settings.UsesFog2() || (ambientShadowRenderer && radiosityRenderer));
+			if ((int)settings.r_fogShadow && fogFilter && fogTexturesReady && currentInput && currentOutput) {
 				fogFilter->Filter(commandBuffer, currentInput, currentOutput);
 				advanceChain();
 			}
@@ -3334,10 +3379,8 @@ namespace spades {
 
 		VkCommandBufferBeginInfo beginInfo{};
 		beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-		if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-			SPLog("Warning: Failed to begin recording command buffer");
-			return;
-		}
+		if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS)
+			SPRaise("Failed to begin recording the frame's present command buffer");
 
 		const VkImage swapchainImage = device->GetSwapchainImage(imageIndex);
 		const VkExtent2D swapchainExtent = device->GetSwapchainExtent();
@@ -4171,12 +4214,12 @@ namespace spades {
 				vertices.push_back({line.v2.x, line.v2.y, line.v2.z, line.color.x, line.color.y, line.color.z, line.color.w});
 			}
 
-			Handle<VulkanBuffer> vertexBuffer(new VulkanBuffer(
+			Handle<VulkanBuffer> vertexBuffer = Handle<VulkanBuffer>::New(
 				device,
 				vertices.size() * sizeof(LineVertex),
 				VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-			));
+			);
 			vertexBuffer->UpdateData(vertices.data(), vertices.size() * sizeof(LineVertex));
 
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, debugLinePipeline);

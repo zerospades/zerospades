@@ -264,7 +264,8 @@ namespace spades {
 			submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 			submit.commandBufferCount = 1;
 			submit.pCommandBuffers = &cb;
-			vkQueueSubmit(device->GetGraphicsQueue(), 1, &submit, VK_NULL_HANDLE);
+			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS)
+				SPRaise("Failed to submit a one-time command buffer");
 			vkQueueWaitIdle(device->GetGraphicsQueue());
 			vkFreeCommandBuffers(dev, device->GetCommandPool(), 1, &cb);
 

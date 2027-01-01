@@ -23,6 +23,8 @@
 #include <vulkan/vulkan.h>
 #include <Core/Math.h>
 #include <Core/RefCountedObject.h>
+#include "VulkanFramesInFlight.h"
+#include <array>
 
 namespace spades {
 	namespace gui {
@@ -64,8 +66,10 @@ namespace spades {
 			// depth maps) that the lit shaders bind to read model shadows.
 			VkDescriptorSetLayout samplingSetLayout;
 			VkDescriptorPool samplingPool;
-			VkDescriptorSet samplingDescriptorSet;
-			Handle<VulkanBuffer> samplingUniformBuffer;
+			// A set and a uniform buffer for each frame in flight: a frame writes
+			// its cascade matrices while the frame before it may not have drawn yet.
+			std::array<VkDescriptorSet, MaxFramesInFlight> samplingDescriptorSets;
+			std::array<Handle<VulkanBuffer>, MaxFramesInFlight> samplingUniformBuffers;
 			VkSampler samplingSampler;
 
 			// Returns false when the cascade fit is degenerate; `matrix` is then
@@ -101,7 +105,8 @@ namespace spades {
 
 			// Bound by the map/model sunlight pipelines to sample model shadows.
 			VkDescriptorSetLayout GetSamplingSetLayout() const { return samplingSetLayout; }
-			VkDescriptorSet GetSamplingDescriptorSet() const { return samplingDescriptorSet; }
+			/** The set of the frame being recorded. */
+			VkDescriptorSet GetSamplingDescriptorSet() const;
 		};
 	}
 }

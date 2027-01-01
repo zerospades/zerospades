@@ -157,6 +157,9 @@ namespace spades {
 			Handle<VulkanImage> textureImage;
 			int w, h;
 			int updateBitmapPitch;
+			/** Whether `UpdateSimulation` staged waves the frame has yet to upload. */
+			bool waveStagingFresh = false;
+
 			std::vector<uint32_t> updateBitmap;
 			std::vector<uint32_t> bitmap;
 

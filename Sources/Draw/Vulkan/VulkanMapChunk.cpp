@@ -76,7 +76,10 @@ namespace spades {
 				return;
 
 			if (!b) {
-				// Release buffers
+				// Release the buffers once no frame in flight can still draw from
+				// them: the chunk may have been drawn by the last frame submitted.
+				renderer.GetRenderer().QueueBufferForDeletion(vertexBuffer);
+				renderer.GetRenderer().QueueBufferForDeletion(indexBuffer);
 				vertexBuffer.Set(nullptr, false);
 				indexBuffer.Set(nullptr, false);
 

@@ -26,6 +26,18 @@
 
 namespace spades {
 	namespace draw {
+		// On an Intel Mac every image gets memory of its own, which keeps MoltenVK
+		// off its MTLHeap-based path: that one trips placement heap assertions on
+		// the Intel GPUs without that Metal feature. Elsewhere images share blocks:
+		// an allocation each would count against `maxMemoryAllocationCount`, which
+		// a device may hold to 4096.
+#if defined(__APPLE__) && defined(__x86_64__)
+		static const VmaAllocationCreateFlags kImageAllocationFlags =
+		  VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+#else
+		static const VmaAllocationCreateFlags kImageAllocationFlags = 0;
+#endif
+
 
 		VulkanImage::VulkanImage(Handle<gui::SDLVulkanDevice> dev, uint32_t w, uint32_t h,
 		                         VkFormat fmt, VkImageTiling tiling, VkImageUsageFlags usage,
@@ -64,13 +76,10 @@ namespace spades {
 			imageInfo.samples = samples;
 			imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-			// Use dedicated allocation for images to avoid MoltenVK's MTLHeap-based
-			// allocation path, which triggers placement heap assertions on Intel GPUs
-			// that don't support this Metal feature. VMA handles the dedicated
-			// VkMemoryDedicatedAllocateInfo pNext chain automatically when this flag is set.
+			// See kImageAllocationFlags
 			VmaAllocationCreateInfo vmaAllocInfo = {};
 			vmaAllocInfo.requiredFlags = properties;
-			vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+			vmaAllocInfo.flags = kImageAllocationFlags;
 
 			VkResult result = vmaCreateImage(device->GetAllocator(), &imageInfo, &vmaAllocInfo,
 			                                 &image, &allocation, nullptr);
@@ -120,10 +129,10 @@ namespace spades {
 			imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 			imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-			// Dedicated allocation for images (see first constructor for rationale)
+			// See kImageAllocationFlags
 			VmaAllocationCreateInfo vmaAllocInfo = {};
 			vmaAllocInfo.requiredFlags = properties;
-			vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+			vmaAllocInfo.flags = kImageAllocationFlags;
 
 			VkResult result = vmaCreateImage(device->GetAllocator(), &imageInfo, &vmaAllocInfo,
 			                                 &image, &allocation, nullptr);
@@ -482,7 +491,10 @@ namespace spades {
 				barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
 				vkCmdPipelineBarrier(commandBuffer,
-					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+					VK_PIPELINE_STAGE_TRANSFER_BIT,
+					// Any shader stage may read the mipmaps next, the water's vertex
+					// shader for one
+					VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 					0, nullptr, 0, nullptr, 1, &barrier);
 
 				if (mipWidth > 1) mipWidth /= 2;
@@ -497,7 +509,10 @@ namespace spades {
 			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
 			vkCmdPipelineBarrier(commandBuffer,
-				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+				VK_PIPELINE_STAGE_TRANSFER_BIT,
+					// Any shader stage may read the mipmaps next, the water's vertex
+					// shader for one
+					VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 				0, nullptr, 0, nullptr, 1, &barrier);
 
 			currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

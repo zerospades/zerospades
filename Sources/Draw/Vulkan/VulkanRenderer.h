@@ -88,8 +88,10 @@ namespace spades {
 
 			// Deferred deletion queue entry
 			struct DeferredDeletion {
-				Handle<VulkanBuffer> buffer;
-				uint32_t frameIndex; // Frame when this buffer was marked for deletion
+				Handle<RefCountedObject> object;
+				// The frame slots whose fences have yet to be waited on before
+				// nothing submitted can still use the object, a bit each
+				uint32_t pendingSlots;
 			};
 
 			// Pending texture upload (staged, not yet submitted)
@@ -357,6 +359,9 @@ namespace spades {
 
 			// Deferred deletion queue management
 			void ProcessDeferredDeletions();
+			/** Gives the current frame slot a signalled fence again, after a
+			 * submission that was to signal it failed. */
+			void RestoreFrameFence();
 			void FlushPendingUploads();
 
 			// Handles the result of a per-frame queue submit. Logs the first
@@ -551,6 +556,8 @@ namespace spades {
 
 			// Queue a buffer for deferred deletion (will be deleted after GPU is done with it)
 			void QueueBufferForDeletion(Handle<VulkanBuffer> buffer);
+			/** Keeps `object` alive until no frame in flight can still be using it. */
+			void QueueForDeletion(Handle<RefCountedObject> object);
 
 			// Temporary image pool for render target reuse
 			VulkanTemporaryImagePool* GetTemporaryImagePool() { return temporaryImagePool.GetPointerOrNull(); }

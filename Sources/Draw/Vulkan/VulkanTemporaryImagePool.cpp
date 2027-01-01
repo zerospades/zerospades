@@ -73,7 +73,7 @@ namespace spades {
 				}
 			}
 
-			Handle<VulkanImage> newImage = new VulkanImage(
+			Handle<VulkanImage> newImage = Handle<VulkanImage>::New(
 				device, width, height, format,
 				VK_IMAGE_TILING_OPTIMAL,
 				// TRANSFER_SRC/DST are needed because these images are not only

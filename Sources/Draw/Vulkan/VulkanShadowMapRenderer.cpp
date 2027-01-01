@@ -63,7 +63,7 @@ namespace spades {
 		  descriptorPool(VK_NULL_HANDLE),
 		  samplingSetLayout(VK_NULL_HANDLE),
 		  samplingPool(VK_NULL_HANDLE),
-		  samplingDescriptorSet(VK_NULL_HANDLE),
+		  samplingDescriptorSets{},
 		  samplingSampler(VK_NULL_HANDLE) {
 			SPADES_MARK_FUNCTION();
 
@@ -236,7 +236,8 @@ namespace spades {
 			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &commandBuffer;
-			vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
+			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS)
+				SPRaise("Failed to submit a one-time command buffer");
 			vkQueueWaitIdle(device->GetGraphicsQueue());
 			vkFreeCommandBuffers(vkDevice, device->GetCommandPool(), 1, &commandBuffer);
 		}
@@ -339,7 +340,7 @@ namespace spades {
 			VkVertexInputAttributeDescription attributeDescription{};
 			attributeDescription.binding = 0;
 			attributeDescription.location = 0;
-			attributeDescription.format = VK_FORMAT_R8G8B8_UINT; // uint8 x, y, z
+			attributeDescription.format = VK_FORMAT_R8G8B8A8_UINT; // uint8 x, y, z
 			attributeDescription.offset = 0;
 
 			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
@@ -524,16 +525,16 @@ namespace spades {
 			}
 
 			// Cascade-matrix UBO (host-visible, updated each frame). Start disabled.
-			samplingUniformBuffer = Handle<VulkanBuffer>::New(
-				device, sizeof(SamplingUniforms),
-				VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-			{
+			for (auto& buffer : samplingUniformBuffers) {
+				buffer = Handle<VulkanBuffer>::New(
+					device, sizeof(SamplingUniforms),
+					VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 				SamplingUniforms init{};
 				init.enabled = 0;
-				void* dst = samplingUniformBuffer->Map();
+				void* dst = buffer->Map();
 				memcpy(dst, &init, sizeof(init));
-				samplingUniformBuffer->Unmap();
+				buffer->Unmap();
 			}
 
 			// Layout: binding 0 = UBO (read in VS + FS), bindings 1..N = depth maps (FS).
@@ -563,15 +564,15 @@ namespace spades {
 
 			VkDescriptorPoolSize poolSizes[2]{};
 			poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			poolSizes[0].descriptorCount = 1;
+			poolSizes[0].descriptorCount = MaxFramesInFlight;
 			poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			poolSizes[1].descriptorCount = NumSlices;
+			poolSizes[1].descriptorCount = NumSlices * MaxFramesInFlight;
 
 			VkDescriptorPoolCreateInfo poolInfo{};
 			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 			poolInfo.poolSizeCount = 2;
 			poolInfo.pPoolSizes = poolSizes;
-			poolInfo.maxSets = 1;
+			poolInfo.maxSets = MaxFramesInFlight;
 			if (vkCreateDescriptorPool(vkDevice, &poolInfo, nullptr, &samplingPool) != VK_SUCCESS) {
 				SPRaise("Failed to create shadow sampling descriptor pool");
 			}
@@ -579,47 +580,52 @@ namespace spades {
 			VkDescriptorSetAllocateInfo allocInfo{};
 			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 			allocInfo.descriptorPool = samplingPool;
-			allocInfo.descriptorSetCount = 1;
-			allocInfo.pSetLayouts = &samplingSetLayout;
-			if (vkAllocateDescriptorSets(vkDevice, &allocInfo, &samplingDescriptorSet) != VK_SUCCESS) {
+			std::array<VkDescriptorSetLayout, MaxFramesInFlight> setLayouts;
+			setLayouts.fill(samplingSetLayout);
+			allocInfo.descriptorSetCount = MaxFramesInFlight;
+			allocInfo.pSetLayouts = setLayouts.data();
+			if (vkAllocateDescriptorSets(vkDevice, &allocInfo, samplingDescriptorSets.data()) != VK_SUCCESS) {
 				SPRaise("Failed to allocate shadow sampling descriptor set");
 			}
 
-			// The depth images never change, so write the whole set once here; only the
+			// The depth images never change, so write the whole sets once here; only the
 			// UBO contents are updated per frame.
-			VkDescriptorBufferInfo bufInfo{};
-			bufInfo.buffer = samplingUniformBuffer->GetBuffer();
-			bufInfo.offset = 0;
-			bufInfo.range = sizeof(SamplingUniforms);
+			for (int slot = 0; slot < MaxFramesInFlight; slot++) {
+				const VkDescriptorSet samplingDescriptorSet = samplingDescriptorSets[slot];
+				VkDescriptorBufferInfo bufInfo{};
+				bufInfo.buffer = samplingUniformBuffers[slot]->GetBuffer();
+				bufInfo.offset = 0;
+				bufInfo.range = sizeof(SamplingUniforms);
 
-			std::vector<VkDescriptorImageInfo> imageInfos(NumSlices);
-			std::vector<VkWriteDescriptorSet> writes;
+				std::vector<VkDescriptorImageInfo> imageInfos(NumSlices);
+				std::vector<VkWriteDescriptorSet> writes;
 
-			VkWriteDescriptorSet uboWrite{};
-			uboWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			uboWrite.dstSet = samplingDescriptorSet;
-			uboWrite.dstBinding = 0;
-			uboWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			uboWrite.descriptorCount = 1;
-			uboWrite.pBufferInfo = &bufInfo;
-			writes.push_back(uboWrite);
+				VkWriteDescriptorSet uboWrite{};
+				uboWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				uboWrite.dstSet = samplingDescriptorSet;
+				uboWrite.dstBinding = 0;
+				uboWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+				uboWrite.descriptorCount = 1;
+				uboWrite.pBufferInfo = &bufInfo;
+				writes.push_back(uboWrite);
 
-			for (int i = 0; i < NumSlices; i++) {
-				imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-				imageInfos[i].imageView = shadowMapImages[i]->GetImageView();
-				imageInfos[i].sampler = samplingSampler;
+				for (int i = 0; i < NumSlices; i++) {
+					imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+					imageInfos[i].imageView = shadowMapImages[i]->GetImageView();
+					imageInfos[i].sampler = samplingSampler;
 
-				VkWriteDescriptorSet texWrite{};
-				texWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				texWrite.dstSet = samplingDescriptorSet;
-				texWrite.dstBinding = (uint32_t)(1 + i);
-				texWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				texWrite.descriptorCount = 1;
-				texWrite.pImageInfo = &imageInfos[i];
-				writes.push_back(texWrite);
+					VkWriteDescriptorSet texWrite{};
+					texWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					texWrite.dstSet = samplingDescriptorSet;
+					texWrite.dstBinding = (uint32_t)(1 + i);
+					texWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+					texWrite.descriptorCount = 1;
+					texWrite.pImageInfo = &imageInfos[i];
+					writes.push_back(texWrite);
+				}
+
+				vkUpdateDescriptorSets(vkDevice, (uint32_t)writes.size(), writes.data(), 0, nullptr);
 			}
-
-			vkUpdateDescriptorSets(vkDevice, (uint32_t)writes.size(), writes.data(), 0, nullptr);
 
 			SPLog("Shadow sampling resources created successfully");
 		}
@@ -629,11 +635,12 @@ namespace spades {
 
 			VkDevice vkDevice = device->GetDevice();
 
-			samplingUniformBuffer = nullptr;
+			for (auto& buffer : samplingUniformBuffers)
+				buffer = nullptr;
 			if (samplingPool != VK_NULL_HANDLE) {
 				vkDestroyDescriptorPool(vkDevice, samplingPool, nullptr);
 				samplingPool = VK_NULL_HANDLE;
-				samplingDescriptorSet = VK_NULL_HANDLE;
+				samplingDescriptorSets.fill(VK_NULL_HANDLE);
 			}
 			if (samplingSetLayout != VK_NULL_HANDLE) {
 				vkDestroyDescriptorSetLayout(vkDevice, samplingSetLayout, nullptr);
@@ -918,19 +925,25 @@ namespace spades {
 			for (int i = 0; i < NumSlices; i++)
 				u.cascadeMatrix[i] = matrices[i];
 			u.enabled = 1;
-			void* dst = samplingUniformBuffer->Map();
+			VulkanBuffer& buffer = *samplingUniformBuffers[renderer.GetCurrentFrameIndex()];
+			void* dst = buffer.Map();
 			memcpy(dst, &u, sizeof(u));
-			samplingUniformBuffer->Unmap();
+			buffer.Unmap();
+		}
+
+		VkDescriptorSet VulkanShadowMapRenderer::GetSamplingDescriptorSet() const {
+			return samplingDescriptorSets[renderer.GetCurrentFrameIndex()];
 		}
 
 		void VulkanShadowMapRenderer::SetSamplingDisabled() {
 			// Cascade not rendered this frame (r_fogShadow off): tell the lit shaders
 			// to skip model-shadow sampling. Matrices are left stale but unread.
 			int32_t disabled = 0;
-			void* dst = samplingUniformBuffer->Map();
+			VulkanBuffer& buffer = *samplingUniformBuffers[renderer.GetCurrentFrameIndex()];
+			void* dst = buffer.Map();
 			memcpy(static_cast<char*>(dst) + offsetof(SamplingUniforms, enabled),
 			       &disabled, sizeof(disabled));
-			samplingUniformBuffer->Unmap();
+			buffer.Unmap();
 		}
 
 		bool VulkanShadowMapRenderer::Cull(const AABB3& box) {
