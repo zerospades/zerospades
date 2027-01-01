@@ -54,6 +54,7 @@ namespace spades {
 		class VulkanWaterRenderer;
 		class VulkanFlatMapRenderer;
 		class VulkanShadowMapRenderer;
+		class VulkanMapLighting;
 		class VulkanMapShadowRenderer;
 		class VulkanFramebufferManager;
 		class VulkanProgramManager;
@@ -206,6 +207,8 @@ namespace spades {
 
 			// The frame's dynamic lights as the lit shaders read them
 			std::unique_ptr<VulkanSceneLights> sceneLights;
+			/** The lit pipelines' set 0, whether a map is set or not */
+			std::unique_ptr<VulkanMapLighting> mapLighting;
 			// How the scene's passes see the world, the same for every draw of a pass
 			std::unique_ptr<VulkanSceneView> sceneView;
 
@@ -445,6 +448,7 @@ namespace spades {
 
 			/** The frame's dynamic lights, which the lit pipelines bind as set 2 */
 			VulkanSceneLights& GetSceneLights() { return *sceneLights; }
+			VulkanMapLighting& GetMapLighting() { return *mapLighting; }
 			bool IsRenderingMirror() const { return renderingMirror; }
 			/** The size the scene is drawn and post-processed at: the window's,
 			 * scaled by `r_scale` as GL does. The final blit scales it to the
@@ -519,7 +523,8 @@ namespace spades {
 			// Vulkan-specific methods
 			VulkanMapRenderer* GetMapRenderer() { return mapRenderer.get(); }
 			VulkanModelRenderer* GetModelRenderer() { return modelRenderer.get(); }
-			VulkanShadowMapRenderer* GetShadowMapRenderer() { return shadowMapRenderer.get(); }
+			/** The model shadows' cascades, there from start to shutdown */
+			VulkanShadowMapRenderer& GetShadowMapRenderer() { return *shadowMapRenderer; }
 			VulkanMapShadowRenderer* GetMapShadowRenderer() { return mapShadowRenderer.get(); }
 			VulkanAmbientShadowRenderer* GetAmbientShadowRenderer() { return ambientShadowRenderer.get(); }
 			VulkanRadiosityRenderer* GetRadiosityRenderer() { return radiosityRenderer.get(); }

@@ -38,6 +38,7 @@
 #include "VulkanMapShadowRenderer.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanGlareRenderer.h"
+#include "VulkanMapLighting.h"
 #include "VulkanSceneLights.h"
 #include "VulkanMapOccupancy.h"
 #include "VulkanSceneView.h"
@@ -201,6 +202,12 @@ namespace spades {
 			  *this, device->GetMaxFramesInFlight());
 			sceneView = stmp::make_unique<VulkanSceneView>(*this, device->GetMaxFramesInFlight());
 
+			// What the lit pipelines are laid out from besides those two: the map's
+			// own light (set 0) and the model shadows' cascades (set 1). Both last
+			// as long as the renderer, so that no pipeline depends on a map.
+			mapLighting = stmp::make_unique<VulkanMapLighting>(*this);
+			shadowMapRenderer = stmp::make_unique<VulkanShadowMapRenderer>(*this);
+
 			// Programs that take the dynamic lights say so (`*sceneLights*`), as set
 			// 2; set 1 is the model shadows' in the lit pipelines, which they lack.
 			programManager->RegisterDirectiveSetLayouts(
@@ -216,6 +223,8 @@ namespace spades {
 			// rather than on the first frame that draws a sprite
 			spriteRenderer->PreparePipeline();
 			longSpriteRenderer->PreparePipeline();
+			// The models' too, which every model shares
+			VulkanOptimizedVoxelModel::PrepareSharedPipelines(*this);
 
 			// Post-process filters. fogFilter is created unconditionally —
 			// the mapShadowRenderer it samples is created lazily on SetGameMap,
@@ -517,6 +526,7 @@ namespace spades {
 		DestroyDebugLinePipeline();
 		glareRenderer.reset();
 		modelOverlayRenderer.reset();
+		mapLighting.reset();
 		sceneLights.reset();
 		sceneView.reset();
 
@@ -904,11 +914,12 @@ namespace spades {
 			// renderers' worker threads read the map shadow renderer's bitmap and
 			// the map: replacing that renderer while a worker still ran would
 			// leave it reading freed memory. Destroying them joins their workers.
+			// The lit pipelines' set lets go of the map's textures first.
+			mapLighting->ClearMap();
 			radiosityRenderer.reset();
 			ambientShadowRenderer.reset();
 			mapRenderer.reset();
 			flatMapRenderer.reset();
-			shadowMapRenderer.reset();
 			mapOccupancy.reset();
 			mapShadowRenderer.reset();
 
@@ -926,31 +937,21 @@ namespace spades {
 				  *this, *map, device->GetMaxFramesInFlight());
 			}
 
-			// Initialize shadow map renderer first: the map/model sunlight pipeline
-			// layouts reference its sampling descriptor-set layout (set 1). The models'
-			// shared pipelines were made with the previous map's (or none): remade on
-			// their next draw with this one's.
-			VulkanOptimizedVoxelModel::InvalidateSharedPipeline(device.GetPointerOrNull());
-			if (map) {
-				shadowMapRenderer = stmp::make_unique<VulkanShadowMapRenderer>(*this);
-			}
-
 			// Initialize map renderer
 			if (map) {
+				// The map's own light, for every lit pipeline: the device is idle
+				VulkanMapLighting::MapTextures textures{};
+				textures.mapShadow = mapShadowRenderer->GetShadowImage();
+				textures.ambientShadow = ambientShadowRenderer->GetImageView();
+				textures.ambientShadowSampler = ambientShadowRenderer->GetSampler();
+				textures.radiosity = {
+				  radiosityRenderer->GetImageViewFlat(), radiosityRenderer->GetImageViewX(),
+				  radiosityRenderer->GetImageViewY(), radiosityRenderer->GetImageViewZ()};
+				textures.radiositySampler = radiosityRenderer->GetSampler();
+				mapLighting->SetMap(textures);
+
 				mapRenderer = stmp::make_unique<VulkanMapRenderer>(map, *this);
 				mapRenderer->CreatePipelines(framebufferManager->GetRenderPass()); // Use offscreen render pass for 3D rendering
-				// Link shadow texture to map renderer
-				if (mapShadowRenderer && ambientShadowRenderer && radiosityRenderer) {
-					mapRenderer->UpdateShadowDescriptor(
-						mapShadowRenderer->GetShadowImage(),
-						ambientShadowRenderer->GetImageView(),
-						ambientShadowRenderer->GetSampler(),
-						radiosityRenderer->GetImageViewFlat(),
-						radiosityRenderer->GetImageViewX(),
-						radiosityRenderer->GetImageViewY(),
-						radiosityRenderer->GetImageViewZ(),
-						radiosityRenderer->GetSampler());
-				}
 			}
 
 			// Initialize flat map renderer (minimap)
@@ -962,11 +963,6 @@ namespace spades {
 			if (waterRenderer) {
 				waterRenderer->SetGameMap(map);
 			}
-
-			// The models' pipelines for this map, made from its renderers' layouts:
-			// here, not while the first frame on it records
-			if (map)
-				VulkanOptimizedVoxelModel::PrepareSharedPipelines(*this);
 		}
 
 		void VulkanRenderer::SetFogDistance(float distance) {
@@ -1345,20 +1341,6 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 			EnsureInitialized();
 			EnsureSceneStarted();
-
-			// The model pipelines take the map's shadow textures and the cascades'
-			// sampling set from the map's renderers: without a map there is nothing
-			// valid to bind for them, so the model is left out. No screen of the
-			// game draws a model without a map.
-			if (!map) {
-				static bool reported = false;
-				if (!reported) {
-					reported = true;
-					SPLog("Warning: a model was drawn without a map, which the Vulkan "
-					      "renderer does not draw");
-				}
-				return;
-			}
 
 			// Forward to model renderer
 			if (modelRenderer) {
@@ -2369,9 +2351,9 @@ namespace spades {
 		// (the fog in-scatter uses the separate 512² map shadow). So model shadows
 		// work with fog off.
 		// No sun, no shadow to cast: at night the cascades are left out altogether.
-		if (sceneUsedInThisFrame && shadowMapRenderer && settings.r_modelShadows && GetSunlight() > 0.0F) {
+		if (sceneUsedInThisFrame && settings.r_modelShadows && GetSunlight() > 0.0F) {
 			shadowMapRenderer->Render(commandBuffer);
-		} else if (shadowMapRenderer) {
+		} else {
 			// Cascade not rendered this frame: keep the sampling UBO marked disabled
 			// so the lit shaders skip (stale) model-shadow lookups.
 			shadowMapRenderer->SetSamplingDisabled();

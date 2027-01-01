@@ -19,6 +19,7 @@
  */
 
 #include "VulkanSpriteRenderer.h"
+#include "VulkanMapLighting.h"
 #include "VulkanSettings.h"
 #include "VulkanPushConstants.h"
 
@@ -532,21 +533,14 @@ namespace spades {
 				SPRaise("Failed to create the sprite layer sampler");
 		}
 
-		bool VulkanSpriteRenderer::PrepareLitPipeline() {
-			VulkanMapRenderer* mapRenderer = renderer.GetMapRenderer();
-			VulkanShadowMapRenderer* shadowMapRenderer = renderer.GetShadowMapRenderer();
-			if (!mapRenderer || !shadowMapRenderer ||
-			    mapRenderer->GetShadowDescriptorSet() == VK_NULL_HANDLE ||
-			    shadowMapRenderer->GetSamplingDescriptorSet() == VK_NULL_HANDLE)
-				return false;
+		void VulkanSpriteRenderer::PrepareLitPipeline() {
 			if (litPipeline != VK_NULL_HANDLE)
-				return true;
+				return;
 
-			// The lit pipelines' sets, then the sprite's own. A later map's sets are
-			// laid out the same, so they still bind to it.
+			// The lit pipelines' sets, which outlive any map, then the sprite's own
 			const std::array<VkDescriptorSetLayout, SpriteSet + 1> setLayouts{
-			  {mapRenderer->GetShadowDescriptorSetLayout(),
-			   shadowMapRenderer->GetSamplingSetLayout(),
+			  {renderer.GetMapLighting().GetSetLayout(),
+			   renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
 			   // Lit in the vertex shader: with the lights' images on the fragment
 			   // stage too, that stage would be laid out with 17 samplers, one more
 			   // than every device takes.
@@ -567,7 +561,6 @@ namespace spades {
 			  litPipelineLayout, "Shaders/Vulkan/SoftLitSprite.vert.spv",
 			  "Shaders/Vulkan/SoftLitSprite.frag.spv", true, lowRenderPass, VK_SAMPLE_COUNT_1_BIT,
 			  Layer::LowResolution);
-			return true;
 		}
 
 		void VulkanSpriteRenderer::Add(VulkanImage* img, Vector3 center, float rad, float ang,
@@ -749,9 +742,10 @@ namespace spades {
 			view.lowResolution[1] = 1.0F / (lowResolutionStart * kLowResolutionRange);
 			std::memcpy(frame.view->Map(), &view, sizeof(view));
 
-			// Lit by the map, the models' shadows and the scene's lights, when there is
-			// a map; else as plain soft sprites
-			frame.lit = softParticles && litParticles && PrepareLitPipeline();
+			// Lit by the map, the models' shadows and the scene's lights
+			frame.lit = softParticles && litParticles;
+			if (frame.lit)
+				PrepareLitPipeline();
 
 			// The sprites, in the order they were added
 			ReserveInstances(frame, sprites.size());
@@ -777,8 +771,8 @@ namespace spades {
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, drawPipeline);
 			if (frame.lit) {
 				const std::array<VkDescriptorSet, 2> mapSets{
-				  {renderer.GetMapRenderer()->GetShadowDescriptorSet(),
-				   renderer.GetShadowMapRenderer()->GetSamplingDescriptorSet()}};
+				  {renderer.GetMapLighting().GetDescriptorSet(),
+				   renderer.GetShadowMapRenderer().GetSamplingDescriptorSet()}};
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
 				                        static_cast<std::uint32_t>(mapSets.size()), mapSets.data(),
 				                        0, nullptr);

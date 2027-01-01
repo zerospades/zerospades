@@ -163,9 +163,8 @@ namespace spades {
 			VkFramebuffer MakeFramebuffer(FrameResources&, VkRenderPass, VulkanImage& image);
 			void CreatePipeline();
 
-			/** Makes the lit pipeline the first time there is a map to light the
-			 * sprites with, and says whether there is one. */
-			bool PrepareLitPipeline();
+			/** Makes the lit pipeline the first time lit sprites are drawn */
+			void PrepareLitPipeline();
 			void CreateFrameResources(FrameResources&);
 			void ReserveInstances(FrameResources&, std::size_t count);
 

@@ -10,11 +10,6 @@ Open work only; what is done is in the git history. The GL renderer in
       as depth for `D32_SFLOAT_S8_UINT`. A GPU without that format is refused unless
       `r_multisamples` is on, whose resolve pass reads any format. A single-sample
       variant of that pass would serve it.
-- [ ] **Models without a map** — `RenderModel` leaves them out, as the model
-      pipelines bind the map's shadow textures and the cascades' sampling set. GL
-      draws them. No screen of the game does that; a script could. Placeholder sets
-      kept alive without a map, as `VulkanSceneLights::noOccupancy` is for the
-      lights, would draw them.
 
 ## Renderer contract of the UI scale / high-DPI work
 

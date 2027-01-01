@@ -19,6 +19,7 @@
  */
 
 #include "VulkanMapRenderer.h"
+#include "VulkanMapLighting.h"
 #include "VulkanSettings.h"
 #include "VulkanSpirvCache.h"
 #include "VulkanMapChunk.h"
@@ -51,9 +52,6 @@ namespace spades {
 		      depthPipeline(VK_NULL_HANDLE),
 		      depthMirrorPipeline(VK_NULL_HANDLE),
 		      pipelineLayout(VK_NULL_HANDLE),
-		      descriptorSetLayout(VK_NULL_HANDLE),
-		      descriptorPool(VK_NULL_HANDLE),
-		      textureDescriptorSet(VK_NULL_HANDLE),
 		      chunks(nullptr),
 		      chunkInfos(nullptr),
 		      gameMap(map) {
@@ -244,14 +242,15 @@ namespace spades {
 
 			vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
-			// Bind the model-shadow sampling set (set 1) once for the whole pass; the
-			// per-chunk set-0 binds don't disturb it. The UBO's enabled flag tells the
-			// shader whether the cascade was rendered this frame.
-			VulkanShadowMapRenderer* smr = renderer.GetShadowMapRenderer();
-			if (smr && smr->GetSamplingDescriptorSet() != VK_NULL_HANDLE) {
-				VkDescriptorSet samplingSet = smr->GetSamplingDescriptorSet();
+			// The map's own light (set 0) and the model shadows' cascades (set 1),
+			// once for the whole pass. The cascades' UBO says whether they were
+			// rendered this frame.
+			{
+				const VkDescriptorSet mapSets[2] = {
+				  renderer.GetMapLighting().GetDescriptorSet(),
+				  renderer.GetShadowMapRenderer().GetSamplingDescriptorSet()};
 				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				                        pipelineLayout, 1, 1, &samplingSet, 0, nullptr);
+				                        pipelineLayout, 0, 2, mapSets, 0, nullptr);
 			}
 
 			// The frame's dynamic lights (set 2), lit in this pass
@@ -506,59 +505,8 @@ namespace spades {
 			dynamicState.dynamicStateCount = 2;
 			dynamicState.pDynamicStates = dynamicStates;
 
-			// Descriptor set layout:
-			//   binding 0 — heightmap shadow 2D texture
-			//   binding 1 — per-block ambient occlusion 3D texture (radiosity path AO)
-			//   binding 2 — radiosity flat (directional GI base) 3D texture
-			//   binding 3 — radiosity X 3D texture
-			//   binding 4 — radiosity Y 3D texture
-			//   binding 5 — radiosity Z 3D texture
-			//   binding 6 — 2D AmbientOcclusion atlas (no-radiosity path AO, GL parity)
-			VkDescriptorSetLayoutBinding bindings[7]{};
-			for (uint32_t i = 0; i < 7; ++i) {
-				bindings[i].binding = i;
-				bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				bindings[i].descriptorCount = 1;
-				bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-			}
-
-			VkDescriptorSetLayoutCreateInfo descriptorLayoutInfo{};
-			descriptorLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-			descriptorLayoutInfo.bindingCount = 7;
-			descriptorLayoutInfo.pBindings = bindings;
-
-			result = vkCreateDescriptorSetLayout(vkDevice, &descriptorLayoutInfo, nullptr, &descriptorSetLayout);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create descriptor set layout (error code: %d)", result);
-			}
-
-			VkDescriptorPoolSize poolSize{};
-			poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			poolSize.descriptorCount = 7;
-
-			VkDescriptorPoolCreateInfo poolInfo{};
-			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.poolSizeCount = 1;
-			poolInfo.pPoolSizes = &poolSize;
-			poolInfo.maxSets = 1;
-
-			result = vkCreateDescriptorPool(vkDevice, &poolInfo, nullptr, &descriptorPool);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create descriptor pool (error code: %d)", result);
-			}
-
-			// Allocate descriptor set
-			VkDescriptorSetAllocateInfo dsAllocInfo{};
-			dsAllocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			dsAllocInfo.descriptorPool = descriptorPool;
-			dsAllocInfo.descriptorSetCount = 1;
-			dsAllocInfo.pSetLayouts = &descriptorSetLayout;
-
-			result = vkAllocateDescriptorSets(vkDevice, &dsAllocInfo, &textureDescriptorSet);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to allocate descriptor set (error code: %d)", result);
-			}
-
+			// Set 0 = the map's own light (`VulkanMapLighting`), which the renderer
+			// points at this map's textures.
 			// Pipeline layout with push constants and shadow map descriptor set
 			VkPushConstantRange pushConstantRange{};
 			pushConstantRange.offset = 0;
@@ -566,17 +514,14 @@ namespace spades {
 			pushConstantRange.size = sizeof(MapDrawConstants);
 
 			// Set 1 = the shadow renderer's model-shadow sampling layout (cascade UBO +
-			// depth maps), so the lit shaders can fold in dynamic model shadows. The
-			// shadow renderer is created before the map renderer (see SetGameMap).
+			// depth maps), so the lit shaders can fold in dynamic model shadows.
 			// Set 2 = the frame's dynamic lights. Set 3 = the pass's view.
-			VulkanShadowMapRenderer* smr = renderer.GetShadowMapRenderer();
 			VkDescriptorSetLayout setLayouts[4] = {
-			    descriptorSetLayout,
-			    smr ? smr->GetSamplingSetLayout() : VK_NULL_HANDLE,
+			    renderer.GetMapLighting().GetSetLayout(),
+			    renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
 			    renderer.GetSceneLights().GetSetLayout(),
 			    renderer.GetSceneViewSetLayout(),
 			};
-			SPAssert(setLayouts[1] != VK_NULL_HANDLE);
 
 			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
 			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -663,19 +608,6 @@ namespace spades {
 				SPRaise("Failed to create graphics pipeline (error code: %d)", result);
 			}
 
-			// Load the 2D AO atlas (Textures/AmbientOcclusion.png) once. Same texture
-			// GL uses in BasicBlock.fs — 256×256 image of 16×16 precomputed
-			// ambient-occlusion tiles, indexed by per-vertex aoCoord.
-			if (!aoImage) {
-				Handle<client::IImage> img = renderer.RegisterImage("Textures/AmbientOcclusion.png");
-				VulkanImageWrapper* wrapper = dynamic_cast<VulkanImageWrapper*>(img.GetPointerOrNull());
-				if (wrapper && wrapper->GetVulkanImage()) {
-					aoImage = Handle<VulkanImage>(wrapper->GetVulkanImage());
-				} else {
-					SPLog("Warning: failed to load Textures/AmbientOcclusion.png for map AO");
-				}
-			}
-
 			SPLog("Map renderer pipeline created successfully");
 
 			// (Outlines are produced by the screen-space cavity post-process
@@ -709,89 +641,6 @@ namespace spades {
 				vkDestroyPipelineLayout(vkDevice, pipelineLayout, nullptr);
 				pipelineLayout = VK_NULL_HANDLE;
 			}
-
-			if (descriptorSetLayout != VK_NULL_HANDLE) {
-				vkDestroyDescriptorSetLayout(vkDevice, descriptorSetLayout, nullptr);
-				descriptorSetLayout = VK_NULL_HANDLE;
-			}
-
-			if (descriptorPool != VK_NULL_HANDLE) {
-				vkDestroyDescriptorPool(vkDevice, descriptorPool, nullptr);
-				descriptorPool = VK_NULL_HANDLE;
-			}
-		}
-
-		void VulkanMapRenderer::UpdateShadowDescriptor(VulkanImage* shadowImage,
-		                                                VkImageView aoView,
-		                                                VkSampler aoSampler,
-		                                                VkImageView radFlatView,
-		                                                VkImageView radXView,
-		                                                VkImageView radYView,
-		                                                VkImageView radZView,
-		                                                VkSampler radSampler) {
-			if (!shadowImage || textureDescriptorSet == VK_NULL_HANDLE)
-				return;
-
-			VkDescriptorImageInfo shadowInfo{};
-			shadowInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			shadowInfo.imageView = shadowImage->GetImageView();
-			shadowInfo.sampler = shadowImage->GetSampler();
-
-			VkDescriptorImageInfo aoInfo{};
-			aoInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			aoInfo.imageView = aoView;
-			aoInfo.sampler = aoSampler;
-
-			VkDescriptorImageInfo radInfos[4]{};
-			VkImageView radViews[4] = {radFlatView, radXView, radYView, radZView};
-			for (int i = 0; i < 4; ++i) {
-				radInfos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				radInfos[i].imageView = radViews[i];
-				radInfos[i].sampler = radSampler;
-			}
-
-			// Binding 6 — 2D ambient-occlusion atlas (no-radiosity GL parity path).
-			// Falls back to the 3D AO view if the atlas image isn't available so
-			// the descriptor write doesn't reference an invalid image.
-			VkDescriptorImageInfo aoAtlasInfo{};
-			aoAtlasInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			if (aoImage) {
-				aoAtlasInfo.imageView = aoImage->GetImageView();
-				aoAtlasInfo.sampler = aoImage->GetSampler();
-			} else {
-				aoAtlasInfo.imageView = aoView;
-				aoAtlasInfo.sampler = aoSampler;
-			}
-
-			VkWriteDescriptorSet writes[7]{};
-			writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			writes[0].dstSet = textureDescriptorSet;
-			writes[0].dstBinding = 0;
-			writes[0].descriptorCount = 1;
-			writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			writes[0].pImageInfo = &shadowInfo;
-			writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			writes[1].dstSet = textureDescriptorSet;
-			writes[1].dstBinding = 1;
-			writes[1].descriptorCount = 1;
-			writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			writes[1].pImageInfo = &aoInfo;
-			for (int i = 0; i < 4; ++i) {
-				writes[2 + i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[2 + i].dstSet = textureDescriptorSet;
-				writes[2 + i].dstBinding = static_cast<uint32_t>(2 + i);
-				writes[2 + i].descriptorCount = 1;
-				writes[2 + i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				writes[2 + i].pImageInfo = &radInfos[i];
-			}
-			writes[6].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			writes[6].dstSet = textureDescriptorSet;
-			writes[6].dstBinding = 6;
-			writes[6].descriptorCount = 1;
-			writes[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			writes[6].pImageInfo = &aoAtlasInfo;
-
-			vkUpdateDescriptorSets(device->GetDevice(), 7, writes, 0, nullptr);
 		}
 
 	} // namespace draw

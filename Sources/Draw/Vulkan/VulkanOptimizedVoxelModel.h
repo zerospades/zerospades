@@ -99,7 +99,6 @@ namespace spades {
 				VkPipelineLayout xrayPipelineLayout = VK_NULL_HANDLE;
 				VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 				VkPipelineLayout shadowMapPipelineLayout = VK_NULL_HANDLE;
-				VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
 				bool physicalLighting = false;
 
 				/** Destroys every pipeline, layout and set layout it holds */

@@ -19,6 +19,7 @@
  */
 
 #include "VulkanOptimizedVoxelModel.h"
+#include "VulkanMapLighting.h"
 #include "VulkanSettings.h"
 #include "VulkanSpirvCache.h"
 #include "VulkanRenderer.h"
@@ -134,9 +135,6 @@ namespace spades {
 					vkDestroyPipelineLayout(device, *l, nullptr);
 				*l = VK_NULL_HANDLE;
 			}
-			if (descriptorSetLayout != VK_NULL_HANDLE)
-				vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
-			descriptorSetLayout = VK_NULL_HANDLE;
 		}
 
 		void VulkanOptimizedVoxelModel::InvalidateSharedPipeline(gui::SDLVulkanDevice* device) {
@@ -476,10 +474,9 @@ namespace spades {
 			if (sharedPipeline.pipeline == VK_NULL_HANDLE)
 				CreatePipeline(renderer, renderer.GetOffscreenRenderPass());
 
-			VulkanShadowMapRenderer* shadowMapRenderer = renderer.GetShadowMapRenderer();
-			if (shadowMapRenderer && (int)renderer.GetSettings().r_modelShadows &&
+			if ((int)renderer.GetSettings().r_modelShadows &&
 			    sharedPipeline.shadowMapPipeline == VK_NULL_HANDLE)
-				CreateShadowPipeline(renderer, shadowMapRenderer->GetRenderPass());
+				CreateShadowPipeline(renderer, renderer.GetShadowMapRenderer().GetRenderPass());
 		}
 
 		void VulkanOptimizedVoxelModel::CreateShadowPipeline(VulkanRenderer& renderer,
@@ -708,24 +705,14 @@ namespace spades {
 			};
 			bindPipeline(activePipeline);
 
-			// Bind shadow map descriptor set from map renderer
-			VulkanMapRenderer* mapRenderer = renderer.GetMapRenderer();
-			if (mapRenderer) {
-				VkDescriptorSet shadowDs = mapRenderer->GetShadowDescriptorSet();
-				if (shadowDs != VK_NULL_HANDLE) {
-					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-					                        sharedPipeline.pipelineLayout, 0, 1,
-					                        &shadowDs, 0, nullptr);
-				}
-			}
+			// The map's own light (set 0), neutral without a map, and the model
+			// shadows' cascades (set 1)
 			{
-				VulkanShadowMapRenderer* smr = renderer.GetShadowMapRenderer();
-				if (smr && smr->GetSamplingDescriptorSet() != VK_NULL_HANDLE) {
-					VkDescriptorSet samplingSet = smr->GetSamplingDescriptorSet();
-					vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-					                        sharedPipeline.pipelineLayout, 1, 1,
-					                        &samplingSet, 0, nullptr);
-				}
+				const VkDescriptorSet mapSets[2] = {
+				  renderer.GetMapLighting().GetDescriptorSet(),
+				  renderer.GetShadowMapRenderer().GetSamplingDescriptorSet()};
+				vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                        sharedPipeline.pipelineLayout, 0, 2, mapSets, 0, nullptr);
 			}
 			{
 				// The frame's dynamic lights (set 2), lit in this pass
@@ -1098,38 +1085,6 @@ namespace spades {
 			litDynamicState.dynamicStateCount = 3;
 			litDynamicState.pDynamicStates = litDynamicStates;
 
-			// Descriptor set layout (set 0). Must stay binding-compatible with
-			// VulkanMapRenderer's layout — the voxel model reuses that
-			// renderer's descriptor set (see RenderSunlightPass below).
-			//   binding 0 — heightmap shadow 2D texture
-			//   binding 1 — per-block ambient occlusion 3D texture
-			//   binding 2 — radiosity flat (directional GI base) 3D texture
-			//   binding 3 — radiosity X 3D texture
-			//   binding 4 — radiosity Y 3D texture
-			//   binding 5 — radiosity Z 3D texture
-			{
-				// Mirrors VulkanMapRenderer's 7-binding shadow descriptor set
-				// (the model binds the map renderer's set at draw time, so the
-				// layouts must match).  Binding 6 is the 2D AO atlas.
-				VkDescriptorSetLayoutBinding bindings[7]{};
-				for (uint32_t i = 0; i < 7; ++i) {
-					bindings[i].binding = i;
-					bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-					bindings[i].descriptorCount = 1;
-					bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-				}
-
-				VkDescriptorSetLayoutCreateInfo descriptorLayoutInfo{};
-				descriptorLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-				descriptorLayoutInfo.bindingCount = 7;
-				descriptorLayoutInfo.pBindings = bindings;
-
-				result = vkCreateDescriptorSetLayout(vkDevice, &descriptorLayoutInfo, nullptr, &sharedPipeline.descriptorSetLayout);
-				if (result != VK_SUCCESS) {
-					SPRaise("Failed to create model descriptor set layout (error code: %d)", result);
-				}
-			}
-
 			// Pipeline layout: what changes from draw to draw is pushed, in every
 			// lighting mode alike.
 			VkPushConstantRange pushConstantRange{};
@@ -1137,17 +1092,15 @@ namespace spades {
 			pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 			pushConstantRange.size = sizeof(ModelDrawConstants);
 
-			// Set 1 = model-shadow cascade sampling (owned by the shadow map
-			// renderer, same set the map lit pipeline binds), or a set without
-			// bindings when there is no map to have one. The Phys/ghost fragment
-			// shaders that don't declare it are still compatible with the wider
-			// layout. Set 2 = the frame's dynamic lights. Set 3 = the pass's view.
-			VulkanShadowMapRenderer* smrLayout = renderer.GetShadowMapRenderer();
-			VulkanSceneLights& lightClusters = renderer.GetSceneLights();
+			// Set 0 = the map's own light and set 1 = the model shadows' cascades,
+			// the sets the map's lit pipeline binds; both outlive any map. The
+			// Phys/ghost fragment shaders that don't declare set 1 are still
+			// compatible with the wider layout. Set 2 = the frame's dynamic lights.
+			// Set 3 = the pass's view.
 			VkDescriptorSetLayout modelSetLayouts[4] = {
-			    sharedPipeline.descriptorSetLayout,
-			    smrLayout ? smrLayout->GetSamplingSetLayout() : lightClusters.GetEmptySetLayout(),
-			    lightClusters.GetSetLayout(), renderer.GetSceneViewSetLayout()};
+			    renderer.GetMapLighting().GetSetLayout(),
+			    renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
+			    renderer.GetSceneLights().GetSetLayout(), renderer.GetSceneViewSetLayout()};
 
 			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
 			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
