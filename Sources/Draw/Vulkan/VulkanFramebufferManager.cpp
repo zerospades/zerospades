@@ -116,9 +116,14 @@ namespace spades {
 					SPLog("Using D32_SFLOAT_S8_UINT depth format");
 				} else if (supportsDepthStencil(VK_FORMAT_D24_UNORM_S8_UINT)) {
 					fbDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
+					// Under MSAA the depth is resolved by a shader pass, which reads
+					// it as depth whatever the format. The single-sample path copies
+					// its bits, which are a float's only for D32_SFLOAT_S8_UINT.
+					if (!useMSAA)
+						SPRaise("This device has no D32_SFLOAT_S8_UINT depth format, which the "
+						        "Vulkan renderer needs without multisampling: set r_multisamples "
+						        "to 2 or more, or use the OpenGL renderer");
 					SPLog("D32_SFLOAT_S8_UINT not supported, using D24_UNORM_S8_UINT depth format");
-					SPLog("Warning: the depth -> R32_SFLOAT copy reinterprets bits, so on this "
-					      "format every depth-reading filter gets garbage without MSAA");
 				} else {
 					SPRaise("No depth+stencil attachment format is supported by this device");
 				}
