@@ -130,6 +130,13 @@ namespace spades {
 			if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &setLayout) != VK_SUCCESS)
 				SPRaise("Failed to create the dynamic light descriptor set layout");
 
+			// The same without the fragment stage on the images
+			bindings[3].stageFlags &= ~VK_SHADER_STAGE_FRAGMENT_BIT;
+			bindings[4].stageFlags &= ~VK_SHADER_STAGE_FRAGMENT_BIT;
+			if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &vertexLitSetLayout) !=
+			    VK_SUCCESS)
+				SPRaise("Failed to create the dynamic light descriptor set layout");
+
 			VkDescriptorSetLayoutCreateInfo emptyInfo{};
 			emptyInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 			if (vkCreateDescriptorSetLayout(device, &emptyInfo, nullptr, &emptySetLayout) !=
@@ -138,14 +145,15 @@ namespace spades {
 
 			const std::uint32_t slotCount = static_cast<std::uint32_t>(framesInFlight);
 			std::array<VkDescriptorPoolSize, 4> poolSizes{{
-			  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slotCount * 2},
-			  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slotCount * 2},
-			  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, slotCount * (MaxImages + 1)},
-			  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, slotCount},
+			  // Two sets a slot
+			  {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, slotCount * 4},
+			  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, slotCount * 4},
+			  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, slotCount * (MaxImages + 1) * 2},
+			  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, slotCount * 2},
 			}};
 			VkDescriptorPoolCreateInfo poolInfo{};
 			poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-			poolInfo.maxSets = slotCount;
+			poolInfo.maxSets = slotCount * 2;
 			poolInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
 			poolInfo.pPoolSizes = poolSizes.data();
 			if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS)
@@ -181,6 +189,8 @@ namespace spades {
 				vkDestroyDescriptorPool(device, pool, nullptr);
 			if (emptySetLayout != VK_NULL_HANDLE)
 				vkDestroyDescriptorSetLayout(device, emptySetLayout, nullptr);
+			if (vertexLitSetLayout != VK_NULL_HANDLE)
+				vkDestroyDescriptorSetLayout(device, vertexLitSetLayout, nullptr);
 			if (setLayout != VK_NULL_HANDLE)
 				vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
 		}
@@ -209,6 +219,9 @@ namespace spades {
 			allocInfo.pSetLayouts = &setLayout;
 			if (vkAllocateDescriptorSets(device, &allocInfo, &slot.set) != VK_SUCCESS)
 				SPRaise("Failed to allocate a dynamic light descriptor set");
+			allocInfo.pSetLayouts = &vertexLitSetLayout;
+			if (vkAllocateDescriptorSets(device, &allocInfo, &slot.vertexLitSet) != VK_SUCCESS)
+				SPRaise("Failed to allocate a dynamic light descriptor set");
 
 			struct BufferBinding {
 				std::uint32_t binding;
@@ -223,17 +236,19 @@ namespace spades {
 			}};
 			std::array<VkDescriptorBufferInfo, bufferBindings.size()> buffers{};
 			std::array<VkWriteDescriptorSet, bufferBindings.size()> writes{};
-			for (std::size_t i = 0; i < writes.size(); i++) {
-				buffers[i] = {bufferBindings[i].buffer->GetBuffer(), 0, VK_WHOLE_SIZE};
-				writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				writes[i].dstSet = slot.set;
-				writes[i].dstBinding = bufferBindings[i].binding;
-				writes[i].descriptorCount = 1;
-				writes[i].descriptorType = bufferBindings[i].type;
-				writes[i].pBufferInfo = &buffers[i];
+			for (VkDescriptorSet set : {slot.set, slot.vertexLitSet}) {
+				for (std::size_t i = 0; i < writes.size(); i++) {
+					buffers[i] = {bufferBindings[i].buffer->GetBuffer(), 0, VK_WHOLE_SIZE};
+					writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+					writes[i].dstSet = set;
+					writes[i].dstBinding = bufferBindings[i].binding;
+					writes[i].descriptorCount = 1;
+					writes[i].descriptorType = bufferBindings[i].type;
+					writes[i].pBufferInfo = &buffers[i];
+				}
+				vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()),
+				                       writes.data(), 0, nullptr);
 			}
-			vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()),
-			                       writes.data(), 0, nullptr);
 
 			// A frame without spotlights still reads a valid image in each place, and
 			// one without a map a valid occupancy.
@@ -324,12 +339,14 @@ namespace spades {
 			                                 VK_IMAGE_LAYOUT_GENERAL};
 			VkWriteDescriptorSet write{};
 			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			write.dstSet = slot.set;
 			write.dstBinding = 5;
 			write.descriptorCount = 1;
 			write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 			write.pImageInfo = &info;
-			vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			for (VkDescriptorSet set : {slot.set, slot.vertexLitSet}) {
+				write.dstSet = set;
+				vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			}
 		}
 
 		float VulkanSceneLights::GetOcclusionTexelSpread(const VulkanDynamicLight& light) {
@@ -347,6 +364,11 @@ namespace spades {
 		VkDescriptorSet VulkanSceneLights::GetDescriptorSet(std::size_t frameSlot) const {
 			SPAssert(frameSlot < slots.size());
 			return slots[frameSlot].set;
+		}
+
+		VkDescriptorSet VulkanSceneLights::GetVertexLitDescriptorSet(std::size_t frameSlot) const {
+			SPAssert(frameSlot < slots.size());
+			return slots[frameSlot].vertexLitSet;
 		}
 
 		void VulkanSceneLights::BindImages(
@@ -371,13 +393,15 @@ namespace spades {
 
 			VkWriteDescriptorSet write{};
 			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			write.dstSet = slot.set;
 			write.dstBinding = 3;
 			write.dstArrayElement = first;
 			write.descriptorCount = end - first;
 			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			write.pImageInfo = infos.data() + first;
-			vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			for (VkDescriptorSet set : {slot.set, slot.vertexLitSet}) {
+				write.dstSet = set;
+				vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			}
 		}
 
 		void VulkanSceneLights::BindOccupancy(Slot& slot,
@@ -386,12 +410,14 @@ namespace spades {
 			                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			VkWriteDescriptorSet write{};
 			write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			write.dstSet = slot.set;
 			write.dstBinding = 4;
 			write.descriptorCount = 1;
 			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			write.pImageInfo = &info;
-			vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			for (VkDescriptorSet set : {slot.set, slot.vertexLitSet}) {
+				write.dstSet = set;
+				vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+			}
 		}
 
 		void VulkanSceneLights::Update(VkCommandBuffer commandBuffer,

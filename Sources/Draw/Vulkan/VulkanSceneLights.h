@@ -139,12 +139,21 @@ namespace spades {
 			 * `SCENE_LIGHT_SET` (2). */
 			VkDescriptorSetLayout GetSetLayout() const { return setLayout; }
 
+			/** The same set for a pipeline whose fragment shader reads none of the
+			 * lights' images, lighting in its vertex shader: they don't count
+			 * towards the samplers of its fragment stage, which a device may hold
+			 * to 16 (`maxPerStageDescriptorSamplers`). */
+			VkDescriptorSetLayout GetVertexLitSetLayout() const { return vertexLitSetLayout; }
+
 			/** A layout without bindings, to stand for a set a pipeline layout has to
 			 * list before the lights' but has nothing for. */
 			VkDescriptorSetLayout GetEmptySetLayout() const { return emptySetLayout; }
 
 			/** The set of frame slot `frameSlot`, holding what `Update` wrote. */
 			VkDescriptorSet GetDescriptorSet(std::size_t frameSlot) const;
+
+			/** The same for a pipeline laid out with `GetVertexLitSetLayout`. */
+			VkDescriptorSet GetVertexLitDescriptorSet(std::size_t frameSlot) const;
 
 			/**
 			 * Writes the frame's lights as `view` sees them into frame slot
@@ -166,6 +175,8 @@ namespace spades {
 				Handle<VulkanBuffer> lights;
 				Handle<VulkanBuffer> clusters;
 				VkDescriptorSet set = VK_NULL_HANDLE;
+				/** Holds what `set` does, laid out by `vertexLitSetLayout` */
+				VkDescriptorSet vertexLitSet = VK_NULL_HANDLE;
 
 				/** The images bound as `dynamicLightImages`, kept alive while the
 				 * frame that reads them may be in flight */
@@ -182,6 +193,7 @@ namespace spades {
 			VkDevice device;
 
 			VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+			VkDescriptorSetLayout vertexLitSetLayout = VK_NULL_HANDLE;
 			VkDescriptorSetLayout emptySetLayout = VK_NULL_HANDLE;
 			VkDescriptorPool pool = VK_NULL_HANDLE;
 			VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;

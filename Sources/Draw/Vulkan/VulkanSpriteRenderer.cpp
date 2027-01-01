@@ -546,8 +546,11 @@ namespace spades {
 			// laid out the same, so they still bind to it.
 			const std::array<VkDescriptorSetLayout, SpriteSet + 1> setLayouts{
 			  {mapRenderer->GetShadowDescriptorSetLayout(),
-			   shadowMapRenderer->GetSamplingSetLayout(), renderer.GetSceneLights().GetSetLayout(),
-			   spriteSetLayout}};
+			   shadowMapRenderer->GetSamplingSetLayout(),
+			   // Lit in the vertex shader: with the lights' images on the fragment
+			   // stage too, that stage would be laid out with 17 samplers, one more
+			   // than every device takes.
+			   renderer.GetSceneLights().GetVertexLitSetLayout(), spriteSetLayout}};
 			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
 			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
 			pipelineLayoutInfo.setLayoutCount = static_cast<std::uint32_t>(setLayouts.size());
@@ -781,7 +784,9 @@ namespace spades {
 				                        0, nullptr);
 			}
 			// The scene's lights, which every sprite pipeline lights sprites by
-			const VkDescriptorSet lightSet = renderer.GetSceneLights().GetDescriptorSet(frameSlot);
+			const VkDescriptorSet lightSet =
+			  frame.lit ? renderer.GetSceneLights().GetVertexLitDescriptorSet(frameSlot)
+			            : renderer.GetSceneLights().GetDescriptorSet(frameSlot);
 			vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 2, 1,
 			                        &lightSet, 0, nullptr);
 
