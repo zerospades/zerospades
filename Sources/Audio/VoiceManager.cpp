@@ -264,8 +264,9 @@ namespace spades {
 		}
 
 		// The obstruction of world voice `v` as it starts: a recent result for the
-		// same spot, else every corner while the budget lasts, else heard clear
-		// (the conservative side) and refreshed first.
+		// same spot, else every corner while the budget lasts, else its centre alone,
+		// which the refresh then completes before any other voice. A start is never
+		// left untested: it is the attack of a sound that tells where it comes from.
 		void VoiceManager::InitObstruction(Voice& v, Clock::time_point now) {
 			if (output.CanObstruct()) {
 				// `v` itself is among them when it resumes.
@@ -283,8 +284,16 @@ namespace spades {
 			}
 			v.blocked = 0;
 			v.rayTested = false;
-			if (output.CanObstruct() && raysLeft >= kCorners + kRefreshReserve)
+			if (!output.CanObstruct())
+				return;
+			if (raysLeft >= kCorners + kRefreshReserve) {
 				CastRays(v, kAllCorners, now);
+			} else {
+				// On top of the budget, at one ray per start.
+				if (output.IsBlocked(listener, v.origin))
+					v.blocked = kAllCorners;
+				stats.rays++;
+			}
 		}
 
 		// Casts rays from the listener to the `corners` of the cube around `v`.
