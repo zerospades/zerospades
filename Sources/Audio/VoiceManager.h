@@ -139,6 +139,8 @@ namespace spades {
 				float gainScale = 1.0F;
 				bool fadingIn = false;
 				bool fadingOut = false;
+				/** Once faded out it waits as a virtual voice, instead of ending. */
+				bool parking = false;
 				Clock::time_point fadeStart;
 				float fadeFrom = 1.0F;
 				float score = 0.0F;
@@ -158,7 +160,9 @@ namespace spades {
 			float Level(const Voice& v, Clock::time_point now) const;
 			float Score(const Voice& v, Clock::time_point now) const;
 
+			void Detach(Voice& v);
 			void Release(Voice& v);
+			void Park(Voice& v);
 			void FadeOut(Voice& v, Clock::time_point now);
 			void SetGainScale(Voice& v, float scale);
 			void Reap(Clock::time_point now);

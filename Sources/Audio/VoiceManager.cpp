@@ -148,10 +148,9 @@ namespace spades {
 			return Level(v, now) * (v.obstructed ? kObstructedScore : 1.0F);
 		}
 
-		// Ends `v` at once. The source is back in the pool before the output is
-		// told, so that an error there does not lose it.
-		void VoiceManager::Release(Voice& v) {
-			v.dead = true;
+		// Takes the source of `v`, if it has one. It is back in the pool before the
+		// output is told, so that an error there does not lose it.
+		void VoiceManager::Detach(Voice& v) {
 			if (v.source < 0)
 				return;
 			int source = v.source;
@@ -160,9 +159,25 @@ namespace spades {
 			output.StopSource(source);
 		}
 
+		// Ends `v` at once.
+		void VoiceManager::Release(Voice& v) {
+			v.dead = true;
+			Detach(v);
+		}
+
+		// Makes `v` virtual at once: it may start again, partway through, when it
+		// is among the most audible.
+		void VoiceManager::Park(Voice& v) {
+			v.fadingOut = false;
+			v.fadingIn = false;
+			v.parking = false;
+			Detach(v);
+		}
+
 		void VoiceManager::FadeOut(Voice& v, Clock::time_point now) {
 			v.fadingOut = true;
 			v.fadingIn = false;
+			v.parking = false;
 			v.fadeStart = now;
 			v.fadeFrom = v.gainScale;
 		}
@@ -442,7 +457,11 @@ namespace spades {
 				Voice* victim = fading ? fading : weakest ? weakest : oldest;
 				if (!local || !victim)
 					return false;
-				Release(*victim);
+				// A voice that was being stopped ends; any other waits.
+				if (victim->fadingOut && !victim->parking)
+					Release(*victim);
+				else
+					Park(*victim);
 				stats.stolen++;
 			} else if (live >= budget) {
 				// The weakest world voice fades out for a local voice, or for a world
@@ -450,6 +469,7 @@ namespace spades {
 				bool steals = weakest && (local || v.score >= weakest->score * kStealMargin);
 				if (steals) {
 					FadeOut(*weakest, now);
+					weakest->parking = true;
 					stats.stolen++;
 				} else if (!local) {
 					return false;
@@ -491,7 +511,11 @@ namespace spades {
 
 		void VoiceManager::StopTagged(int tag, Clock::time_point now) {
 			for (Voice& v : voices) {
-				if (v.dead || v.fadingOut || v.tag != tag)
+				if (v.dead || v.tag != tag)
+					continue;
+				// Already fading out: it must not come back.
+				v.parking = false;
+				if (v.fadingOut)
 					continue;
 				if (v.source >= 0)
 					FadeOut(v, now);
@@ -513,10 +537,12 @@ namespace spades {
 					continue;
 				if (v.fadingOut) {
 					float t = Seconds(now - v.fadeStart) / kStopFadeSeconds;
-					if (t >= 1.0F)
-						Release(v);
-					else
+					if (t < 1.0F)
 						SetGainScale(v, v.fadeFrom * (1.0F - t));
+					else if (v.parking)
+						Park(v);
+					else
+						Release(v);
 				} else if (v.fadingIn) {
 					float t = Seconds(now - v.fadeStart) / kStartFadeSeconds;
 					v.fadingIn = t < 1.0F;
