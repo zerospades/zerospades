@@ -37,8 +37,6 @@ namespace spades {
 		class VulkanRenderer;
 		class VulkanBuffer;
 		class VulkanImage;
-		class VulkanProgram;
-		class VulkanPipeline;
 
 		class VulkanWaterRenderer {
 		private:
@@ -50,9 +48,12 @@ namespace spades {
 
 			client::GameMap* gameMap;
 
-			// Shader program and pipeline
-			VulkanProgram* waterProgram;
-			Handle<VulkanPipeline> waterPipeline;
+			// The water's own descriptor set (set 0), as the shaders of
+			// `waterQuality` declare it; the pipeline layout has the frame's dynamic
+			// lights besides, as set 2 (VulkanSceneLights)
+			VkDescriptorSetLayout descriptorSetLayout;
+			VkPipelineLayout pipelineLayout;
+			VkPipeline waterPipeline;
 			VkDescriptorPool descriptorPool;
 			std::vector<VkDescriptorSet> descriptorSets; // Per frame
 
@@ -74,7 +75,7 @@ namespace spades {
 			} waterPushConstants;
 			static_assert(sizeof(WaterPushConstants) == 128,
 			              "WaterPushConstants must stay 128 bytes; the shader push_constant "
-			              "block and the reflected pipeline range depend on this std430 layout");
+			              "block depends on this std430 layout");
 			static_assert(sizeof(WaterPushConstants) <= kPortablePushConstantsSize,
 			              "push constants must fit the 128 bytes every device has (VulkanPushConstants.h)");
 
@@ -129,6 +130,7 @@ namespace spades {
 			void CreateMapResources();
 			void CreateUniformBuffers();
 			void UpdateUniformBuffers(uint32_t frameIndex);
+			void CreateLayouts();
 			void CleanupDescriptorResources();
 
 			// One occlusion query per frame in flight around the water's draw,

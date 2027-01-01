@@ -19,7 +19,8 @@
  */
 
 #include "VulkanBloomFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPushConstants.h"
 #include "VulkanBuffer.h"
 #include "VulkanImageWrapper.h"
@@ -30,7 +31,6 @@
 #include "VulkanTemporaryImagePool.h"
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Gui/SDLVulkanDevice.h>
 #include <cmath>
@@ -191,66 +191,15 @@ namespace spades {
 			quadSamplerDSL   = MakeDSL(4);
 		}
 
-		VkShaderModule VulkanBloomFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode    = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanBloomFilter::InitPipelines() {
 			VkDevice dev        = device->GetDevice();
 			VkPipelineCache cache = renderer.GetPipelineCache();
 
-			VkShaderModule vs           = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
-			VkShaderModule passthroughFS = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
-			VkShaderModule gaussFS      = LoadSPIRV("Shaders/Vulkan/PostFilters/Gauss1DRGBA.vk.fs.spv");
-			VkShaderModule upsampleFS   = LoadSPIRV("Shaders/Vulkan/PostFilters/BloomUpsample.vk.fs.spv");
-			VkShaderModule compositeFS  = LoadSPIRV("Shaders/Vulkan/PostFilters/BloomComposite.vk.fs.spv");
-
-			// Fixed pipeline state ─────────────────────────────────
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount  = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode    = VK_CULL_MODE_NONE;
-			rs.lineWidth   = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo ds{};
-			ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates    = dynArr;
-
-			VkPipelineColorBlendAttachmentState noBlend{};
-			noBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule passthroughFS(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
+			VulkanShaderModule gaussFS(dev, "Shaders/Vulkan/PostFilters/Gauss1DRGBA.vk.fs.spv");
+			VulkanShaderModule upsampleFS(dev, "Shaders/Vulkan/PostFilters/BloomUpsample.vk.fs.spv");
+			VulkanShaderModule compositeFS(dev, "Shaders/Vulkan/PostFilters/BloomComposite.vk.fs.spv");
 
 			// Pipeline layouts ─────────────────────────────────────
 			{
@@ -295,51 +244,23 @@ namespace spades {
 					SPRaise("Failed to create composite pipeline layout");
 			}
 
-			// Helper: build a graphics pipeline ───────────────────
-			auto MakePipeline = [&](VkShaderModule fsModule, VkPipelineLayout layout) {
-				VkPipelineShaderStageCreateInfo stages[2]{};
-				stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_VERTEX_BIT,   vs,       "main", nullptr};
-				stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_FRAGMENT_BIT, fsModule, "main", nullptr};
-
-				VkPipelineColorBlendStateCreateInfo blend{};
-				blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-				blend.attachmentCount = 1;
-				blend.pAttachments    = &noBlend;
-
-				VkGraphicsPipelineCreateInfo pi{};
-				pi.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-				pi.stageCount          = 2;
-				pi.pStages             = stages;
-				pi.pVertexInputState   = &vertexInput;
-				pi.pInputAssemblyState = &ia;
-				pi.pViewportState      = &vp;
-				pi.pRasterizationState = &rs;
-				pi.pMultisampleState   = &ms;
-				pi.pDepthStencilState  = &ds;
-				pi.pColorBlendState    = &blend;
-				pi.pDynamicState       = &dyn;
-				pi.layout              = layout;
-				pi.renderPass          = ppRenderPass;
-				pi.subpass             = 0;
-
-				VkPipeline p;
-				if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &p) != VK_SUCCESS)
-					SPRaise("Failed to create bloom pipeline");
-				return p;
+			// Full-screen passes into the one render pass, none blended
+			VulkanGraphicsPipeline desc;
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.renderPass       = ppRenderPass;
+			auto MakePipeline = [&](VkShaderModule fsModule, VkPipelineLayout layout,
+			                         const char* name) {
+				desc.ClearStages();
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fsModule);
+				desc.layout = layout;
+				return desc.Create(dev, cache, name);
 			};
 
-			downsamplePipeline = MakePipeline(passthroughFS, downsampleLayout);
-			gaussPipeline      = MakePipeline(gaussFS,       gaussLayout);
-			upsamplePipeline   = MakePipeline(upsampleFS,    upsampleLayout);
-			compositePipeline  = MakePipeline(compositeFS,   compositeLayout);
-
-			vkDestroyShaderModule(dev, vs,           nullptr);
-			vkDestroyShaderModule(dev, passthroughFS,nullptr);
-			vkDestroyShaderModule(dev, gaussFS,      nullptr);
-			vkDestroyShaderModule(dev, upsampleFS,   nullptr);
-			vkDestroyShaderModule(dev, compositeFS,  nullptr);
+			downsamplePipeline = MakePipeline(passthroughFS, downsampleLayout, "bloom downsample");
+			gaussPipeline      = MakePipeline(gaussFS,       gaussLayout,      "bloom gauss");
+			upsamplePipeline   = MakePipeline(upsampleFS,    upsampleLayout,   "bloom upsample");
+			compositePipeline  = MakePipeline(compositeFS,   compositeLayout,  "bloom composite");
 		}
 
 		void VulkanBloomFilter::InitDescriptorPools() {

@@ -83,8 +83,6 @@ namespace spades {
 			void InitPipeline();
 			void InitDescriptorPools();
 
-			VkShaderModule LoadSPIRV(const char* path);
-
 		public:
 			VulkanCavityOutlineFilter(VulkanRenderer& renderer);
 			~VulkanCavityOutlineFilter();

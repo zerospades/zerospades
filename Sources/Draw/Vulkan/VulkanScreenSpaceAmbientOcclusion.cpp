@@ -28,7 +28,7 @@
 #include "VulkanImage.h"
 #include "VulkanPushConstants.h"
 #include "VulkanRenderer.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanShaderModule.h"
 #include <Client/SceneDefinition.h>
 #include <Core/Debug.h>
 #include <Core/Exception.h>
@@ -63,15 +63,7 @@ namespace spades {
 
 			VkPipeline MakeComputePipeline(VkDevice device, VkPipelineCache cache,
 			                               VkPipelineLayout layout, const char* path) {
-				const std::vector<std::uint32_t> code = SpirvCache::Load(path);
-				VkShaderModuleCreateInfo moduleInfo{};
-				moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				moduleInfo.codeSize = code.size() * sizeof(std::uint32_t);
-				moduleInfo.pCode = code.data();
-				VkShaderModule module;
-				if (vkCreateShaderModule(device, &moduleInfo, nullptr, &module) != VK_SUCCESS)
-					SPRaise("Failed to create the shader module %s", path);
-
+				VulkanShaderModule module(device, path);
 				VkComputePipelineCreateInfo pipelineInfo{};
 				pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
 				pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -82,7 +74,6 @@ namespace spades {
 				VkPipeline pipeline;
 				const VkResult result =
 				  vkCreateComputePipelines(device, cache, 1, &pipelineInfo, nullptr, &pipeline);
-				vkDestroyShaderModule(device, module, nullptr);
 				if (result != VK_SUCCESS)
 					SPRaise("Failed to create the compute pipeline for %s", path);
 				return pipeline;

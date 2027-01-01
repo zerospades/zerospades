@@ -82,7 +82,6 @@ namespace spades {
 			void InitDescriptorSetLayout();
 			void InitPipeline();
 			void InitDescriptorPools();
-			VkShaderModule LoadSPIRV(const char* path);
 			void PrepareHistory(VkCommandBuffer cmd, uint32_t width, uint32_t height);
 
 		public:

@@ -27,12 +27,13 @@
 #include <cstring>
 #include <limits>
 
+#include "VulkanGraphicsPipeline.h"
 #include "VulkanImage.h"
 #include "VulkanImageWrapper.h"
 #include "VulkanOptimizedVoxelModel.h"
 #include "VulkanPushConstants.h"
 #include "VulkanRenderer.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanShaderModule.h"
 #include <Core/Debug.h>
 #include <Core/Exception.h>
 #include <Gui/SDLVulkanDevice.h>
@@ -214,113 +215,39 @@ namespace spades {
 			    VK_SUCCESS)
 				SPRaise("Failed to create the model overlay pipeline layout");
 
-			auto makeModule = [&](const char* path) {
-				std::vector<uint32_t> code = SpirvCache::Load(path);
-				VkShaderModuleCreateInfo info{};
-				info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				info.codeSize = code.size() * sizeof(uint32_t);
-				info.pCode = code.data();
-				VkShaderModule module;
-				if (vkCreateShaderModule(vkDevice, &info, nullptr, &module) != VK_SUCCESS)
-					SPRaise("Failed to create shader module %s", path);
-				return module;
-			};
-			VkShaderModule vertModule = makeModule("Shaders/Vulkan/ModelOverlay.vert.spv");
-			VkShaderModule fragModule = makeModule("Shaders/Vulkan/ModelOverlay.frag.spv");
+			VulkanShaderModule vertModule(vkDevice, "Shaders/Vulkan/ModelOverlay.vert.spv");
+			VulkanShaderModule fragModule(vkDevice, "Shaders/Vulkan/ModelOverlay.frag.spv");
 
-			std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
-			stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-			stages[0].module = vertModule;
-			stages[0].pName = "main";
-			stages[1] = stages[0];
-			stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			stages[1].module = fragModule;
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragModule);
 
 			VkVertexInputBindingDescription vertexBinding;
 			std::array<VkVertexInputAttributeDescription, 5> vertexAttributes;
 			VulkanOptimizedVoxelModel::GetVertexInput(vertexBinding, vertexAttributes);
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInput.vertexBindingDescriptionCount = 1;
-			vertexInput.pVertexBindingDescriptions = &vertexBinding;
-			vertexInput.vertexAttributeDescriptionCount = (uint32_t)vertexAttributes.size();
-			vertexInput.pVertexAttributeDescriptions = vertexAttributes.data();
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
+			desc.vertexBindings = {vertexBinding};
+			desc.vertexAttributes.assign(vertexAttributes.begin(), vertexAttributes.end());
 
 			// Nothing culled: the depth test sorts the faces, whichever way the
 			// model's matrix turns their winding
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.cullMode = VK_CULL_MODE_NONE;
-			rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-			rasterizer.lineWidth = 1.0F;
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
 
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+			desc.depthStencil.depthTestEnable = VK_TRUE;
+			desc.depthStencil.depthWriteEnable = VK_TRUE;
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
 
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_TRUE;
-			depthStencil.depthWriteEnable = VK_TRUE;
-			depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-
-			VkPipelineColorBlendAttachmentState blendAttachment{};
-			blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                 VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &blendAttachment;
-
-			std::array<VkDynamicState, 2> dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT,
-			                                               VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = (uint32_t)dynamicStates.size();
-			dynamicState.pDynamicStates = dynamicStates.data();
-
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = (uint32_t)stages.size();
-			pipelineInfo.pStages = stages.data();
-			pipelineInfo.pVertexInputState = &vertexInput;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = pipelineLayout;
-			pipelineInfo.renderPass = renderPass;
-
-			VkResult result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-			                                            &pipelineInfo, nullptr, &pipeline);
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = pipelineLayout;
+			desc.renderPass = renderPass;
+			pipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "model overlay");
 
 			// The outline's copies: pushed back by how steep they are too, as
 			// GL's polygon offset pushes its lines, so that a face seen edge on
 			// does not show through the faces beside it
-			if (result == VK_SUCCESS) {
-				rasterizer.depthBiasEnable = VK_TRUE;
-				rasterizer.depthBiasSlopeFactor = 2.0F;
-				result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-				                                   &pipelineInfo, nullptr, &outlinePipeline);
-			}
-			vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragModule, nullptr);
-			if (result != VK_SUCCESS)
-				SPRaise("Failed to create the model overlay pipeline (error code: %d)", result);
+			desc.rasterization.depthBiasEnable = VK_TRUE;
+			desc.rasterization.depthBiasSlopeFactor = 2.0F;
+			outlinePipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "model overlay outline");
 		}
 
 		bool VulkanModelOverlayRenderer::PrepareAtlas() {

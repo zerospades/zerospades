@@ -19,6 +19,8 @@
  */
 
 #include "VulkanMapRenderer.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanMapLighting.h"
 #include "VulkanSettings.h"
 #include "VulkanSpirvCache.h"
@@ -37,7 +39,6 @@
 #include <Core/Settings.h>
 #include <Core/FileManager.h>
 #include <Core/IStream.h>
-#include <array>
 #include <vector>
 
 namespace spades {
@@ -318,56 +319,14 @@ namespace spades {
 
 			VkDevice vkDevice = device->GetDevice();
 
-			// Load SPIR-V shaders
-			auto LoadSPIRVFile = [](const char* filename) -> std::vector<uint32_t> {
-				return SpirvCache::Load(filename);
-			};
-
-			std::vector<uint32_t> vertCode, fragCode;
-			if (physicalLighting) {
-				vertCode = LoadSPIRVFile("Shaders/Vulkan/BasicMapPhys.vert.spv");
-				fragCode = LoadSPIRVFile("Shaders/Vulkan/BasicMapPhys.frag.spv");
-			} else {
-				vertCode = LoadSPIRVFile("Shaders/Vulkan/BasicMap.vert.spv");
-				fragCode = LoadSPIRVFile("Shaders/Vulkan/BasicMap.frag.spv");
-			}
-
-			// Create shader modules
-			VkShaderModuleCreateInfo vertShaderModuleInfo{};
-			vertShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertShaderModuleInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertShaderModuleInfo.pCode = vertCode.data();
-
-			VkShaderModule vertShaderModule;
-			VkResult result = vkCreateShaderModule(vkDevice, &vertShaderModuleInfo, nullptr, &vertShaderModule);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create vertex shader module (error code: %d)", result);
-			}
-
-			VkShaderModuleCreateInfo fragShaderModuleInfo{};
-			fragShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragShaderModuleInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragShaderModuleInfo.pCode = fragCode.data();
-
-			VkShaderModule fragShaderModule;
-			result = vkCreateShaderModule(vkDevice, &fragShaderModuleInfo, nullptr, &fragShaderModule);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				SPRaise("Failed to create fragment shader module (error code: %d)", result);
-			}
-
-			// Shader stage creation
-			VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
-			vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
-			vertShaderStageInfo.module = vertShaderModule;
-			vertShaderStageInfo.pName = "main";
-
-			VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
-			fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			fragShaderStageInfo.module = fragShaderModule;
-			fragShaderStageInfo.pName = "main";
+			VulkanShaderModule vertShaderModule(vkDevice,
+			                                    physicalLighting
+			                                      ? "Shaders/Vulkan/BasicMapPhys.vert.spv"
+			                                      : "Shaders/Vulkan/BasicMap.vert.spv");
+			VulkanShaderModule fragShaderModule(vkDevice,
+			                                    physicalLighting
+			                                      ? "Shaders/Vulkan/BasicMapPhys.frag.spv"
+			                                      : "Shaders/Vulkan/BasicMap.frag.spv");
 
 			// Specialization constant: USE_RADIOSITY (SceneLight/MapLight.glsl),
 			// for the physical shader as for the basic one — picks the
@@ -382,9 +341,41 @@ namespace spades {
 			specInfo.pMapEntries = &specEntry;
 			specInfo.dataSize = sizeof(int32_t);
 			specInfo.pData = &useRadiosity;
-			fragShaderStageInfo.pSpecializationInfo = &specInfo;
 
-			VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
+			// Set 0 = the map's own light (`VulkanMapLighting`), which the renderer
+			// points at this map's textures.
+			// Pipeline layout with push constants and shadow map descriptor set
+			VkPushConstantRange pushConstantRange{};
+			pushConstantRange.offset = 0;
+			pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+			pushConstantRange.size = sizeof(MapDrawConstants);
+
+			// Set 1 = the shadow renderer's model-shadow sampling layout (cascade UBO +
+			// depth maps), so the lit shaders can fold in dynamic model shadows.
+			// Set 2 = the frame's dynamic lights. Set 3 = the pass's view.
+			VkDescriptorSetLayout setLayouts[4] = {
+			    renderer.GetMapLighting().GetSetLayout(),
+			    renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
+			    renderer.GetSceneLights().GetSetLayout(),
+			    renderer.GetSceneViewSetLayout(),
+			};
+
+			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			pipelineLayoutInfo.setLayoutCount = 4;
+			pipelineLayoutInfo.pSetLayouts = setLayouts;
+			pipelineLayoutInfo.pushConstantRangeCount = 1;
+			pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
+
+			VkResult result =
+			  vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &pipelineLayout);
+			if (result != VK_SUCCESS) {
+				SPRaise("Failed to create pipeline layout (error code: %d)", result);
+			}
+
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule, &specInfo);
 
 			// Vertex input state - matches VulkanMapChunk::Vertex
 			// Vertex layout: uint8 x,y,z,pad + uint16 aoX,aoY + uint8 r,g,b,shading + int8 nx,ny,nz,pad2 + int8 sx,sy,sz,pad3
@@ -393,8 +384,11 @@ namespace spades {
 			bindingDescription.binding = 0;
 			bindingDescription.stride = 20;
 			bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+			desc.vertexBindings = {bindingDescription};
 
-			std::array<VkVertexInputAttributeDescription, 5> attributeDescriptions{};
+			std::vector<VkVertexInputAttributeDescription>& attributeDescriptions =
+			  desc.vertexAttributes;
+			attributeDescriptions.resize(5);
 
 			// Position (location 0) - x, y, z are uint8_t at offset 0
 			attributeDescriptions[0].binding = 0;
@@ -431,182 +425,65 @@ namespace spades {
 			attributeDescriptions[4].format = VK_FORMAT_R8G8B8A8_SINT;
 			attributeDescriptions[4].offset = 16;
 
-			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-			vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInputInfo.vertexBindingDescriptionCount = 1;
-			vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
-			vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
-			vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
-
-			// Input assembly
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-			inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-			// Viewport and scissor (dynamic)
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			// Rasterization
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.depthClampEnable = VK_FALSE;
-			rasterizer.rasterizerDiscardEnable = VK_FALSE;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
+			desc.rasterization.cullMode = VK_CULL_MODE_BACK_BIT;
 			// Vulkan has Y-down NDC (opposite to OpenGL's Y-up), so CCW in OpenGL = CW in Vulkan
-			rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-			rasterizer.depthBiasEnable = VK_FALSE;
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
 
-			// Multisampling
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.sampleShadingEnable = VK_FALSE;
 			// Match the scene render pass sample count (MSAA). Map geometry is
 			// opaque, so plain multisample coverage antialiases its silhouettes.
-			multisampling.rasterizationSamples = device->GetSampleCount();
+			desc.multisample.rasterizationSamples = device->GetSampleCount();
 
 			// Depth stencil. The world stamps its own bit as it is drawn so the x-ray
 			// pass can tell "behind the world" from "behind another model", and
 			// clears the no-outline bit, as it is outlined; the model passes stamp
 			// both bits again where they land in front.
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_TRUE;
-			depthStencil.depthWriteEnable = VK_TRUE;
+			desc.depthStencil.depthTestEnable = VK_TRUE;
+			desc.depthStencil.depthWriteEnable = VK_TRUE;
 			// Less or equal, as GL's sunlight pass: after a depth pre-pass the lit
 			// pass meets the very depth its own vertex stage wrote there
-			depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-			depthStencil.depthBoundsTestEnable = VK_FALSE;
-			depthStencil.stencilTestEnable = VK_TRUE;
-			depthStencil.front = MakeSurfaceStampStencilOp(kStencilBitWorld);
-			depthStencil.back = depthStencil.front;
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+			desc.depthStencil.stencilTestEnable = VK_TRUE;
+			desc.depthStencil.front = MakeSurfaceStampStencilOp(kStencilBitWorld);
+			desc.depthStencil.back = desc.depthStencil.front;
 
-			// Color blending
-			VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-			colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			colorBlendAttachment.blendEnable = VK_FALSE;
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = pipelineLayout;
+			desc.renderPass = renderPass;
 
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.logicOpEnable = VK_FALSE;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &colorBlendAttachment;
-
-			// Dynamic state
-			VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 2;
-			dynamicState.pDynamicStates = dynamicStates;
-
-			// Set 0 = the map's own light (`VulkanMapLighting`), which the renderer
-			// points at this map's textures.
-			// Pipeline layout with push constants and shadow map descriptor set
-			VkPushConstantRange pushConstantRange{};
-			pushConstantRange.offset = 0;
-			pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-			pushConstantRange.size = sizeof(MapDrawConstants);
-
-			// Set 1 = the shadow renderer's model-shadow sampling layout (cascade UBO +
-			// depth maps), so the lit shaders can fold in dynamic model shadows.
-			// Set 2 = the frame's dynamic lights. Set 3 = the pass's view.
-			VkDescriptorSetLayout setLayouts[4] = {
-			    renderer.GetMapLighting().GetSetLayout(),
-			    renderer.GetShadowMapRenderer().GetSamplingSetLayout(),
-			    renderer.GetSceneLights().GetSetLayout(),
-			    renderer.GetSceneViewSetLayout(),
-			};
-
-			VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-			pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-			pipelineLayoutInfo.setLayoutCount = 4;
-			pipelineLayoutInfo.pSetLayouts = setLayouts;
-			pipelineLayoutInfo.pushConstantRangeCount = 1;
-			pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
-
-			result = vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &pipelineLayout);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
-				SPRaise("Failed to create pipeline layout (error code: %d)", result);
-			}
-
-			// Create graphics pipeline
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = shaderStages;
-			pipelineInfo.pVertexInputState = &vertexInputInfo;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = pipelineLayout;
-			pipelineInfo.renderPass = renderPass;
-			pipelineInfo.subpass = 0;
-
-			result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &pipelineInfo, nullptr, &basicPipeline);
+			basicPipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "map");
 
 			// Reversed-winding sibling for the water reflection (mirror) pass. The
 			// mirror view applies a negative-Z scale that flips triangle winding,
 			// so the front face must be reversed to keep back-face culling correct
 			// (matches GL toggling glFrontFace between the normal and mirror passes).
-			if (result == VK_SUCCESS) {
-				VkPipelineRasterizationStateCreateInfo mirrorRasterizer = rasterizer;
-				mirrorRasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-				VkGraphicsPipelineCreateInfo mirrorPipelineInfo = pipelineInfo;
-				mirrorPipelineInfo.pRasterizationState = &mirrorRasterizer;
-				result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-				                                   &mirrorPipelineInfo, nullptr, &basicMirrorPipeline);
-			}
+			desc.rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+			basicMirrorPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "mirrored map");
 
 			// The depth pre-pass's: the same vertex stage alone (with `invariant
 			// gl_Position`, so the depth matches the lit pass's bit for bit), no
 			// colour, no stencil: the lit pass stamps the surface bits.
-			if (result == VK_SUCCESS) {
-				VkPipelineDepthStencilStateCreateInfo prepassDepthStencil{};
-				prepassDepthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-				prepassDepthStencil.depthTestEnable = VK_TRUE;
-				prepassDepthStencil.depthWriteEnable = VK_TRUE;
-				prepassDepthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+			desc.ClearStages();
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
 
-				VkPipelineColorBlendAttachmentState noColor{};
-				noColor.colorWriteMask = 0;
-				VkPipelineColorBlendStateCreateInfo noColorBlending = colorBlending;
-				noColorBlending.pAttachments = &noColor;
+			VkPipelineDepthStencilStateCreateInfo prepassDepthStencil{};
+			prepassDepthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+			prepassDepthStencil.depthTestEnable = VK_TRUE;
+			prepassDepthStencil.depthWriteEnable = VK_TRUE;
+			prepassDepthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+			desc.depthStencil = prepassDepthStencil;
 
-				VkGraphicsPipelineCreateInfo prepassInfo = pipelineInfo;
-				prepassInfo.stageCount = 1;
-				prepassInfo.pStages = &vertShaderStageInfo;
-				prepassInfo.pDepthStencilState = &prepassDepthStencil;
-				prepassInfo.pColorBlendState = &noColorBlending;
-				result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-				                                   &prepassInfo, nullptr, &depthPipeline);
-				if (result == VK_SUCCESS) {
-					VkPipelineRasterizationStateCreateInfo mirrorRasterizer = rasterizer;
-					mirrorRasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-					prepassInfo.pRasterizationState = &mirrorRasterizer;
-					result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-					                                   &prepassInfo, nullptr, &depthMirrorPipeline);
-				}
-			}
+			VkPipelineColorBlendAttachmentState noColor{};
+			noColor.colorWriteMask = 0;
+			desc.colorAttachments = {noColor};
 
-			// Cleanup shader modules
-			vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
+			depthPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "map depth pre-pass");
 
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create graphics pipeline (error code: %d)", result);
-			}
+			desc.rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+			depthMirrorPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "mirrored map depth pre-pass");
 
 			SPLog("Map renderer pipeline created successfully");
 

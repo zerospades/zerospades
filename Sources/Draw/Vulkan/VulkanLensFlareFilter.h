@@ -84,8 +84,6 @@ namespace spades {
 			void InitSamplers();
 			void LoadSpriteTextures();
 
-			VkShaderModule LoadSPIRV(const char* path);
-
 			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* image, int frameSlot);
 
 			VkDescriptorSet BindShadowDepth(int frameSlot, VkImageView depthView,

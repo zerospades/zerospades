@@ -25,9 +25,10 @@
 #include <cmath>
 
 #include "VulkanFramebufferManager.h"
+#include "VulkanGraphicsPipeline.h"
 #include "VulkanImage.h"
 #include "VulkanRenderer.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanShaderModule.h"
 #include <Core/Debug.h>
 #include <Core/Exception.h>
 #include <Gui/SDLVulkanDevice.h>
@@ -70,18 +71,6 @@ namespace spades {
 					case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return true;
 					default: return false;
 				}
-			}
-
-			VkShaderModule CreateModule(VkDevice device, const char* path) {
-				const std::vector<std::uint32_t> code = SpirvCache::Load(path);
-				VkShaderModuleCreateInfo info{};
-				info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				info.codeSize = code.size() * sizeof(std::uint32_t);
-				info.pCode = code.data();
-				VkShaderModule module;
-				if (vkCreateShaderModule(device, &info, nullptr, &module) != VK_SUCCESS)
-					SPRaise("Failed to create shader module: %s", path);
-				return module;
 			}
 		} // namespace
 
@@ -149,86 +138,20 @@ namespace spades {
 			if (vkCreatePipelineLayout(device, &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS)
 				SPRaise("Failed to create the glare pipeline layout");
 
-			VkShaderModule vertexModule = CreateModule(device, "Shaders/Vulkan/Glare.vert.spv");
-			VkShaderModule fragmentModule = CreateModule(device, "Shaders/Vulkan/Glare.frag.spv");
+			VulkanShaderModule vertexModule(device, "Shaders/Vulkan/Glare.vert.spv");
+			VulkanShaderModule fragmentModule(device, "Shaders/Vulkan/Glare.frag.spv");
 
-			std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
-			stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-			stages[0].module = vertexModule;
-			stages[0].pName = "main";
-			stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			stages[1].module = fragmentModule;
-			stages[1].pName = "main";
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rasterization{};
-			rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterization.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterization.cullMode = VK_CULL_MODE_NONE;
-			rasterization.lineWidth = 1.0F;
-
-			VkPipelineMultisampleStateCreateInfo multisample{};
-			multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
+			// A quad made from the vertex index
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertexModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentModule);
+			desc.inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
 			// Added onto the frame: what is underneath stays.
-			VkPipelineColorBlendAttachmentState blendAttachment{};
-			blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                 VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			blendAttachment.blendEnable = VK_TRUE;
-			blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-			blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-			blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-			blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-			VkPipelineColorBlendStateCreateInfo blend{};
-			blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			blend.attachmentCount = 1;
-			blend.pAttachments = &blendAttachment;
-
-			std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT,
-			                                            VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamic{};
-			dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
-			dynamic.pDynamicStates = dynamicStates.data();
-
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = static_cast<std::uint32_t>(stages.size());
-			pipelineInfo.pStages = stages.data();
-			pipelineInfo.pVertexInputState = &vertexInput;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterization;
-			pipelineInfo.pMultisampleState = &multisample;
-			pipelineInfo.pColorBlendState = &blend;
-			pipelineInfo.pDynamicState = &dynamic;
-			pipelineInfo.layout = pipelineLayout;
-			pipelineInfo.renderPass = swapchainRenderPass;
-			pipelineInfo.subpass = 0;
-
-			const VkResult result = vkCreateGraphicsPipelines(device, renderer.GetPipelineCache(), 1,
-			                                                  &pipelineInfo, nullptr, &pipeline);
-			vkDestroyShaderModule(device, vertexModule, nullptr);
-			vkDestroyShaderModule(device, fragmentModule, nullptr);
-			if (result != VK_SUCCESS)
-				SPRaise("Failed to create the glare pipeline (error code: %d)", result);
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE)};
+			desc.layout = pipelineLayout;
+			desc.renderPass = swapchainRenderPass;
+			pipeline = desc.Create(device, renderer.GetPipelineCache(), "glare");
 		}
 
 		void VulkanGlareRenderer::Clear() { glares.clear(); }

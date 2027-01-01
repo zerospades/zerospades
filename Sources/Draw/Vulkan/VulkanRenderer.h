@@ -57,12 +57,9 @@ namespace spades {
 		class VulkanMapLighting;
 		class VulkanMapShadowRenderer;
 		class VulkanFramebufferManager;
-		class VulkanProgramManager;
 		class VulkanModelManager;
 		class VulkanImageManager;
 		class VulkanPipelineCache;
-		class VulkanProgram;
-		class VulkanShader;
 		class VulkanImage;
 		class VulkanTemporaryImagePool;
 		class VulkanBuffer;
@@ -180,7 +177,6 @@ namespace spades {
 			std::unique_ptr<VulkanMapOccupancy> mapOccupancy;
 			std::unique_ptr<VulkanRadiosityRenderer> radiosityRenderer;
 			std::unique_ptr<VulkanFramebufferManager> framebufferManager;
-			Handle<VulkanProgramManager> programManager;
 			Handle<VulkanModelManager> modelManager;
 			std::unique_ptr<VulkanImageManager> imageManager;
 			Handle<VulkanPipelineCache> pipelineCache;
@@ -532,7 +528,6 @@ namespace spades {
 			VkPipelineCache GetPipelineCache() const;
 
 		// Program registration API
-		VulkanProgram* RegisterProgram(const std::string& name);
 			Handle<gui::SDLVulkanDevice> GetDevice() { return device; }
 			VkRenderPass GetRenderPass() const { return renderPass; } // Swapchain render pass (for UI)
 			VkRenderPass GetOffscreenRenderPass() const; // Offscreen render pass (for 3D)

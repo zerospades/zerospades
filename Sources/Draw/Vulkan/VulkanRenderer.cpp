@@ -50,7 +50,8 @@
 #include "VulkanBuffer.h"
 #include "VulkanOptimizedVoxelModel.h"
 #include "VulkanModelManager.h"
-#include "VulkanProgramManager.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPipelineCache.h"
 #include "VulkanTemporaryImagePool.h"
 #include "VulkanAutoExposureFilter.h"
@@ -143,7 +144,6 @@ namespace spades {
 		shadowMapRenderer(nullptr),
 		mapShadowRenderer(nullptr),
 		framebufferManager(nullptr),
-		programManager(nullptr),
 		imageManager(nullptr),
 		skyPipeline(VK_NULL_HANDLE),
 		skyPipelineLayout(VK_NULL_HANDLE),
@@ -159,7 +159,6 @@ namespace spades {
 
 		// Initialize program manager, pipeline cache and model manager
 		try {
-			programManager = Handle<VulkanProgramManager>::New(device);
 			pipelineCache = Handle<VulkanPipelineCache>::New(device);
 			modelManager = Handle<VulkanModelManager>::New(*this);
 			temporaryImagePool = Handle<VulkanTemporaryImagePool>::New(device);
@@ -207,12 +206,6 @@ namespace spades {
 			// as long as the renderer, so that no pipeline depends on a map.
 			mapLighting = stmp::make_unique<VulkanMapLighting>(*this);
 			shadowMapRenderer = stmp::make_unique<VulkanShadowMapRenderer>(*this);
-
-			// Programs that take the dynamic lights say so (`*sceneLights*`), as set
-			// 2; set 1 is the model shadows' in the lit pipelines, which they lack.
-			programManager->RegisterDirectiveSetLayouts(
-			  "sceneLights",
-			  {sceneLights->GetEmptySetLayout(), sceneLights->GetSetLayout()});
 
 			// Preload shaders
 			VulkanMapRenderer::PreloadShaders(*this);
@@ -299,7 +292,6 @@ namespace spades {
 			autoExposureFilter.reset();
 			ambientOcclusion.reset();
 			framebufferManager.reset();
-			programManager = nullptr;
 			modelManager = nullptr;
 			whiteImage = nullptr;
 
@@ -761,11 +753,6 @@ namespace spades {
 			}
 		}
 
-	VulkanProgram* VulkanRenderer::RegisterProgram(const std::string& name) {
-		if (!programManager)
-			return nullptr;
-		return programManager->RegisterProgram(name);
-	}
 
 		Handle<client::IImage> VulkanRenderer::RegisterImage(const char* filename) {
 			SPADES_MARK_FUNCTION();
@@ -3411,130 +3398,6 @@ namespace spades {
 
 			VkDevice vkDevice = device->GetDevice();
 
-			// Load SPIR-V shaders
-			auto LoadSPIRVFile = [](const char* filename) -> std::vector<uint32_t> {
-				return SpirvCache::Load(filename);
-			};
-
-			std::vector<uint32_t> vertCode = LoadSPIRVFile("Shaders/Vulkan/Sky.vert.spv");
-			std::vector<uint32_t> fragCode = LoadSPIRVFile("Shaders/Vulkan/Sky.frag.spv");
-
-			// Create shader modules
-			VkShaderModuleCreateInfo vertShaderModuleInfo{};
-			vertShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertShaderModuleInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertShaderModuleInfo.pCode = vertCode.data();
-
-			VkShaderModule vertShaderModule;
-			VkResult result = vkCreateShaderModule(vkDevice, &vertShaderModuleInfo, nullptr, &vertShaderModule);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create sky vertex shader module (error code: %d)", result);
-			}
-
-			VkShaderModuleCreateInfo fragShaderModuleInfo{};
-			fragShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragShaderModuleInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragShaderModuleInfo.pCode = fragCode.data();
-
-			VkShaderModule fragShaderModule;
-			result = vkCreateShaderModule(vkDevice, &fragShaderModuleInfo, nullptr, &fragShaderModule);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				SPRaise("Failed to create sky fragment shader module (error code: %d)", result);
-			}
-
-			// Shader stages
-			VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
-			vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
-			vertShaderStageInfo.module = vertShaderModule;
-			vertShaderStageInfo.pName = "main";
-
-			VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
-			fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			fragShaderStageInfo.module = fragShaderModule;
-			fragShaderStageInfo.pName = "main";
-
-			VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
-
-			// Vertex input - 2D position
-			VkVertexInputBindingDescription bindingDescription{};
-			bindingDescription.binding = 0;
-			bindingDescription.stride = sizeof(float) * 2;
-			bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-			VkVertexInputAttributeDescription attributeDescription{};
-			attributeDescription.binding = 0;
-			attributeDescription.location = 0;
-			attributeDescription.format = VK_FORMAT_R32G32_SFLOAT;
-			attributeDescription.offset = 0;
-
-			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-			vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInputInfo.vertexBindingDescriptionCount = 1;
-			vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
-			vertexInputInfo.vertexAttributeDescriptionCount = 1;
-			vertexInputInfo.pVertexAttributeDescriptions = &attributeDescription;
-
-			// Input assembly
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-			inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-			// Viewport state (dynamic)
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			// Rasterization
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.depthClampEnable = VK_FALSE;
-			rasterizer.rasterizerDiscardEnable = VK_FALSE;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			rasterizer.cullMode = VK_CULL_MODE_NONE;
-			rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-			rasterizer.depthBiasEnable = VK_FALSE;
-
-			// Multisampling
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.sampleShadingEnable = VK_FALSE;
-			// Match the scene render pass sample count (MSAA).
-			multisampling.rasterizationSamples = device->GetSampleCount();
-
-			// Depth stencil - no depth test, sky is always in background
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_FALSE;
-			depthStencil.depthWriteEnable = VK_FALSE;
-			depthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
-			depthStencil.depthBoundsTestEnable = VK_FALSE;
-			depthStencil.stencilTestEnable = VK_FALSE;
-
-			// Color blending
-			VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-			colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			colorBlendAttachment.blendEnable = VK_FALSE;
-
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.logicOpEnable = VK_FALSE;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &colorBlendAttachment;
-
-			// Dynamic state
-			VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 2;
-			dynamicState.pDynamicStates = dynamicStates;
-
 			// Push constants for sky parameters
 			VkPushConstantRange pushConstantRange{};
 			pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -3547,38 +3410,28 @@ namespace spades {
 			pipelineLayoutInfo.pushConstantRangeCount = 1;
 			pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
 
-			result = vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &skyPipelineLayout);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
+			VkResult result = vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &skyPipelineLayout);
+			if (result != VK_SUCCESS)
 				SPRaise("Failed to create sky pipeline layout (error code: %d)", result);
-			}
 
-			// Create graphics pipeline
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = shaderStages;
-			pipelineInfo.pVertexInputState = &vertexInputInfo;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = skyPipelineLayout;
-			pipelineInfo.renderPass = framebufferManager->GetRenderPass(); // Use offscreen render pass for 3D rendering
-			pipelineInfo.subpass = 0;
+			VulkanShaderModule vertShaderModule(vkDevice, "Shaders/Vulkan/Sky.vert.spv");
+			VulkanShaderModule fragShaderModule(vkDevice, "Shaders/Vulkan/Sky.frag.spv");
 
-			result = vkCreateGraphicsPipelines(vkDevice, GetPipelineCache(), 1, &pipelineInfo, nullptr, &skyPipeline);
-
-			vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
-
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create sky graphics pipeline (error code: %d)", result);
-			}
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule);
+			// 2D position
+			desc.vertexBindings = {{0, sizeof(float) * 2, VK_VERTEX_INPUT_RATE_VERTEX}};
+			desc.vertexAttributes = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0}};
+			desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE;
+			// Match the scene render pass sample count (MSAA).
+			desc.multisample.rasterizationSamples = device->GetSampleCount();
+			// No depth test, sky is always in background
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = skyPipelineLayout;
+			desc.renderPass = framebufferManager->GetRenderPass(); // Use offscreen render pass for 3D rendering
+			skyPipeline = desc.Create(vkDevice, GetPipelineCache(), "sky");
 
 			// Create fullscreen quad buffers
 			struct Vertex {
@@ -3635,96 +3488,6 @@ namespace spades {
 
 			VkDevice vkDevice = device->GetDevice();
 
-			// Load shaders
-			auto LoadSPIRVFile = [](const char* filename) -> std::vector<uint32_t> {
-				return SpirvCache::Load(filename);
-			};
-
-			std::vector<uint32_t> vertCode = LoadSPIRVFile("Shaders/Vulkan/MultiplyColor.vert.spv");
-			std::vector<uint32_t> fragCode = LoadSPIRVFile("Shaders/Vulkan/MultiplyColor.frag.spv");
-
-			VkShaderModuleCreateInfo vertInfo{};
-			vertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertInfo.pCode = vertCode.data();
-			VkShaderModule vertModule;
-			if (vkCreateShaderModule(vkDevice, &vertInfo, nullptr, &vertModule) != VK_SUCCESS) {
-				SPRaise("Failed to create MultiplyColor vertex shader module");
-			}
-
-			VkShaderModuleCreateInfo fragInfo{};
-			fragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragInfo.pCode = fragCode.data();
-			VkShaderModule fragModule;
-			if (vkCreateShaderModule(vkDevice, &fragInfo, nullptr, &fragModule) != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				SPRaise("Failed to create MultiplyColor fragment shader module");
-			}
-
-			VkPipelineShaderStageCreateInfo stages[2]{};
-			stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-			stages[0].module = vertModule;
-			stages[0].pName = "main";
-			stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			stages[1].module = fragModule;
-			stages[1].pName = "main";
-
-			// No vertex input — fullscreen triangle generated from gl_VertexIndex
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			rasterizer.cullMode = VK_CULL_MODE_NONE;
-			rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			// No depth test — this is a 2D post-process over the swapchain image
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_FALSE;
-			depthStencil.depthWriteEnable = VK_FALSE;
-
-			// Multiplicative blend: dst = dst * src_color  (ZERO, SRC_COLOR)
-			VkPipelineColorBlendAttachmentState blendAttachment{};
-			blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			blendAttachment.blendEnable = VK_TRUE;
-			blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-			blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
-			blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-			blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &blendAttachment;
-
-			VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 2;
-			dynamicState.pDynamicStates = dynamicStates;
-
 			const VkPushConstantRange pushConstantRange =
 			  PushConstantRange<MultiplyColorPushConstants>(VK_SHADER_STAGE_FRAGMENT_BIT);
 
@@ -3734,36 +3497,24 @@ namespace spades {
 			layoutInfo.pPushConstantRanges = &pushConstantRange;
 
 			VkResult result = vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr, &multiplyColorPipelineLayout);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragModule, nullptr);
+			if (result != VK_SUCCESS)
 				SPRaise("Failed to create MultiplyColor pipeline layout (error: %d)", result);
-			}
 
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = stages;
-			pipelineInfo.pVertexInputState = &vertexInput;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = multiplyColorPipelineLayout;
-			pipelineInfo.renderPass = renderPass;
-			pipelineInfo.subpass = 0;
+			VulkanShaderModule vertModule(vkDevice, "Shaders/Vulkan/MultiplyColor.vert.spv");
+			VulkanShaderModule fragModule(vkDevice, "Shaders/Vulkan/MultiplyColor.frag.spv");
 
-			result = vkCreateGraphicsPipelines(vkDevice, GetPipelineCache(), 1, &pipelineInfo, nullptr, &multiplyColorPipeline);
-
-			vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragModule, nullptr);
-
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create MultiplyColor pipeline (error: %d)", result);
-			}
+			// No vertex input (a fullscreen triangle generated from gl_VertexIndex)
+			// and no depth test: this is a 2D post-process over the swapchain image
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragModule);
+			// Multiplicative blend: dst = dst * src_color  (ZERO, SRC_COLOR)
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ZERO,
+			  VK_BLEND_FACTOR_ONE)};
+			desc.layout = multiplyColorPipelineLayout;
+			desc.renderPass = renderPass;
+			multiplyColorPipeline = desc.Create(vkDevice, GetPipelineCache(), "MultiplyColor");
 		}
 
 		void VulkanRenderer::DestroyMultiplyColorPipeline() {
@@ -3867,124 +3618,6 @@ namespace spades {
 		void VulkanRenderer::CreateDebugLinePipeline() {
 			VkDevice vkDevice = device->GetDevice();
 
-			// Load shaders
-			auto LoadSPV = [](const char* path) -> std::vector<uint32_t> {
-				return SpirvCache::Load(path);
-			};
-
-			auto vertCode = LoadSPV("Shaders/Vulkan/DebugLine.vert.spv");
-			auto fragCode = LoadSPV("Shaders/Vulkan/DebugLine.frag.spv");
-
-			VkShaderModuleCreateInfo vertInfo{};
-			vertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertInfo.pCode = vertCode.data();
-			VkShaderModule vertModule;
-			if (vkCreateShaderModule(vkDevice, &vertInfo, nullptr, &vertModule) != VK_SUCCESS) {
-				SPLog("Warning: Failed to create debug line vertex shader module");
-				return;
-			}
-
-			VkShaderModuleCreateInfo fragInfo{};
-			fragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragInfo.pCode = fragCode.data();
-			VkShaderModule fragModule;
-			if (vkCreateShaderModule(vkDevice, &fragInfo, nullptr, &fragModule) != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				SPLog("Warning: Failed to create debug line fragment shader module");
-				return;
-			}
-
-			VkPipelineShaderStageCreateInfo stages[2]{};
-			stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-			stages[0].module = vertModule;
-			stages[0].pName = "main";
-			stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			stages[1].module = fragModule;
-			stages[1].pName = "main";
-
-			// Vertex input: vec3 position (loc 0), vec4 color (loc 1)
-			VkVertexInputBindingDescription binding{};
-			binding.binding = 0;
-			binding.stride = sizeof(float) * 7; // vec3 + vec4
-			binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-			VkVertexInputAttributeDescription attrs[2]{};
-			attrs[0].binding = 0;
-			attrs[0].location = 0;
-			attrs[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-			attrs[0].offset = 0;
-			attrs[1].binding = 0;
-			attrs[1].location = 1;
-			attrs[1].format = VK_FORMAT_R32G32B32A32_SFLOAT;
-			attrs[1].offset = sizeof(float) * 3;
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInput.vertexBindingDescriptionCount = 1;
-			vertexInput.pVertexBindingDescriptions = &binding;
-			vertexInput.vertexAttributeDescriptionCount = 2;
-			vertexInput.pVertexAttributeDescriptions = attrs;
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-			inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			rasterizer.cullMode = VK_CULL_MODE_NONE;
-			rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			// Match the scene render pass sample count (MSAA) — debug lines draw
-			// into the offscreen scene pass.
-			multisampling.rasterizationSamples = device->GetSampleCount();
-
-			// Tested against the scene's depth and writing none, as GL draws
-			// them: what stands in front of a line hides it. The model editor's
-			// ground grid and axes are debug lines, and would otherwise show
-			// through the model.
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_TRUE;
-			depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-			depthStencil.depthWriteEnable = VK_FALSE;
-			depthStencil.stencilTestEnable = VK_FALSE;
-
-			VkPipelineColorBlendAttachmentState blendAttachment{};
-			blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                 VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			blendAttachment.blendEnable = VK_TRUE;
-			blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-			blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-			blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-			blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &blendAttachment;
-
-			VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 2;
-			dynamicState.pDynamicStates = dynamicStates;
-
 			VkPushConstantRange pcRange{};
 			pcRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 			pcRange.offset = 0;
@@ -3995,40 +3628,35 @@ namespace spades {
 			layoutInfo.pushConstantRangeCount = 1;
 			layoutInfo.pPushConstantRanges = &pcRange;
 
-			if (vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr, &debugLinePipelineLayout) != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragModule, nullptr);
-				SPLog("Warning: Failed to create debug line pipeline layout");
-				return;
-			}
+			if (vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr, &debugLinePipelineLayout) != VK_SUCCESS)
+				SPRaise("Failed to create debug line pipeline layout");
 
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = stages;
-			pipelineInfo.pVertexInputState = &vertexInput;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = debugLinePipelineLayout;
-			pipelineInfo.renderPass = GetOffscreenRenderPass();
-			pipelineInfo.subpass = 0;
+			VulkanShaderModule vertModule(vkDevice, "Shaders/Vulkan/DebugLine.vert.spv");
+			VulkanShaderModule fragModule(vkDevice, "Shaders/Vulkan/DebugLine.frag.spv");
 
-			VkResult result = vkCreateGraphicsPipelines(vkDevice, GetPipelineCache(), 1, &pipelineInfo, nullptr, &debugLinePipeline);
-
-			vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragModule, nullptr);
-
-			if (result != VK_SUCCESS) {
-				SPLog("Warning: Failed to create debug line pipeline (error code: %d)", result);
-				debugLinePipeline = VK_NULL_HANDLE;
-			} else {
-				SPLog("Debug line pipeline created successfully");
-			}
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragModule);
+			// vec3 position (loc 0), vec4 color (loc 1)
+			desc.vertexBindings = {{0, sizeof(float) * 7, VK_VERTEX_INPUT_RATE_VERTEX}};
+			desc.vertexAttributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+			                         {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, sizeof(float) * 3}};
+			desc.inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+			// Match the scene render pass sample count (MSAA): debug lines draw
+			// into the offscreen scene pass.
+			desc.multisample.rasterizationSamples = device->GetSampleCount();
+			// Tested against the scene's depth and writing none, as GL draws
+			// them: what stands in front of a line hides it. The model editor's
+			// ground grid and axes are debug lines, and would otherwise show
+			// through the model.
+			desc.depthStencil.depthTestEnable = VK_TRUE;
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+			  VK_BLEND_FACTOR_ZERO)};
+			desc.layout = debugLinePipelineLayout;
+			desc.renderPass = GetOffscreenRenderPass();
+			debugLinePipeline = desc.Create(vkDevice, GetPipelineCache(), "debug line");
 		}
 
 		void VulkanRenderer::DestroyDebugLinePipeline() {

@@ -49,9 +49,8 @@ namespace spades {
 		 * chosen at pipeline creation from `maxPushConstantsSize`, both fed from
 		 * the same C++ struct. Never a block sized past this alone.
 		 *
-		 * Checked where every program's shaders are reflected (`VulkanProgram`),
-		 * and at compile time for every type pushed: by `PushConstantRange` and
-		 * `PushConstants`, or a `static_assert` beside the struct.
+		 * Checked at compile time for every type pushed: by `PushConstantRange`
+		 * and `PushConstants`, or a `static_assert` beside the struct.
 		 */
 		constexpr std::uint32_t kPortablePushConstantsSize = 128;
 

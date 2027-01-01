@@ -101,8 +101,6 @@ namespace spades {
 			void InitDescriptorPools();
 			void InitExposureImage();
 
-			VkShaderModule LoadSPIRV(const char* path, VkShaderStageFlagBits stage);
-
 			// Creates a framebuffer for `image` in `renderPass` and registers it
 			// for deferred destruction in the given frame slot.
 			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* image,

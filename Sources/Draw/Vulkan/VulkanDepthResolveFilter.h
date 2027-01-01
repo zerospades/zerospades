@@ -80,7 +80,6 @@ namespace spades {
 			void InitPipeline();
 			void InitDescriptorPool();
 
-			VkShaderModule LoadSPIRV(const char* path);
 			VkPipeline CreateResolvePipeline(const char* fragmentShader, VkRenderPass renderPass);
 			Target& GetTarget(VkImageView sourceView, bool stencil, VulkanImage* output);
 			void Draw(VkCommandBuffer cmd, Target& target);

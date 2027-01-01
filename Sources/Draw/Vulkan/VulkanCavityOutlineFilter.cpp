@@ -19,7 +19,8 @@
  */
 
 #include "VulkanCavityOutlineFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPushConstants.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanImage.h"
@@ -27,7 +28,6 @@
 #include <Client/SceneDefinition.h>
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Gui/SDLVulkanDevice.h>
 #include <algorithm>
@@ -122,28 +122,14 @@ namespace spades {
 				SPRaise("Failed to create cavity outline descriptor set layout");
 		}
 
-		VkShaderModule VulkanCavityOutlineFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode    = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanCavityOutlineFilter::InitPipeline() {
 			VkDevice         dev   = device->GetDevice();
 			VkPipelineCache  cache = renderer.GetPipelineCache();
 
 			// Reuse the shared fullscreen-triangle vertex shader; the cavity
 			// fragment shader does all the per-pixel work.
-			VkShaderModule vs = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
-			VkShaderModule fs = LoadSPIRV("Shaders/Vulkan/PostFilters/CavityOutline.vk.fs.spv");
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule fs(dev, "Shaders/Vulkan/PostFilters/CavityOutline.vk.fs.spv");
 
 			VkPushConstantRange pcr{};
 			pcr.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -159,82 +145,18 @@ namespace spades {
 			if (vkCreatePipelineLayout(dev, &li, nullptr, &cavityLayout) != VK_SUCCESS)
 				SPRaise("Failed to create cavity outline pipeline layout");
 
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount  = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode    = VK_CULL_MODE_NONE;
-			rs.lineWidth   = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = renderer.GetFramebufferManager()->GetSampleCount();
-
-			VkPipelineDepthStencilStateCreateInfo dss{};
-			dss.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates    = dynArr;
-
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+			desc.multisample.rasterizationSamples = renderer.GetFramebufferManager()->GetSampleCount();
 			// Towards black by the shader's alpha: the scene times (1 - alpha),
 			// its alpha kept
-			VkPipelineColorBlendAttachmentState darken{};
-			darken.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			darken.blendEnable = VK_TRUE;
-			darken.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-			darken.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-			darken.colorBlendOp = VK_BLEND_OP_ADD;
-			darken.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			darken.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			darken.alphaBlendOp = VK_BLEND_OP_ADD;
-
-			VkPipelineColorBlendStateCreateInfo blend{};
-			blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			blend.attachmentCount = 1;
-			blend.pAttachments    = &darken;
-
-			VkPipelineShaderStageCreateInfo stages[2]{};
-			stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			              VK_SHADER_STAGE_VERTEX_BIT,   vs, "main", nullptr};
-			stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			              VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-
-			VkGraphicsPipelineCreateInfo pi{};
-			pi.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pi.stageCount          = 2;
-			pi.pStages             = stages;
-			pi.pVertexInputState   = &vertexInput;
-			pi.pInputAssemblyState = &ia;
-			pi.pViewportState      = &vp;
-			pi.pRasterizationState = &rs;
-			pi.pMultisampleState   = &ms;
-			pi.pDepthStencilState  = &dss;
-			pi.pColorBlendState    = &blend;
-			pi.pDynamicState       = &dyn;
-			pi.layout              = cavityLayout;
-			pi.renderPass          = renderer.GetFramebufferManager()->GetSpriteRenderPass();
-			pi.subpass             = 0;
-
-			if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &cavityPipeline) != VK_SUCCESS)
-				SPRaise("Failed to create cavity outline pipeline");
-
-			vkDestroyShaderModule(dev, vs, nullptr);
-			vkDestroyShaderModule(dev, fs, nullptr);
+			desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+			  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ZERO,
+			  VK_BLEND_FACTOR_ONE)};
+			desc.layout     = cavityLayout;
+			desc.renderPass = renderer.GetFramebufferManager()->GetSpriteRenderPass();
+			cavityPipeline  = desc.Create(dev, cache, "cavity outline");
 		}
 
 		void VulkanCavityOutlineFilter::InitDescriptorPools() {

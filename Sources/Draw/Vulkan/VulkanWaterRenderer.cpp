@@ -5,8 +5,10 @@
 #include "VulkanFramebufferManager.h"
 #include "VulkanBuffer.h"
 #include "VulkanImage.h"
-#include "VulkanProgram.h"
-#include "VulkanPipeline.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanPushConstants.h"
+#include "VulkanShaderModule.h"
+#include "VulkanSpirvCache.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Core/Debug.h>
 #include <Core/Settings.h>
@@ -383,8 +385,8 @@ namespace spades {
 
 		VulkanWaterRenderer::VulkanWaterRenderer(VulkanRenderer& r, client::GameMap* map)
 	: renderer(r), device(r.GetDevice()), waterQuality(r.GetSettings().r_water),
-	  gameMap(map), waterProgram(nullptr),
-	  descriptorPool(VK_NULL_HANDLE), waveStagingBufferSize(0) {
+	  gameMap(map), descriptorSetLayout(VK_NULL_HANDLE), pipelineLayout(VK_NULL_HANDLE),
+	  waterPipeline(VK_NULL_HANDLE), descriptorPool(VK_NULL_HANDLE), waveStagingBufferSize(0) {
 			SPADES_MARK_FUNCTION();
 			SPLog("VulkanWaterRenderer created");
 
@@ -558,16 +560,80 @@ namespace spades {
 			}
 		}
 
+		// The shaders of a water quality (`r_water`), matching the GL renderer's
+		static const char* WaterShaderName(int waterQuality) {
+			return waterQuality >= 3 ? "Water3" : waterQuality >= 2 ? "Water2" : "Water";
+		}
+		static std::string WaterShaderPath(int waterQuality, const char* stage) {
+			return std::string("Shaders/Vulkan/") + WaterShaderName(waterQuality) + ".vk." + stage +
+			       ".spv";
+		}
+
 		void VulkanWaterRenderer::PreloadShaders(VulkanRenderer& r) {
 			SPADES_MARK_FUNCTION();
-		SPLog("Preloading Vulkan water shaders");
-		const int waterLevel = r.GetSettings().r_water;
-		if (waterLevel >= 3)
-			r.RegisterProgram("Shaders/Vulkan/Water3.vk.program");
-		else if (waterLevel >= 2)
-			r.RegisterProgram("Shaders/Vulkan/Water2.vk.program");
-		else
-			r.RegisterProgram("Shaders/Vulkan/Water.vk.program");
+			SPLog("Preloading Vulkan water shaders");
+			const int waterLevel = r.GetSettings().r_water;
+			const std::string vs = WaterShaderPath(waterLevel, "vs");
+			const std::string fs = WaterShaderPath(waterLevel, "fs");
+			SpirvCache::Preload({vs.c_str(), fs.c_str()});
+		}
+
+		void VulkanWaterRenderer::CreateLayouts() {
+			VkDevice vkDevice = device->GetDevice();
+
+			// Set 0, as the shaders declare it (Water*.vk.vs, Water*.vk.fs):
+			//   0 screenTexture, 1 depthTexture, 2 mainTexture: the scene behind the
+			//     water and the water's colour
+			//   3 waveTexture: the one wave layer of `r_water` 1
+			//   5 WaterMatricesUBO
+			//   6 mirrorTexture, from `r_water` 2, and 7 mirrorDepthTexture, at 3
+			//   8 waveTextureArray: the wave layers from `r_water` 2, which the
+			//     vertex shader displaces the surface by too
+			const VkShaderStageFlags fs = VK_SHADER_STAGE_FRAGMENT_BIT;
+			const VkShaderStageFlags vs = VK_SHADER_STAGE_VERTEX_BIT;
+			const VkDescriptorType sampler = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			std::vector<VkDescriptorSetLayoutBinding> bindings = {
+			  {0, sampler, 1, fs, nullptr},
+			  {1, sampler, 1, fs, nullptr},
+			  {2, sampler, 1, fs, nullptr},
+			  // The fragment shader reads the view matrix for the screen-space
+			  // reflections of `r_water` 3
+			  {5, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, waterQuality >= 3 ? (vs | fs) : vs, nullptr},
+			};
+			if (waterQuality >= 2) {
+				bindings.push_back({6, sampler, 1, fs, nullptr});
+				bindings.push_back({8, sampler, 1, vs | fs, nullptr});
+			} else {
+				bindings.push_back({3, sampler, 1, fs, nullptr});
+			}
+			if (waterQuality >= 3)
+				bindings.push_back({7, sampler, 1, fs, nullptr});
+
+			VkDescriptorSetLayoutCreateInfo setInfo{};
+			setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+			setInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+			setInfo.pBindings = bindings.data();
+			if (vkCreateDescriptorSetLayout(vkDevice, &setInfo, nullptr, &descriptorSetLayout) !=
+			    VK_SUCCESS)
+				SPRaise("Failed to create water descriptor set layout");
+
+			// Set 1 is the model shadows' in the lit pipelines, which the water
+			// lacks; set 2 is the frame's dynamic lights, as in those pipelines
+			VulkanSceneLights& lights = renderer.GetSceneLights();
+			const VkDescriptorSetLayout setLayouts[] = {descriptorSetLayout,
+			                                            lights.GetEmptySetLayout(),
+			                                            lights.GetSetLayout()};
+			const VkPushConstantRange pushConstants =
+			  PushConstantRange<WaterPushConstants>(VK_SHADER_STAGE_FRAGMENT_BIT);
+
+			VkPipelineLayoutCreateInfo layoutInfo{};
+			layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+			layoutInfo.setLayoutCount = 3;
+			layoutInfo.pSetLayouts = setLayouts;
+			layoutInfo.pushConstantRangeCount = 1;
+			layoutInfo.pPushConstantRanges = &pushConstants;
+			if (vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS)
+				SPRaise("Failed to create water pipeline layout");
 		}
 
 		void VulkanWaterRenderer::GameMapChanged(int x, int y, int z, client::GameMap* map) {
@@ -675,72 +741,47 @@ namespace spades {
 			}
 		}
 
-		// Select program variant based on water quality setting (matches GL renderer)
-		std::string name;
-		if (waterQuality >= 3)
-			name = "Shaders/Vulkan/Water3.vk.program";
-		else if (waterQuality >= 2)
-			name = "Shaders/Vulkan/Water2.vk.program";
-		else
-			name = "Shaders/Vulkan/Water.vk.program";
-
-		waterProgram = renderer.RegisterProgram(name);
-		if (!waterProgram) {
-			SPLog("Failed to register water program: %s", name.c_str());
-			return;
-		}
-		if (!waterProgram->IsLinked())
-			waterProgram->Link();
-
-		// Configure pipeline: two floats per vertex (vec2), triangle list, alpha blending
-		VulkanPipelineConfig cfg;
-		VkVertexInputBindingDescription vb{};
-		vb.binding = 0;
-		vb.stride = sizeof(float) * 2;
-		vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-		cfg.vertexBindings.push_back(vb);
-
-		VkVertexInputAttributeDescription attr{};
-		attr.location = 0;
-		attr.binding = 0;
-		attr.format = VK_FORMAT_R32G32_SFLOAT;
-		attr.offset = 0;
-		cfg.vertexAttributes.push_back(attr);
-
-		cfg.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-		cfg.frontFace = VK_FRONT_FACE_CLOCKWISE; // Account for negative viewport height (Y-flip)
-		// GL disables CullFace before drawing water (GLRenderer.cpp), so render the
-		// water surface double-sided here too. Otherwise back-face culling can drop
-		// the whole plane depending on view direction / mesh winding.
-		cfg.cullMode = VK_CULL_MODE_NONE;
-		cfg.blendEnable = VK_TRUE;
-		cfg.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-		cfg.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-		cfg.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-		cfg.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-
-		cfg.depthTestEnable = VK_TRUE;
-		cfg.depthWriteEnable = VK_FALSE; // transparent water
-		// GL uses DepthFunc(Less), but with our IsSolid hack mirroring GL's,
-		// the z=63 water-surface blocks land at the exact same projected depth
-		// as the water plane. LESS would strictly fail for equal depths and
-		// the water plane would never tint those blocks, leaving the bare
-		// (often dirt-default) z=63 block colors showing through. Use LEQUAL
-		// so the water plane always draws on top in that tie.
-		cfg.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-
-		// Match the scene render pass sample count (MSAA); the water surface
-		// draws into the multisampled scene via the water render pass.
-		cfg.rasterizationSamples = device->GetSampleCount();
+		CreateLayouts();
 
 		// Create descriptor resources
 		CreateDescriptorPool();
 		CreateUniformBuffers();
 		CreateDescriptorSets();
 
-		// Create pipeline using water render pass (with LOAD_OP to preserve scene content)
-		VkRenderPass waterRenderPass = renderer.GetFramebufferManager()->GetContinueRenderPass();
-		waterPipeline = Handle<VulkanPipeline>::New(device, waterProgram, cfg, waterRenderPass, renderer.GetPipelineCache());
+		VkDevice vkDevice = device->GetDevice();
+		VulkanShaderModule vs(vkDevice, WaterShaderPath(waterQuality, "vs"));
+		VulkanShaderModule fs(vkDevice, WaterShaderPath(waterQuality, "fs"));
+
+		VulkanGraphicsPipeline desc;
+		desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+		desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+		// Two floats per vertex (vec2)
+		desc.vertexBindings = {{0, sizeof(float) * 2, VK_VERTEX_INPUT_RATE_VERTEX}};
+		desc.vertexAttributes = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0}};
+		// GL disables CullFace before drawing water (GLRenderer.cpp), so the water
+		// surface is double-sided here too. Otherwise back-face culling can drop
+		// the whole plane depending on view direction / mesh winding.
+		desc.rasterization.cullMode = VK_CULL_MODE_NONE;
+		desc.rasterization.frontFace = VK_FRONT_FACE_CLOCKWISE; // Account for negative viewport height (Y-flip)
+		// Match the scene render pass sample count (MSAA); the water surface
+		// draws into the multisampled scene via the water render pass.
+		desc.multisample.rasterizationSamples = device->GetSampleCount();
+		desc.depthStencil.depthTestEnable = VK_TRUE;
+		desc.depthStencil.depthWriteEnable = VK_FALSE; // transparent water
+		// GL uses DepthFunc(Less), but with our IsSolid hack mirroring GL's,
+		// the z=63 water-surface blocks land at the exact same projected depth
+		// as the water plane. LESS would strictly fail for equal depths and
+		// the water plane would never tint those blocks, leaving the bare
+		// (often dirt-default) z=63 block colors showing through. Use LEQUAL
+		// so the water plane always draws on top in that tie.
+		desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+		desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+		  VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+		  VK_BLEND_FACTOR_ZERO)};
+		desc.layout = pipelineLayout;
+		// The water render pass (with LOAD_OP to preserve scene content)
+		desc.renderPass = renderer.GetFramebufferManager()->GetContinueRenderPass();
+		waterPipeline = desc.Create(vkDevice, renderer.GetPipelineCache(), "water");
 
 		SPLog("VulkanWaterRenderer pipeline and descriptors created");
 		}
@@ -749,11 +790,11 @@ namespace spades {
 		SPADES_MARK_FUNCTION();
 
 		// Lazy initialization: realize pipeline on first use
-		if (!waterPipeline) {
+		if (waterPipeline == VK_NULL_HANDLE) {
 			Realize();
 		}
 
-		if (!waterPipeline || numIndices == 0) {
+		if (waterPipeline == VK_NULL_HANDLE || numIndices == 0) {
 			SPLog("Early return: waterPipeline or numIndices is 0");
 			return;
 		}
@@ -876,7 +917,7 @@ namespace spades {
 		                      descriptorWrites.data(), 0, nullptr);
 
 		// Bind pipeline
-		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline->GetPipeline());
+		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline);
 
 		// Dynamic viewport/scissor
 		// Drawn into the scene, at its size
@@ -899,15 +940,15 @@ namespace spades {
 		// Bind descriptor sets: the water's own, and the frame's dynamic lights
 		// (set 2), which fall on it in this same draw
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-		                       waterProgram->GetPipelineLayout(), 0, 1,
+		                       pipelineLayout, 0, 1,
 		                       &descriptorSets[frameIndex], 0, nullptr);
 		VkDescriptorSet lightSet =
 		  renderer.GetSceneLights().GetDescriptorSet(renderer.GetCurrentFrameIndex());
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-		                        waterProgram->GetPipelineLayout(), 2, 1, &lightSet, 0, nullptr);
+		                        pipelineLayout, 2, 1, &lightSet, 0, nullptr);
 
 		// Push constants for per-frame water data (replaces WaterUBO)
-		vkCmdPushConstants(commandBuffer, waterProgram->GetPipelineLayout(),
+		vkCmdPushConstants(commandBuffer, pipelineLayout,
 		                   VK_SHADER_STAGE_FRAGMENT_BIT, 0,
 		                   sizeof(waterPushConstants), &waterPushConstants);
 
@@ -1212,7 +1253,6 @@ namespace spades {
 		uint32_t frameCount = 3;
 		descriptorSets.resize(frameCount);
 
-		VkDescriptorSetLayout descriptorSetLayout = waterProgram->GetDescriptorSetLayout();
 		std::vector<VkDescriptorSetLayout> layouts(frameCount, descriptorSetLayout);
 		VkDescriptorSetAllocateInfo allocInfo{};
 		allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -1393,6 +1433,19 @@ void VulkanWaterRenderer::UpdateUniformBuffers(uint32_t frameIndex) {
 
 		waterMatricesUBOs.clear();
 		descriptorSets.clear();
+
+		if (waterPipeline != VK_NULL_HANDLE) {
+			vkDestroyPipeline(vkDevice, waterPipeline, nullptr);
+			waterPipeline = VK_NULL_HANDLE;
+		}
+		if (pipelineLayout != VK_NULL_HANDLE) {
+			vkDestroyPipelineLayout(vkDevice, pipelineLayout, nullptr);
+			pipelineLayout = VK_NULL_HANDLE;
+		}
+		if (descriptorSetLayout != VK_NULL_HANDLE) {
+			vkDestroyDescriptorSetLayout(vkDevice, descriptorSetLayout, nullptr);
+			descriptorSetLayout = VK_NULL_HANDLE;
+		}
 	}
 
 	} // namespace draw

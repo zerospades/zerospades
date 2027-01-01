@@ -19,17 +19,16 @@
  */
 
 #include "VulkanAutoExposureFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPushConstants.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanImage.h"
 #include "VulkanRenderer.h"
 #include "VulkanRenderPassUtils.h"
-#include "VulkanShader.h"
 #include "VulkanTemporaryImagePool.h"
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Core/Settings.h>
 #include <Gui/SDLVulkanDevice.h>
@@ -221,62 +220,15 @@ namespace spades {
 			dualSamplerDSL   = MakeDSL(2);
 		}
 
-		VkShaderModule VulkanAutoExposureFilter::LoadSPIRV(const char* path,
-		                                                    VkShaderStageFlagBits /*stage*/) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode    = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanAutoExposureFilter::InitPipelines() {
 			VkDevice dev     = device->GetDevice();
 			VkPipelineCache  cache = renderer.GetPipelineCache();
 
-			VkShaderModule vs          = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv",          VK_SHADER_STAGE_VERTEX_BIT);
-			VkShaderModule preprocessFS = LoadSPIRV("Shaders/Vulkan/PostFilters/AutoExposurePreprocess.vk.fs.spv", VK_SHADER_STAGE_FRAGMENT_BIT);
-			VkShaderModule passthroughFS= LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv",            VK_SHADER_STAGE_FRAGMENT_BIT);
-			VkShaderModule gainFS       = LoadSPIRV("Shaders/Vulkan/PostFilters/AutoExposure.vk.fs.spv",           VK_SHADER_STAGE_FRAGMENT_BIT);
-			VkShaderModule applyFS      = LoadSPIRV("Shaders/Vulkan/PostFilters/AutoExposureApply.vk.fs.spv",      VK_SHADER_STAGE_FRAGMENT_BIT);
-
-			// No vertex buffer; vertices are generated in the vertex shader.
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount  = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode    = VK_CULL_MODE_NONE;
-			rs.lineWidth   = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo ds{};
-			ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates    = dynArr;
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule preprocessFS(dev, "Shaders/Vulkan/PostFilters/AutoExposurePreprocess.vk.fs.spv");
+			VulkanShaderModule passthroughFS(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
+			VulkanShaderModule gainFS(dev, "Shaders/Vulkan/PostFilters/AutoExposure.vk.fs.spv");
+			VulkanShaderModule applyFS(dev, "Shaders/Vulkan/PostFilters/AutoExposureApply.vk.fs.spv");
 
 			// Pipeline layouts.
 			{
@@ -316,79 +268,44 @@ namespace spades {
 					SPRaise("Failed to create apply pipeline layout");
 			}
 
-			// Helper: build one colour blend attachment.
-			auto MakeBlendAtt = [](bool blend,
-			                       VkBlendFactor srcC = VK_BLEND_FACTOR_ONE,
-			                       VkBlendFactor dstC = VK_BLEND_FACTOR_ZERO,
-			                       VkBlendFactor srcA = VK_BLEND_FACTOR_ONE,
-			                       VkBlendFactor dstA = VK_BLEND_FACTOR_ZERO) {
-				VkPipelineColorBlendAttachmentState a{};
-				a.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-				                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-				a.blendEnable         = blend ? VK_TRUE : VK_FALSE;
-				a.srcColorBlendFactor = srcC;
-				a.dstColorBlendFactor = dstC;
-				a.colorBlendOp        = VK_BLEND_OP_ADD;
-				a.srcAlphaBlendFactor = srcA;
-				a.dstAlphaBlendFactor = dstA;
-				a.alphaBlendOp        = VK_BLEND_OP_ADD;
-				return a;
-			};
+			// Not blended, whatever its factors are
+			VkPipelineColorBlendAttachmentState noBlend{};
+			noBlend.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+			                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+			noBlend.blendEnable         = VK_FALSE;
+			noBlend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+			noBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+			noBlend.colorBlendOp        = VK_BLEND_OP_ADD;
+			noBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+			noBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+			noBlend.alphaBlendOp        = VK_BLEND_OP_ADD;
 
-			// Helper: build one graphics pipeline.
-			auto MakePipeline = [&](VkShaderModule fsModule, VkPipelineLayout layout,
-			                         VkRenderPass rp,
-			                         VkPipelineColorBlendAttachmentState blendAtt) {
-				VkPipelineShaderStageCreateInfo stages[2]{};
-				stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
-				stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_FRAGMENT_BIT, fsModule, "main", nullptr};
-
-				VkPipelineColorBlendStateCreateInfo blend{};
-				blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-				blend.attachmentCount = 1;
-				blend.pAttachments    = &blendAtt;
-
-				VkGraphicsPipelineCreateInfo pi{};
-				pi.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-				pi.stageCount          = 2;
-				pi.pStages             = stages;
-				pi.pVertexInputState   = &vertexInput;
-				pi.pInputAssemblyState = &ia;
-				pi.pViewportState      = &vp;
-				pi.pRasterizationState = &rs;
-				pi.pMultisampleState   = &ms;
-				pi.pDepthStencilState  = &ds;
-				pi.pColorBlendState    = &blend;
-				pi.pDynamicState       = &dyn;
-				pi.layout              = layout;
-				pi.renderPass          = rp;
-				pi.subpass             = 0;
-
-				VkPipeline p;
-				if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &p) != VK_SUCCESS)
-					SPRaise("Failed to create graphics pipeline");
-				return p;
-			};
-
-			auto noBlend = MakeBlendAtt(false);
-			auto srcAlpha = MakeBlendAtt(true,
+			const VkPipelineColorBlendAttachmentState srcAlpha =
+			  VulkanGraphicsPipeline::BlendedAttachment(
 			    VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
 			    VK_BLEND_FACTOR_ONE,       VK_BLEND_FACTOR_ZERO);
 
-			preprocessPipeline  = MakePipeline(preprocessFS,  preprocessLayout,  ppRenderPass,        noBlend);
-			downsamplePipeline  = MakePipeline(passthroughFS, preprocessLayout,  ppRenderPass,        noBlend);
+			// No vertex buffer; vertices are generated in the vertex shader.
+			VulkanGraphicsPipeline desc;
+			auto MakePipeline = [&](VkShaderModule fsModule, VkPipelineLayout layout,
+			                         VkRenderPass rp,
+			                         const VkPipelineColorBlendAttachmentState& blendAtt,
+			                         const char* name) {
+				desc.ClearStages();
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fsModule);
+				desc.colorAttachments = {blendAtt};
+				desc.layout           = layout;
+				desc.renderPass       = rp;
+				return desc.Create(dev, cache, name);
+			};
+
+			preprocessPipeline  = MakePipeline(preprocessFS,  preprocessLayout,  ppRenderPass,        noBlend,  "auto exposure preprocess");
+			downsamplePipeline  = MakePipeline(passthroughFS, preprocessLayout,  ppRenderPass,        noBlend,  "auto exposure downsample");
 			// computeGainPipeline is compatible with both gainFirstRenderPass and gainRenderPass
 			// (same format and sample count); build against gainFirstRenderPass.
-			computeGainPipeline = MakePipeline(gainFS,        computeGainLayout, gainFirstRenderPass, srcAlpha);
-			applyPipeline       = MakePipeline(applyFS,       applyLayout,       ppRenderPass,        noBlend);
-
-			vkDestroyShaderModule(dev, vs,           nullptr);
-			vkDestroyShaderModule(dev, preprocessFS, nullptr);
-			vkDestroyShaderModule(dev, passthroughFS,nullptr);
-			vkDestroyShaderModule(dev, gainFS,       nullptr);
-			vkDestroyShaderModule(dev, applyFS,      nullptr);
+			computeGainPipeline = MakePipeline(gainFS,        computeGainLayout, gainFirstRenderPass, srcAlpha, "auto exposure gain");
+			applyPipeline       = MakePipeline(applyFS,       applyLayout,       ppRenderPass,        noBlend,  "auto exposure apply");
 		}
 
 		void VulkanAutoExposureFilter::InitDescriptorPools() {

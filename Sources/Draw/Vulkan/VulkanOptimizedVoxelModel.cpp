@@ -19,6 +19,8 @@
  */
 
 #include "VulkanOptimizedVoxelModel.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanMapLighting.h"
 #include "VulkanSettings.h"
 #include "VulkanSpirvCache.h"
@@ -498,116 +500,8 @@ namespace spades {
 			}
 
 			// Depth-only vertex shader; reuse the empty map-chunk shadow fragment shader.
-			auto LoadSPIRVFile = [](const char* filename) -> std::vector<uint32_t> {
-				return SpirvCache::Load(filename);
-			};
-
-			std::vector<uint32_t> vertCode = LoadSPIRVFile("Shaders/Vulkan/ModelShadowMap.vert.spv");
-			std::vector<uint32_t> fragCode = LoadSPIRVFile("Shaders/Vulkan/ShadowMap.frag.spv");
-
-			VkShaderModuleCreateInfo vertInfo{};
-			vertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertInfo.pCode = vertCode.data();
-			VkShaderModule vertModule;
-			if (vkCreateShaderModule(vkDevice, &vertInfo, nullptr, &vertModule) != VK_SUCCESS) {
-				SPRaise("Failed to create model shadow vertex shader module");
-			}
-
-			VkShaderModuleCreateInfo fragInfo{};
-			fragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragInfo.pCode = fragCode.data();
-			VkShaderModule fragModule;
-			if (vkCreateShaderModule(vkDevice, &fragInfo, nullptr, &fragModule) != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				SPRaise("Failed to create model shadow fragment shader module");
-			}
-
-			VkPipelineShaderStageCreateInfo vertStage{};
-			vertStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			vertStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-			vertStage.module = vertModule;
-			vertStage.pName = "main";
-
-			VkPipelineShaderStageCreateInfo fragStage{};
-			fragStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			fragStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			fragStage.module = fragModule;
-			fragStage.pName = "main";
-
-			VkPipelineShaderStageCreateInfo shaderStages[] = {vertStage, fragStage};
-
-			// Vertex input: model format, position (uint8 x,y,z) at location 0 only.
-			VkVertexInputBindingDescription binding{};
-			binding.binding = 0;
-			binding.stride = sizeof(Vertex);
-			binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-
-			VkVertexInputAttributeDescription attr{};
-			attr.binding = 0;
-			attr.location = 0;
-			attr.format = VK_FORMAT_R16G16B16A16_UINT;
-			attr.offset = offsetof(Vertex, x);
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInput.vertexBindingDescriptionCount = 1;
-			vertexInput.pVertexBindingDescriptions = &binding;
-			vertexInput.vertexAttributeDescriptionCount = 1;
-			vertexInput.pVertexAttributeDescriptions = &attr;
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-			inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.depthClampEnable = VK_FALSE;
-			rasterizer.rasterizerDiscardEnable = VK_FALSE;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			// Models carry arbitrary (incl. negative-determinant) transforms, so cull
-			// nothing: a depth-only caster must not drop faces based on winding.
-			rasterizer.cullMode = VK_CULL_MODE_NONE;
-			rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-			rasterizer.depthBiasEnable = VK_TRUE; // bias value set dynamically by the caller
-
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.sampleShadingEnable = VK_FALSE;
-			multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_TRUE;
-			depthStencil.depthWriteEnable = VK_TRUE;
-			depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-			depthStencil.depthBoundsTestEnable = VK_FALSE;
-			depthStencil.stencilTestEnable = VK_FALSE;
-
-			// Depth-only pass: no colour attachments.
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.logicOpEnable = VK_FALSE;
-			colorBlending.attachmentCount = 0;
-			colorBlending.pAttachments = nullptr;
-
-			VkDynamicState dynamicStates[] = {
-				VK_DYNAMIC_STATE_VIEWPORT,
-				VK_DYNAMIC_STATE_SCISSOR,
-				VK_DYNAMIC_STATE_DEPTH_BIAS
-			};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 3;
-			dynamicState.pDynamicStates = dynamicStates;
+			VulkanShaderModule vertModule(vkDevice, "Shaders/Vulkan/ModelShadowMap.vert.spv");
+			VulkanShaderModule fragModule(vkDevice, "Shaders/Vulkan/ShadowMap.frag.spv");
 
 			// Pipeline layout: no descriptor sets, single mat4 push constant (the MVP).
 			VkPushConstantRange pushRange{};
@@ -624,41 +518,44 @@ namespace spades {
 
 			if (vkCreatePipelineLayout(vkDevice, &layoutInfo, nullptr,
 			                           &sharedPipeline.shadowMapPipelineLayout) != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragModule, nullptr);
 				SPRaise("Failed to create model shadow pipeline layout");
 			}
 
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = shaderStages;
-			pipelineInfo.pVertexInputState = &vertexInput;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &dynamicState;
-			pipelineInfo.layout = sharedPipeline.shadowMapPipelineLayout;
-			pipelineInfo.renderPass = shadowRenderPass;
-			pipelineInfo.subpass = 0;
-			pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertModule);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragModule);
 
-			VkResult result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-			                                            &pipelineInfo, nullptr,
-			                                            &sharedPipeline.shadowMapPipeline);
+			// Vertex input: model format, position (uint8 x,y,z) at location 0 only.
+			VkVertexInputBindingDescription binding{};
+			binding.binding = 0;
+			binding.stride = sizeof(Vertex);
+			binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+			desc.vertexBindings = {binding};
 
-			vkDestroyShaderModule(vkDevice, vertModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragModule, nullptr);
+			VkVertexInputAttributeDescription attr{};
+			attr.binding = 0;
+			attr.location = 0;
+			attr.format = VK_FORMAT_R16G16B16A16_UINT;
+			attr.offset = offsetof(Vertex, x);
+			desc.vertexAttributes = {attr};
 
-			if (result != VK_SUCCESS) {
-				vkDestroyPipelineLayout(vkDevice, sharedPipeline.shadowMapPipelineLayout, nullptr);
-				sharedPipeline.shadowMapPipelineLayout = VK_NULL_HANDLE;
-				SPRaise("Failed to create model shadow graphics pipeline");
-			}
+			// Models carry arbitrary (incl. negative-determinant) transforms, so cull
+			// nothing: a depth-only caster must not drop faces based on winding.
+			desc.rasterization.cullMode = VK_CULL_MODE_NONE;
+			desc.rasterization.depthBiasEnable = VK_TRUE; // bias value set dynamically by the caller
 
+			desc.depthStencil.depthTestEnable = VK_TRUE;
+			desc.depthStencil.depthWriteEnable = VK_TRUE;
+			desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+
+			// Depth-only pass: no colour attachments.
+			desc.dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+			                      VK_DYNAMIC_STATE_DEPTH_BIAS};
+			desc.layout = sharedPipeline.shadowMapPipelineLayout;
+			desc.renderPass = shadowRenderPass;
+
+			sharedPipeline.shadowMapPipeline =
+			  desc.Create(vkDevice, renderer.GetPipelineCache(), "model shadow");
 		}
 
 		void VulkanOptimizedVoxelModel::RenderSunlightPass(VkCommandBuffer commandBuffer,
@@ -920,56 +817,13 @@ namespace spades {
 				sharedPipeline.physicalLighting = (int)renderer.GetSettings().r_physicalLighting != 0;
 			}
 
-			// Load SPIR-V shaders
-			auto LoadSPIRVFile = [](const char* filename) -> std::vector<uint32_t> {
-				return SpirvCache::Load(filename);
-			};
-
-			std::vector<uint32_t> vertCode, fragCode;
-			if (sharedPipeline.physicalLighting) {
-				vertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhys.vert.spv");
-				fragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhys.frag.spv");
-			} else {
-				vertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColor.vert.spv");
-				fragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColor.frag.spv");
-			}
-
-			// Create shader modules
-			VkShaderModuleCreateInfo vertShaderModuleInfo{};
-			vertShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			vertShaderModuleInfo.codeSize = vertCode.size() * sizeof(uint32_t);
-			vertShaderModuleInfo.pCode = vertCode.data();
-
-			VkShaderModule vertShaderModule;
-			VkResult result = vkCreateShaderModule(vkDevice, &vertShaderModuleInfo, nullptr, &vertShaderModule);
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create vertex shader module (error code: %d)", result);
-			}
-
-			VkShaderModuleCreateInfo fragShaderModuleInfo{};
-			fragShaderModuleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			fragShaderModuleInfo.codeSize = fragCode.size() * sizeof(uint32_t);
-			fragShaderModuleInfo.pCode = fragCode.data();
-
-			VkShaderModule fragShaderModule;
-			result = vkCreateShaderModule(vkDevice, &fragShaderModuleInfo, nullptr, &fragShaderModule);
-			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				SPRaise("Failed to create fragment shader module (error code: %d)", result);
-			}
-
-			// Shader stage creation
-			VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
-			vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
-			vertShaderStageInfo.module = vertShaderModule;
-			vertShaderStageInfo.pName = "main";
-
-			VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
-			fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			fragShaderStageInfo.module = fragShaderModule;
-			fragShaderStageInfo.pName = "main";
+			const bool physicalLighting = sharedPipeline.physicalLighting;
+			VulkanShaderModule vertShaderModule(
+			  vkDevice, physicalLighting ? "Shaders/Vulkan/BasicModelVertexColorPhys.vert.spv"
+			                             : "Shaders/Vulkan/BasicModelVertexColor.vert.spv");
+			VulkanShaderModule fragShaderModule(
+			  vkDevice, physicalLighting ? "Shaders/Vulkan/BasicModelVertexColorPhys.frag.spv"
+			                             : "Shaders/Vulkan/BasicModelVertexColor.frag.spv");
 
 			// Specialization constant: USE_RADIOSITY (SceneLight/MapLight.glsl), for
 			// the physical shader as for the basic one — picks the MapRadiosityNull
@@ -985,105 +839,6 @@ namespace spades {
 			specInfo.pMapEntries = &specEntry;
 			specInfo.dataSize = sizeof(int32_t);
 			specInfo.pData = &useRadiosity;
-			fragShaderStageInfo.pSpecializationInfo = &specInfo;
-
-			VkPipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
-
-			// Vertex input state
-			VkVertexInputBindingDescription bindingDescription;
-			std::array<VkVertexInputAttributeDescription, 5> attributeDescriptions;
-			GetVertexInput(bindingDescription, attributeDescriptions);
-
-			VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-			vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-			vertexInputInfo.vertexBindingDescriptionCount = 1;
-			vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
-			vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
-			vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
-
-			// Input assembly
-			VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-			inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-			inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-			// Viewport and scissor (dynamic)
-			VkPipelineViewportStateCreateInfo viewportState{};
-			viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-
-			// Rasterization
-			VkPipelineRasterizationStateCreateInfo rasterizer{};
-			rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rasterizer.depthClampEnable = VK_FALSE;
-			rasterizer.rasterizerDiscardEnable = VK_FALSE;
-			rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizer.lineWidth = 1.0f;
-			rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
-			rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-			rasterizer.depthBiasEnable = VK_FALSE;
-
-			// Multisampling
-			VkPipelineMultisampleStateCreateInfo multisampling{};
-			multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			multisampling.sampleShadingEnable = VK_FALSE;
-			// Match the scene render pass sample count (MSAA). Models are
-			// alpha-blended, so plain coverage (no alpha-to-coverage, which would
-			// dither blended edges) is used.
-			multisampling.rasterizationSamples = device->GetSampleCount();
-
-			// Depth stencil. Clearing the world bit wherever a model lands in front is
-			// the other half of the x-ray mark the map pipeline sets, and the
-			// no-outline bit is the model's own, from the reference each draw sets;
-			// see VulkanSceneStencil.h. The ghost depth pipeline below stamps the
-			// no-outline bit alone; the ghost colour pipeline leaves the stencil
-			// test off, and the x-ray's only tests it.
-			VkPipelineDepthStencilStateCreateInfo depthStencil{};
-			depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-			depthStencil.depthTestEnable = VK_TRUE;
-			depthStencil.depthWriteEnable = VK_TRUE;
-			// Less or equal, as GL's sunlight pass: after a depth pre-pass the lit
-			// pass meets the very depth its own vertex stage wrote there
-			depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-			depthStencil.depthBoundsTestEnable = VK_FALSE;
-			depthStencil.stencilTestEnable = VK_TRUE;
-			depthStencil.front = MakeSurfaceStampStencilOp(0);
-			depthStencil.back = depthStencil.front;
-
-			// Color blending
-			VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-			colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			colorBlendAttachment.blendEnable = VK_TRUE;
-			colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-			colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-			colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-			colorBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-			VkPipelineColorBlendStateCreateInfo colorBlending{};
-			colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			colorBlending.logicOpEnable = VK_FALSE;
-			colorBlending.attachmentCount = 1;
-			colorBlending.pAttachments = &colorBlendAttachment;
-
-			// Dynamic state
-			VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dynamicState{};
-			dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dynamicState.dynamicStateCount = 2;
-			dynamicState.pDynamicStates = dynamicStates;
-
-			// The lit pipelines' too: the stencil reference, which says whether the
-			// model is outlined, changes from draw to draw (`DrawInstances`)
-			VkDynamicState litDynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT,
-			                                     VK_DYNAMIC_STATE_SCISSOR,
-			                                     VK_DYNAMIC_STATE_STENCIL_REFERENCE};
-			VkPipelineDynamicStateCreateInfo litDynamicState = dynamicState;
-			litDynamicState.dynamicStateCount = 3;
-			litDynamicState.pDynamicStates = litDynamicStates;
 
 			// Pipeline layout: what changes from draw to draw is pushed, in every
 			// lighting mode alike.
@@ -1109,99 +864,103 @@ namespace spades {
 			pipelineLayoutInfo.pushConstantRangeCount = 1;
 			pipelineLayoutInfo.pPushConstantRanges = &pushConstantRange;
 
-			result = vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr, &sharedPipeline.pipelineLayout);
+			VkResult result = vkCreatePipelineLayout(vkDevice, &pipelineLayoutInfo, nullptr,
+			                                         &sharedPipeline.pipelineLayout);
 			if (result != VK_SUCCESS) {
-				vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-				vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
 				SPRaise("Failed to create pipeline layout (error code: %d)", result);
 			}
 
-			// Create graphics pipeline
-			VkGraphicsPipelineCreateInfo pipelineInfo{};
-			pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pipelineInfo.stageCount = 2;
-			pipelineInfo.pStages = shaderStages;
-			pipelineInfo.pVertexInputState = &vertexInputInfo;
-			pipelineInfo.pInputAssemblyState = &inputAssembly;
-			pipelineInfo.pViewportState = &viewportState;
-			pipelineInfo.pRasterizationState = &rasterizer;
-			pipelineInfo.pMultisampleState = &multisampling;
-			pipelineInfo.pDepthStencilState = &depthStencil;
-			pipelineInfo.pColorBlendState = &colorBlending;
-			pipelineInfo.pDynamicState = &litDynamicState;
-			pipelineInfo.layout = sharedPipeline.pipelineLayout;
-			pipelineInfo.renderPass = renderPass;
-			pipelineInfo.subpass = 0;
+			// What every pipeline of the scene pass shares: the vertex input, the
+			// culling of back faces, and the pass and its sample count. Each one
+			// below starts from a copy.
+			VulkanGraphicsPipeline common;
+			{
+				VkVertexInputBindingDescription bindingDescription;
+				std::array<VkVertexInputAttributeDescription, 5> attributeDescriptions;
+				GetVertexInput(bindingDescription, attributeDescriptions);
+				common.vertexBindings = {bindingDescription};
+				common.vertexAttributes.assign(attributeDescriptions.begin(),
+				                               attributeDescriptions.end());
+			}
+			common.rasterization.cullMode = VK_CULL_MODE_BACK_BIT;
+			// Match the scene render pass sample count (MSAA). Models are
+			// alpha-blended, so plain coverage (no alpha-to-coverage, which would
+			// dither blended edges) is used.
+			common.multisample.rasterizationSamples = device->GetSampleCount();
+			common.renderPass = renderPass;
 
-			result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &pipelineInfo, nullptr, &sharedPipeline.pipeline);
+			VkPipelineCache pipelineCache = renderer.GetPipelineCache();
 
-			// Mirrored variant: same pipeline, front-face culled (for models with negative-scale matrices)
-			VkPipelineRasterizationStateCreateInfo mirroredRasterizer = rasterizer;
-			mirroredRasterizer.cullMode = VK_CULL_MODE_FRONT_BIT;
-			if (result == VK_SUCCESS) {
-				pipelineInfo.pRasterizationState = &mirroredRasterizer;
-				result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-				                                   &pipelineInfo, nullptr, &sharedPipeline.mirroredPipeline);
-				pipelineInfo.pRasterizationState = &rasterizer;
+			// --- The lit pipelines ---
+			{
+				VulkanGraphicsPipeline desc = common;
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule, &specInfo);
+
+				// Depth stencil. Clearing the world bit wherever a model lands in front
+				// is the other half of the x-ray mark the map pipeline sets, and the
+				// no-outline bit is the model's own, from the reference each draw
+				// sets; see VulkanSceneStencil.h. The ghost depth pipeline below stamps
+				// the no-outline bit alone; the ghost colour pipeline leaves the
+				// stencil test off, and the x-ray's only tests it.
+				desc.depthStencil.depthTestEnable = VK_TRUE;
+				desc.depthStencil.depthWriteEnable = VK_TRUE;
+				// Less or equal, as GL's sunlight pass: after a depth pre-pass the lit
+				// pass meets the very depth its own vertex stage wrote there
+				desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+				desc.depthStencil.stencilTestEnable = VK_TRUE;
+				desc.depthStencil.front = MakeSurfaceStampStencilOp(0);
+				desc.depthStencil.back = desc.depthStencil.front;
+
+				desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+				  VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+				  VK_BLEND_FACTOR_ZERO)};
+
+				// The stencil reference, which says whether the model is outlined,
+				// changes from draw to draw (`DrawInstances`)
+				desc.dynamicStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+				                      VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+				desc.layout = sharedPipeline.pipelineLayout;
+
+				sharedPipeline.pipeline = desc.Create(vkDevice, pipelineCache, "model");
+
+				// Mirrored variant: same pipeline, front-face culled (for models with negative-scale matrices)
+				desc.rasterization.cullMode = VK_CULL_MODE_FRONT_BIT;
+				sharedPipeline.mirroredPipeline =
+				  desc.Create(vkDevice, pipelineCache, "mirrored model");
 			}
 
-			// The depth pre-pass's: the same vertex stage (`invariant gl_Position`,
-			// so the depth matches the lit pass's bit for bit) and a fragment stage
-			// clipping away just what the lit one does, below the mirror's water
-			// plane. No colour, no stencil: the lit pass stamps the surface bits.
-			if (result == VK_SUCCESS) {
-				const std::vector<uint32_t> depthFragCode =
-				  LoadSPIRVFile(sharedPipeline.physicalLighting
-				                  ? "Shaders/Vulkan/ModelDepthPhys.frag.spv"
-				                  : "Shaders/Vulkan/ModelDepth.frag.spv");
-				VkShaderModuleCreateInfo depthFragInfo{};
-				depthFragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				depthFragInfo.codeSize = depthFragCode.size() * sizeof(uint32_t);
-				depthFragInfo.pCode = depthFragCode.data();
-				VkShaderModule depthFragModule = VK_NULL_HANDLE;
-				result = vkCreateShaderModule(vkDevice, &depthFragInfo, nullptr, &depthFragModule);
-				if (result == VK_SUCCESS) {
-					VkPipelineShaderStageCreateInfo depthStages[2] = {vertShaderStageInfo,
-					                                                  fragShaderStageInfo};
-					depthStages[1].module = depthFragModule;
-					depthStages[1].pSpecializationInfo = nullptr;
+			// --- The depth pre-pass's ---
+			//
+			// The same vertex stage (`invariant gl_Position`, so the depth matches
+			// the lit pass's bit for bit) and a fragment stage clipping away just
+			// what the lit one does, below the mirror's water plane. No colour, no
+			// stencil: the lit pass stamps the surface bits.
+			{
+				VulkanShaderModule depthFragModule(vkDevice,
+				                                   physicalLighting
+				                                     ? "Shaders/Vulkan/ModelDepthPhys.frag.spv"
+				                                     : "Shaders/Vulkan/ModelDepth.frag.spv");
 
-					VkPipelineDepthStencilStateCreateInfo prepassDepthStencil{};
-					prepassDepthStencil.sType =
-					  VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-					prepassDepthStencil.depthTestEnable = VK_TRUE;
-					prepassDepthStencil.depthWriteEnable = VK_TRUE;
-					prepassDepthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+				VulkanGraphicsPipeline desc = common;
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, depthFragModule);
 
-					VkPipelineColorBlendAttachmentState noColor{};
-					noColor.colorWriteMask = 0;
-					VkPipelineColorBlendStateCreateInfo noColorBlending = colorBlending;
-					noColorBlending.pAttachments = &noColor;
+				desc.depthStencil.depthTestEnable = VK_TRUE;
+				desc.depthStencil.depthWriteEnable = VK_TRUE;
+				desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
 
-					VkGraphicsPipelineCreateInfo prepassInfo = pipelineInfo;
-					prepassInfo.pStages = depthStages;
-					prepassInfo.pDepthStencilState = &prepassDepthStencil;
-					prepassInfo.pColorBlendState = &noColorBlending;
-					prepassInfo.pDynamicState = &dynamicState;
-					result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-					                                   &prepassInfo, nullptr,
-					                                   &sharedPipeline.depthPipeline);
-					if (result == VK_SUCCESS) {
-						prepassInfo.pRasterizationState = &mirroredRasterizer;
-						result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-						                                   &prepassInfo, nullptr,
-						                                   &sharedPipeline.mirroredDepthPipeline);
-					}
-					vkDestroyShaderModule(vkDevice, depthFragModule, nullptr);
-				}
-			}
+				VkPipelineColorBlendAttachmentState noColor{};
+				noColor.colorWriteMask = 0;
+				desc.colorAttachments = {noColor};
+				desc.layout = sharedPipeline.pipelineLayout;
 
-			// Cleanup shader modules
-			vkDestroyShaderModule(vkDevice, vertShaderModule, nullptr);
-			vkDestroyShaderModule(vkDevice, fragShaderModule, nullptr);
+				sharedPipeline.depthPipeline =
+				  desc.Create(vkDevice, pipelineCache, "model depth pre-pass");
 
-			if (result != VK_SUCCESS) {
-				SPRaise("Failed to create graphics pipeline (error code: %d)", result);
+				desc.rasterization.cullMode = VK_CULL_MODE_FRONT_BIT;
+				sharedPipeline.mirroredDepthPipeline =
+				  desc.Create(vkDevice, pipelineCache, "mirrored model depth pre-pass");
 			}
 
 			SPLog("Created shared model rendering pipeline (vertex colors)");
@@ -1212,211 +971,66 @@ namespace spades {
 
 			// --- Create ghost depth pipeline (depth prepass for transparent models) ---
 			{
-				std::vector<uint32_t> gdVertCode, gdFragCode;
-				if (sharedPipeline.physicalLighting) {
-					gdVertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhys.vert.spv");
-					gdFragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhys.frag.spv");
-				} else {
-					gdVertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColor.vert.spv");
-					gdFragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColor.frag.spv");
-				}
+				// The lit pass's shaders, the fragment one unspecialized
+				VulkanGraphicsPipeline desc = common;
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fragShaderModule);
 
-				VkShaderModuleCreateInfo gdVertInfo{};
-				gdVertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				gdVertInfo.codeSize = gdVertCode.size() * sizeof(uint32_t);
-				gdVertInfo.pCode = gdVertCode.data();
-				VkShaderModule gdVertModule;
-				result = vkCreateShaderModule(vkDevice, &gdVertInfo, nullptr, &gdVertModule);
-				if (result != VK_SUCCESS) {
-					SPLog("Warning: Failed to create ghost depth vertex shader module");
-				} else {
-					VkShaderModuleCreateInfo gdFragInfo{};
-					gdFragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-					gdFragInfo.codeSize = gdFragCode.size() * sizeof(uint32_t);
-					gdFragInfo.pCode = gdFragCode.data();
-					VkShaderModule gdFragModule;
-					result = vkCreateShaderModule(vkDevice, &gdFragInfo, nullptr, &gdFragModule);
-					if (result != VK_SUCCESS) {
-						vkDestroyShaderModule(vkDevice, gdVertModule, nullptr);
-						SPLog("Warning: Failed to create ghost depth fragment shader module");
-					} else {
-						VkPipelineShaderStageCreateInfo gdStages[2]{};
-						gdStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						gdStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-						gdStages[0].module = gdVertModule;
-						gdStages[0].pName = "main";
-						gdStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						gdStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-						gdStages[1].module = gdFragModule;
-						gdStages[1].pName = "main";
+				// Depth: write depth, compare LESS. A ghost draws no outline, as in
+				// GL, so it stamps the no-outline bit where it lands in front.
+				desc.depthStencil.depthTestEnable = VK_TRUE;
+				desc.depthStencil.depthWriteEnable = VK_TRUE;
+				desc.depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
+				desc.depthStencil.stencilTestEnable = VK_TRUE;
+				desc.depthStencil.front = MakeGhostStampStencilOp();
+				desc.depthStencil.back = desc.depthStencil.front;
 
-						// Depth: write depth, compare LESS. A ghost draws no outline, as in
-						// GL, so it stamps the no-outline bit where it lands in front.
-						VkPipelineDepthStencilStateCreateInfo gdDepth{};
-						gdDepth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-						gdDepth.depthTestEnable = VK_TRUE;
-						gdDepth.depthWriteEnable = VK_TRUE;
-						gdDepth.depthCompareOp = VK_COMPARE_OP_LESS;
-						gdDepth.depthBoundsTestEnable = VK_FALSE;
-						gdDepth.stencilTestEnable = VK_TRUE;
-						gdDepth.front = MakeGhostStampStencilOp();
-						gdDepth.back = gdDepth.front;
+				// Write color (matches GL ghost prepass which renders full color + depth)
+				desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+				desc.layout = sharedPipeline.pipelineLayout;
 
-						// Write color (matches GL ghost prepass which renders full color + depth)
-						VkPipelineColorBlendAttachmentState gdBlend{};
-						gdBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-						                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-						gdBlend.blendEnable = VK_FALSE;
+				sharedPipeline.ghostDepthPipeline =
+				  desc.Create(vkDevice, pipelineCache, "model ghost depth");
 
-						VkPipelineColorBlendStateCreateInfo gdColorBlending{};
-						gdColorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-						gdColorBlending.logicOpEnable = VK_FALSE;
-						gdColorBlending.attachmentCount = 1;
-						gdColorBlending.pAttachments = &gdBlend;
+				// Mirrored ghost depth variant
+				desc.rasterization.cullMode = VK_CULL_MODE_FRONT_BIT;
+				sharedPipeline.mirroredGhostDepthPipeline =
+				  desc.Create(vkDevice, pipelineCache, "mirrored model ghost depth");
 
-						VkGraphicsPipelineCreateInfo gdPipelineInfo{};
-						gdPipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-						gdPipelineInfo.stageCount = 2;
-						gdPipelineInfo.pStages = gdStages;
-						gdPipelineInfo.pVertexInputState = &vertexInputInfo;
-						gdPipelineInfo.pInputAssemblyState = &inputAssembly;
-						gdPipelineInfo.pViewportState = &viewportState;
-						gdPipelineInfo.pRasterizationState = &rasterizer;
-						gdPipelineInfo.pMultisampleState = &multisampling;
-						gdPipelineInfo.pDepthStencilState = &gdDepth;
-						gdPipelineInfo.pColorBlendState = &gdColorBlending;
-						gdPipelineInfo.pDynamicState = &dynamicState;
-						gdPipelineInfo.layout = sharedPipeline.pipelineLayout;
-						gdPipelineInfo.renderPass = renderPass;
-						gdPipelineInfo.subpass = 0;
-
-						result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &gdPipelineInfo, nullptr, &sharedPipeline.ghostDepthPipeline);
-
-						// Mirrored ghost depth variant
-						if (result == VK_SUCCESS) {
-							VkPipelineRasterizationStateCreateInfo gdMirroredRasterizer = rasterizer;
-							gdMirroredRasterizer.cullMode = VK_CULL_MODE_FRONT_BIT;
-							gdPipelineInfo.pRasterizationState = &gdMirroredRasterizer;
-							vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &gdPipelineInfo, nullptr, &sharedPipeline.mirroredGhostDepthPipeline);
-						}
-
-						vkDestroyShaderModule(vkDevice, gdVertModule, nullptr);
-						vkDestroyShaderModule(vkDevice, gdFragModule, nullptr);
-
-						if (result != VK_SUCCESS) {
-							SPLog("Warning: Failed to create ghost depth pipeline (error code: %d)", result);
-							sharedPipeline.ghostDepthPipeline = VK_NULL_HANDLE;
-						} else {
-							SPLog("Created shared model ghost depth pipeline");
-						}
-					}
-				}
+				SPLog("Created shared model ghost depth pipeline");
 			}
 
 			// --- Create ghost color pipeline (semi-transparent with EQUAL depth test) ---
 			{
-				std::vector<uint32_t> gcVertCode, gcFragCode;
-				if (sharedPipeline.physicalLighting) {
-					gcVertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhys.vert.spv");
-					gcFragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorPhysGhost.frag.spv");
-				} else {
-					gcVertCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColor.vert.spv");
-					gcFragCode = LoadSPIRVFile("Shaders/Vulkan/BasicModelVertexColorGhost.frag.spv");
-				}
+				VulkanShaderModule gcFragModule(
+				  vkDevice, physicalLighting
+				              ? "Shaders/Vulkan/BasicModelVertexColorPhysGhost.frag.spv"
+				              : "Shaders/Vulkan/BasicModelVertexColorGhost.frag.spv");
 
-				VkShaderModuleCreateInfo gcVertInfo{};
-				gcVertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				gcVertInfo.codeSize = gcVertCode.size() * sizeof(uint32_t);
-				gcVertInfo.pCode = gcVertCode.data();
-				VkShaderModule gcVertModule;
-				result = vkCreateShaderModule(vkDevice, &gcVertInfo, nullptr, &gcVertModule);
-				if (result != VK_SUCCESS) {
-					SPLog("Warning: Failed to create ghost color vertex shader module");
-				} else {
-					VkShaderModuleCreateInfo gcFragInfo{};
-					gcFragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-					gcFragInfo.codeSize = gcFragCode.size() * sizeof(uint32_t);
-					gcFragInfo.pCode = gcFragCode.data();
-					VkShaderModule gcFragModule;
-					result = vkCreateShaderModule(vkDevice, &gcFragInfo, nullptr, &gcFragModule);
-					if (result != VK_SUCCESS) {
-						vkDestroyShaderModule(vkDevice, gcVertModule, nullptr);
-						SPLog("Warning: Failed to create ghost color fragment shader module");
-					} else {
-						VkPipelineShaderStageCreateInfo gcStages[2]{};
-						gcStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						gcStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-						gcStages[0].module = gcVertModule;
-						gcStages[0].pName = "main";
-						gcStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						gcStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-						gcStages[1].module = gcFragModule;
-						gcStages[1].pName = "main";
+				VulkanGraphicsPipeline desc = common;
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vertShaderModule);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, gcFragModule);
 
-						// Depth: test EQUAL, no depth write (reads depth written by ghost depth prepass)
-						VkPipelineDepthStencilStateCreateInfo gcDepth{};
-						gcDepth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-						gcDepth.depthTestEnable = VK_TRUE;
-						gcDepth.depthWriteEnable = VK_FALSE;
-						gcDepth.depthCompareOp = VK_COMPARE_OP_EQUAL;
-						gcDepth.depthBoundsTestEnable = VK_FALSE;
-						gcDepth.stencilTestEnable = VK_FALSE;
+				// Depth: test EQUAL, no depth write (reads depth written by ghost depth prepass)
+				desc.depthStencil.depthTestEnable = VK_TRUE;
+				desc.depthStencil.depthWriteEnable = VK_FALSE;
+				desc.depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
 
-						// Alpha blending: SRC_ALPHA / ONE_MINUS_SRC_ALPHA
-						VkPipelineColorBlendAttachmentState gcBlend{};
-						gcBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-						                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-						gcBlend.blendEnable = VK_TRUE;
-						gcBlend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-						gcBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-						gcBlend.colorBlendOp = VK_BLEND_OP_ADD;
-						gcBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-						gcBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-						gcBlend.alphaBlendOp = VK_BLEND_OP_ADD;
+				// Alpha blending: SRC_ALPHA / ONE_MINUS_SRC_ALPHA
+				desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+				  VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+				  VK_BLEND_FACTOR_ZERO)};
+				desc.layout = sharedPipeline.pipelineLayout;
 
-						VkPipelineColorBlendStateCreateInfo gcColorBlending{};
-						gcColorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-						gcColorBlending.logicOpEnable = VK_FALSE;
-						gcColorBlending.attachmentCount = 1;
-						gcColorBlending.pAttachments = &gcBlend;
+				sharedPipeline.ghostColorPipeline =
+				  desc.Create(vkDevice, pipelineCache, "model ghost color");
 
-						VkGraphicsPipelineCreateInfo gcPipelineInfo{};
-						gcPipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-						gcPipelineInfo.stageCount = 2;
-						gcPipelineInfo.pStages = gcStages;
-						gcPipelineInfo.pVertexInputState = &vertexInputInfo;
-						gcPipelineInfo.pInputAssemblyState = &inputAssembly;
-						gcPipelineInfo.pViewportState = &viewportState;
-						gcPipelineInfo.pRasterizationState = &rasterizer;
-						gcPipelineInfo.pMultisampleState = &multisampling;
-						gcPipelineInfo.pDepthStencilState = &gcDepth;
-						gcPipelineInfo.pColorBlendState = &gcColorBlending;
-						gcPipelineInfo.pDynamicState = &dynamicState;
-						gcPipelineInfo.layout = sharedPipeline.pipelineLayout;
-						gcPipelineInfo.renderPass = renderPass;
-						gcPipelineInfo.subpass = 0;
+				// Mirrored ghost color variant
+				desc.rasterization.cullMode = VK_CULL_MODE_FRONT_BIT;
+				sharedPipeline.mirroredGhostColorPipeline =
+				  desc.Create(vkDevice, pipelineCache, "mirrored model ghost color");
 
-						result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &gcPipelineInfo, nullptr, &sharedPipeline.ghostColorPipeline);
-
-						// Mirrored ghost color variant
-						if (result == VK_SUCCESS) {
-							VkPipelineRasterizationStateCreateInfo gcMirroredRasterizer = rasterizer;
-							gcMirroredRasterizer.cullMode = VK_CULL_MODE_FRONT_BIT;
-							gcPipelineInfo.pRasterizationState = &gcMirroredRasterizer;
-							vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1, &gcPipelineInfo, nullptr, &sharedPipeline.mirroredGhostColorPipeline);
-						}
-
-						vkDestroyShaderModule(vkDevice, gcVertModule, nullptr);
-						vkDestroyShaderModule(vkDevice, gcFragModule, nullptr);
-
-						if (result != VK_SUCCESS) {
-							SPLog("Warning: Failed to create ghost color pipeline (error code: %d)", result);
-							sharedPipeline.ghostColorPipeline = VK_NULL_HANDLE;
-						} else {
-							SPLog("Created shared model ghost color pipeline");
-						}
-					}
-				}
+				SPLog("Created shared model ghost color pipeline");
 			}
 
 			// --- Create x-ray pipeline (reveals a model where the world hides it) ---
@@ -1427,144 +1041,57 @@ namespace spades {
 			// off: this is a second look at models the scene has already drawn, and it
 			// must not push the depth buffer around.
 			{
-				std::vector<uint32_t> xrVertCode = LoadSPIRVFile("Shaders/Vulkan/ModelXRay.vert.spv");
-				std::vector<uint32_t> xrFragCode = LoadSPIRVFile("Shaders/Vulkan/ModelXRay.frag.spv");
+				VulkanShaderModule xrVertModule(vkDevice, "Shaders/Vulkan/ModelXRay.vert.spv");
+				VulkanShaderModule xrFragModule(vkDevice, "Shaders/Vulkan/ModelXRay.frag.spv");
 
-				VkShaderModuleCreateInfo xrVertInfo{};
-				xrVertInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-				xrVertInfo.codeSize = xrVertCode.size() * sizeof(uint32_t);
-				xrVertInfo.pCode = xrVertCode.data();
-				VkShaderModule xrVertModule;
-				result = vkCreateShaderModule(vkDevice, &xrVertInfo, nullptr, &xrVertModule);
+				// Own layout: the x-ray shaders read no textures at all (the
+				// albedo is a vertex attribute), and push their own block. Only
+				// the pass's view is bound, as set 3 like the solid pass's.
+				VkPushConstantRange xrPushRange{};
+				xrPushRange.offset = 0;
+				xrPushRange.size = sizeof(ModelXRayDrawConstants);
+				xrPushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+				const VkDescriptorSetLayout emptySet = renderer.GetSceneLights().GetEmptySetLayout();
+				const VkDescriptorSetLayout xrSetLayouts[4] = {emptySet, emptySet, emptySet,
+				                                               renderer.GetSceneViewSetLayout()};
+
+				VkPipelineLayoutCreateInfo xrLayoutInfo{};
+				xrLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+				xrLayoutInfo.setLayoutCount = 4;
+				xrLayoutInfo.pSetLayouts = xrSetLayouts;
+				xrLayoutInfo.pushConstantRangeCount = 1;
+				xrLayoutInfo.pPushConstantRanges = &xrPushRange;
+
+				result = vkCreatePipelineLayout(vkDevice, &xrLayoutInfo, nullptr,
+				                                &sharedPipeline.xrayPipelineLayout);
 				if (result != VK_SUCCESS) {
-					SPLog("Warning: Failed to create x-ray vertex shader module");
+					SPLog("Warning: Failed to create x-ray pipeline layout (error code: %d)", result);
 				} else {
-					VkShaderModuleCreateInfo xrFragInfo{};
-					xrFragInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-					xrFragInfo.codeSize = xrFragCode.size() * sizeof(uint32_t);
-					xrFragInfo.pCode = xrFragCode.data();
-					VkShaderModule xrFragModule;
-					result = vkCreateShaderModule(vkDevice, &xrFragInfo, nullptr, &xrFragModule);
-					if (result != VK_SUCCESS) {
-						vkDestroyShaderModule(vkDevice, xrVertModule, nullptr);
-						SPLog("Warning: Failed to create x-ray fragment shader module");
-					} else {
-						VkPipelineShaderStageCreateInfo xrStages[2]{};
-						xrStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						xrStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-						xrStages[0].module = xrVertModule;
-						xrStages[0].pName = "main";
-						xrStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-						xrStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-						xrStages[1].module = xrFragModule;
-						xrStages[1].pName = "main";
+					VulkanGraphicsPipeline desc = common;
+					desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, xrVertModule);
+					desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, xrFragModule);
 
-						// Own layout: the x-ray shaders read no textures at all (the
-						// albedo is a vertex attribute), and push their own block. Only
-						// the pass's view is bound, as set 3 like the solid pass's.
-						VkPushConstantRange xrPushRange{};
-						xrPushRange.offset = 0;
-						xrPushRange.size = sizeof(ModelXRayDrawConstants);
-						xrPushRange.stageFlags =
-						    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+					desc.depthStencil.depthTestEnable = VK_TRUE;
+					desc.depthStencil.depthWriteEnable = VK_FALSE;
+					desc.depthStencil.depthCompareOp = VK_COMPARE_OP_GREATER;
+					desc.depthStencil.stencilTestEnable = VK_TRUE;
+					desc.depthStencil.front = MakeWorldTestStencilOp();
+					desc.depthStencil.back = desc.depthStencil.front;
 
-						const VkDescriptorSetLayout emptySet =
-						  renderer.GetSceneLights().GetEmptySetLayout();
-						const VkDescriptorSetLayout xrSetLayouts[4] = {
-						  emptySet, emptySet, emptySet, renderer.GetSceneViewSetLayout()};
+					desc.colorAttachments = {VulkanGraphicsPipeline::BlendedAttachment(
+					  VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+					  VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE)};
+					desc.layout = sharedPipeline.xrayPipelineLayout;
 
-						VkPipelineLayoutCreateInfo xrLayoutInfo{};
-						xrLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-						xrLayoutInfo.setLayoutCount = 4;
-						xrLayoutInfo.pSetLayouts = xrSetLayouts;
-						xrLayoutInfo.pushConstantRangeCount = 1;
-						xrLayoutInfo.pPushConstantRanges = &xrPushRange;
+					sharedPipeline.xrayPipeline =
+					  desc.Create(vkDevice, pipelineCache, "model x-ray");
 
-						result = vkCreatePipelineLayout(vkDevice, &xrLayoutInfo, nullptr,
-						                                &sharedPipeline.xrayPipelineLayout);
-						if (result != VK_SUCCESS) {
-							vkDestroyShaderModule(vkDevice, xrVertModule, nullptr);
-							vkDestroyShaderModule(vkDevice, xrFragModule, nullptr);
-							SPLog("Warning: Failed to create x-ray pipeline layout (error code: %d)",
-							      result);
-						} else {
-							VkPipelineDepthStencilStateCreateInfo xrDepth{};
-							xrDepth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-							xrDepth.depthTestEnable = VK_TRUE;
-							xrDepth.depthWriteEnable = VK_FALSE;
-							xrDepth.depthCompareOp = VK_COMPARE_OP_GREATER;
-							xrDepth.depthBoundsTestEnable = VK_FALSE;
-							xrDepth.stencilTestEnable = VK_TRUE;
-							xrDepth.front = MakeWorldTestStencilOp();
-							xrDepth.back = xrDepth.front;
+					desc.rasterization.cullMode = VK_CULL_MODE_FRONT_BIT;
+					sharedPipeline.mirroredXRayPipeline =
+					  desc.Create(vkDevice, pipelineCache, "mirrored model x-ray");
 
-							VkPipelineColorBlendAttachmentState xrBlend{};
-							xrBlend.colorWriteMask =
-							    VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-							    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-							xrBlend.blendEnable = VK_TRUE;
-							xrBlend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-							xrBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-							xrBlend.colorBlendOp = VK_BLEND_OP_ADD;
-							xrBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-							xrBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-							xrBlend.alphaBlendOp = VK_BLEND_OP_ADD;
-
-							VkPipelineColorBlendStateCreateInfo xrColorBlending{};
-							xrColorBlending.sType =
-							    VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-							xrColorBlending.logicOpEnable = VK_FALSE;
-							xrColorBlending.attachmentCount = 1;
-							xrColorBlending.pAttachments = &xrBlend;
-
-							VkGraphicsPipelineCreateInfo xrPipelineInfo{};
-							xrPipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-							xrPipelineInfo.stageCount = 2;
-							xrPipelineInfo.pStages = xrStages;
-							xrPipelineInfo.pVertexInputState = &vertexInputInfo;
-							xrPipelineInfo.pInputAssemblyState = &inputAssembly;
-							xrPipelineInfo.pViewportState = &viewportState;
-							xrPipelineInfo.pRasterizationState = &rasterizer;
-							xrPipelineInfo.pMultisampleState = &multisampling;
-							xrPipelineInfo.pDepthStencilState = &xrDepth;
-							xrPipelineInfo.pColorBlendState = &xrColorBlending;
-							xrPipelineInfo.pDynamicState = &dynamicState;
-							xrPipelineInfo.layout = sharedPipeline.xrayPipelineLayout;
-							xrPipelineInfo.renderPass = renderPass;
-							xrPipelineInfo.subpass = 0;
-
-							result = vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(),
-							                                   1, &xrPipelineInfo, nullptr,
-							                                   &sharedPipeline.xrayPipeline);
-
-							if (result == VK_SUCCESS) {
-								VkPipelineRasterizationStateCreateInfo xrMirroredRasterizer = rasterizer;
-								xrMirroredRasterizer.cullMode = VK_CULL_MODE_FRONT_BIT;
-								xrPipelineInfo.pRasterizationState = &xrMirroredRasterizer;
-								if (vkCreateGraphicsPipelines(vkDevice, renderer.GetPipelineCache(), 1,
-								                              &xrPipelineInfo, nullptr,
-								                              &sharedPipeline.mirroredXRayPipeline) !=
-								    VK_SUCCESS) {
-									// Left null on purpose rather than aliased to the straight
-									// variant, which teardown would then destroy twice; the
-									// draw loop falls back at bind time.
-									SPLog("Warning: Failed to create mirrored x-ray pipeline");
-									sharedPipeline.mirroredXRayPipeline = VK_NULL_HANDLE;
-								}
-							}
-
-							vkDestroyShaderModule(vkDevice, xrVertModule, nullptr);
-							vkDestroyShaderModule(vkDevice, xrFragModule, nullptr);
-
-							if (result != VK_SUCCESS) {
-								SPLog("Warning: Failed to create x-ray pipeline (error code: %d)",
-								      result);
-								sharedPipeline.xrayPipeline = VK_NULL_HANDLE;
-							} else {
-								SPLog("Created shared model x-ray pipeline");
-							}
-						}
-					}
+					SPLog("Created shared model x-ray pipeline");
 				}
 			}
 		}

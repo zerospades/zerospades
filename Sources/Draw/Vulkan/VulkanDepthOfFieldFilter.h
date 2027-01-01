@@ -89,8 +89,6 @@ namespace spades {
 			void InitPipelines();
 			void InitDescriptorPools();
 
-			VkShaderModule LoadSPIRV(const char* path);
-
 			VkFramebuffer MakeFramebuffer(VkRenderPass rp, VulkanImage* img, int frameSlot);
 
 			// Allocate a descriptor set and write N combined-image-sampler bindings.

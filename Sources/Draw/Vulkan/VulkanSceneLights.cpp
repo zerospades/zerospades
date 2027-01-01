@@ -30,7 +30,7 @@
 #include "VulkanImageWrapper.h"
 #include "VulkanMapOccupancy.h"
 #include "VulkanRenderer.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanShaderModule.h"
 #include <Client/SceneDefinition.h>
 #include <Core/Debug.h>
 #include <Core/Exception.h>
@@ -277,14 +277,7 @@ namespace spades {
 		}
 
 		VkPipeline VulkanSceneLights::CreateComputePipeline(const char* shaderPath) {
-			const std::vector<std::uint32_t> code = SpirvCache::Load(shaderPath);
-			VkShaderModuleCreateInfo moduleInfo{};
-			moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			moduleInfo.codeSize = code.size() * sizeof(std::uint32_t);
-			moduleInfo.pCode = code.data();
-			VkShaderModule module;
-			if (vkCreateShaderModule(device, &moduleInfo, nullptr, &module) != VK_SUCCESS)
-				SPRaise("Failed to create the shader module %s", shaderPath);
+			VulkanShaderModule module(device, shaderPath);
 
 			VkComputePipelineCreateInfo pipelineInfo{};
 			pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -296,7 +289,6 @@ namespace spades {
 			VkPipeline created = VK_NULL_HANDLE;
 			const VkResult result = vkCreateComputePipelines(device, renderer.GetPipelineCache(), 1,
 			                                                 &pipelineInfo, nullptr, &created);
-			vkDestroyShaderModule(device, module, nullptr);
 			if (result != VK_SUCCESS)
 				SPRaise("Failed to create the compute pipeline of %s (error code: %d)", shaderPath,
 				        result);

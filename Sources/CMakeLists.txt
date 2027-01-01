@@ -215,15 +215,6 @@ if(USE_VULKAN)
 	if(Vulkan_INCLUDE_DIRS)
 		target_include_directories(ZeroSpades PRIVATE ${Vulkan_INCLUDE_DIRS})
 	endif()
-
-	# Link spirv-cross if available
-	if(HAVE_SPIRV_CROSS)
-		target_link_libraries(ZeroSpades ${SPIRV_CROSS_LIBRARIES})
-		if(SPIRV_CROSS_INCLUDE_DIR)
-			target_include_directories(ZeroSpades PRIVATE ${SPIRV_CROSS_INCLUDE_DIR})
-		endif()
-		target_compile_definitions(ZeroSpades PRIVATE HAVE_SPIRV_CROSS=1)
-	endif()
 endif()
 
 if(USE_VCPKG)
@@ -280,7 +271,7 @@ if(APPLE)
 	)
 
 	# Bundle all third-party dylibs into the .app and fix load paths.
-	# This handles MoltenVK, glslang, spirv-cross, and any transitive dependencies.
+	# This handles MoltenVK, glslang, and any transitive dependencies.
 	add_custom_command(TARGET ZeroSpades POST_BUILD
 		COMMAND bash "${CMAKE_SOURCE_DIR}/cmake/bundle_macos_dylibs.sh"
 			"$<TARGET_FILE:ZeroSpades>"

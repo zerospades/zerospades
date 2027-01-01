@@ -31,7 +31,6 @@
       "name": "vulkan-loader",
       "platform": "!osx & !ios"
     },
-    "spirv-cross",
     {
       "name": "glew",
       "platform": "!osx & !ios"

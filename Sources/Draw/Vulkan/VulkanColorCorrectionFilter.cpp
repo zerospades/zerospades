@@ -19,7 +19,8 @@
  */
 
 #include "VulkanColorCorrectionFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanSettings.h"
 #include "VulkanPushConstants.h"
 #include "VulkanFramebufferManager.h"
@@ -30,7 +31,6 @@
 #include <Client/SceneDefinition.h>
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Core/Settings.h>
 #include <Gui/SDLVulkanDevice.h>
@@ -166,97 +166,20 @@ namespace spades {
 				SPRaise("Failed to create ColorCorrection descriptor set layout");
 		}
 
-		VkShaderModule VulkanColorCorrectionFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		VkPipeline VulkanColorCorrectionFilter::BuildPipeline(const char* fragmentShader,
 		                                                      VkPipelineLayout pipelineLayout) {
 			VkDevice dev = device->GetDevice();
-			VkPipelineCache cache = renderer.GetPipelineCache();
 
-			VkShaderModule vs = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
-			VkShaderModule fs = LoadSPIRV(fragmentShader);
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule fs(dev, fragmentShader);
 
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode = VK_CULL_MODE_NONE;
-			rs.lineWidth = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo ds{};
-			ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates = dynArr;
-
-			VkPipelineColorBlendAttachmentState noBlend{};
-			noBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-
-			VkPipelineColorBlendStateCreateInfo blend{};
-			blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			blend.attachmentCount = 1;
-			blend.pAttachments = &noBlend;
-
-			VkPipelineShaderStageCreateInfo stages[2]{};
-			stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			             VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
-			stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			             VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-
-			VkGraphicsPipelineCreateInfo pi{};
-			pi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pi.stageCount = 2;
-			pi.pStages = stages;
-			pi.pVertexInputState = &vertexInput;
-			pi.pInputAssemblyState = &ia;
-			pi.pViewportState = &vp;
-			pi.pRasterizationState = &rs;
-			pi.pMultisampleState = &ms;
-			pi.pDepthStencilState = &ds;
-			pi.pColorBlendState = &blend;
-			pi.pDynamicState = &dyn;
-			pi.layout = pipelineLayout;
-			pi.renderPass = ppRenderPass;
-			pi.subpass = 0;
-
-			VkPipeline built = VK_NULL_HANDLE;
-			const VkResult result = vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &built);
-			vkDestroyShaderModule(dev, vs, nullptr);
-			vkDestroyShaderModule(dev, fs, nullptr);
-			if (result != VK_SUCCESS)
-				SPRaise("Failed to create the ColorCorrection pipeline of %s", fragmentShader);
-			return built;
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = pipelineLayout;
+			desc.renderPass = ppRenderPass;
+			return desc.Create(dev, renderer.GetPipelineCache(), fragmentShader);
 		}
 
 		void VulkanColorCorrectionFilter::InitPipeline() {

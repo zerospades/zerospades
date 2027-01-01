@@ -23,7 +23,8 @@
 #include <cstring>
 
 #include "VulkanCameraBlurFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPushConstants.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanImage.h"
@@ -32,7 +33,6 @@
 #include "VulkanTemporaryImagePool.h"
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Gui/SDLVulkanDevice.h>
 
 namespace spades {
@@ -156,66 +156,12 @@ namespace spades {
 				SPRaise("Failed to create camera blur descriptor set layout");
 		}
 
-		VkShaderModule VulkanCameraBlurFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanCameraBlurFilter::InitPipeline() {
 			VkDevice dev = device->GetDevice();
 			VkPipelineCache cache = renderer.GetPipelineCache();
 
-			VkShaderModule vs = LoadSPIRV("Shaders/Vulkan/PostFilters/CameraBlur.vk.vs.spv");
-			VkShaderModule fs = LoadSPIRV("Shaders/Vulkan/PostFilters/CameraBlur.vk.fs.spv");
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode = VK_CULL_MODE_NONE;
-			rs.lineWidth = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo ds{};
-			ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates = dynArr;
-
-			VkPipelineColorBlendAttachmentState noBlend{};
-			noBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-
-			VkPipelineColorBlendStateCreateInfo blend{};
-			blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			blend.attachmentCount = 1;
-			blend.pAttachments = &noBlend;
+			VulkanShaderModule vs(dev, "Shaders/Vulkan/PostFilters/CameraBlur.vk.vs.spv");
+			VulkanShaderModule fs(dev, "Shaders/Vulkan/PostFilters/CameraBlur.vk.fs.spv");
 
 			// One push-constant block shared by both stages (mat4 + float).
 			VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
@@ -229,33 +175,13 @@ namespace spades {
 			if (vkCreatePipelineLayout(dev, &li, nullptr, &blurLayout) != VK_SUCCESS)
 				SPRaise("Failed to create camera blur pipeline layout");
 
-			VkPipelineShaderStageCreateInfo stages[2]{};
-			stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			             VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
-			stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-			             VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-
-			VkGraphicsPipelineCreateInfo pi{};
-			pi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-			pi.stageCount = 2;
-			pi.pStages = stages;
-			pi.pVertexInputState = &vertexInput;
-			pi.pInputAssemblyState = &ia;
-			pi.pViewportState = &vp;
-			pi.pRasterizationState = &rs;
-			pi.pMultisampleState = &ms;
-			pi.pDepthStencilState = &ds;
-			pi.pColorBlendState = &blend;
-			pi.pDynamicState = &dyn;
-			pi.layout = blurLayout;
-			pi.renderPass = ppRenderPass;
-			pi.subpass = 0;
-
-			if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &blurPipeline) != VK_SUCCESS)
-				SPRaise("Failed to create camera blur pipeline");
-
-			vkDestroyShaderModule(dev, vs, nullptr);
-			vkDestroyShaderModule(dev, fs, nullptr);
+			VulkanGraphicsPipeline desc;
+			desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+			desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.layout = blurLayout;
+			desc.renderPass = ppRenderPass;
+			blurPipeline = desc.Create(dev, cache, "camera blur");
 		}
 
 		void VulkanCameraBlurFilter::InitDescriptorPools() {

@@ -19,7 +19,8 @@
  */
 
 #include "VulkanFogFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanSettings.h"
 #include "VulkanPushConstants.h"
 #include "VulkanBuffer.h"
@@ -34,7 +35,6 @@
 #include <Client/SceneDefinition.h>
 #include <Core/Debug.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Core/Settings.h>
 #include <Gui/SDLVulkanDevice.h>
@@ -215,73 +215,23 @@ namespace spades {
 				SPRaise("Failed to create fog2 descriptor set layout");
 		}
 
-		VkShaderModule VulkanFogFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode    = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanFogFilter::InitPipeline() {
 			VkDevice        dev   = device->GetDevice();
 			VkPipelineCache cache = renderer.GetPipelineCache();
 
-			// Shared fixed pipeline state — every field below is identical between the
-			// two variants, so build it once and reuse it.
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount  = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode    = VK_CULL_MODE_NONE;
-			rs.lineWidth   = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo dss{};
-			dss.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates    = dynArr;
-
-			VkPipelineColorBlendAttachmentState noBlend{};
-			noBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-
-			VkPipelineColorBlendStateCreateInfo blend{};
-			blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-			blend.attachmentCount = 1;
-			blend.pAttachments    = &noBlend;
+			// Everything but the shaders and the layout is the same for the two
+			// variants: a full-screen pass, not blended.
+			VulkanGraphicsPipeline desc;
+			desc.colorAttachments = {VulkanGraphicsPipeline::OpaqueAttachment()};
+			desc.renderPass       = ppRenderPass;
 
 			// Build one pipeline + matching pipeline layout for a (vs, fs, pcSize, dsl) tuple.
 			auto buildVariant = [&](const char* vsPath, const char* fsPath, uint32_t pcSize,
 			                        VkDescriptorSetLayout dsl,
 			                        VkPipelineLayout* outLayout, VkPipeline* outPipeline,
 			                        const char* errLabel) {
-				VkShaderModule vs = LoadSPIRV(vsPath);
-				VkShaderModule fs = LoadSPIRV(fsPath);
+				VulkanShaderModule vs(dev, vsPath);
+				VulkanShaderModule fs(dev, fsPath);
 
 				VkPushConstantRange pcr{};
 				pcr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -298,33 +248,11 @@ namespace spades {
 				if (vkCreatePipelineLayout(dev, &li, nullptr, outLayout) != VK_SUCCESS)
 					SPRaise("Failed to create %s pipeline layout", errLabel);
 
-				VkPipelineShaderStageCreateInfo stages[2]{};
-				stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_VERTEX_BIT,   vs, "main", nullptr};
-				stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-
-				VkGraphicsPipelineCreateInfo pi{};
-				pi.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-				pi.stageCount          = 2;
-				pi.pStages             = stages;
-				pi.pVertexInputState   = &vertexInput;
-				pi.pInputAssemblyState = &ia;
-				pi.pViewportState      = &vp;
-				pi.pRasterizationState = &rs;
-				pi.pMultisampleState   = &ms;
-				pi.pDepthStencilState  = &dss;
-				pi.pColorBlendState    = &blend;
-				pi.pDynamicState       = &dyn;
-				pi.layout              = *outLayout;
-				pi.renderPass          = ppRenderPass;
-				pi.subpass             = 0;
-
-				if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, outPipeline) != VK_SUCCESS)
-					SPRaise("Failed to create %s pipeline", errLabel);
-
-				vkDestroyShaderModule(dev, vs, nullptr);
-				vkDestroyShaderModule(dev, fs, nullptr);
+				desc.ClearStages();
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vs);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+				desc.layout  = *outLayout;
+				*outPipeline = desc.Create(dev, cache, errLabel);
 			};
 
 			buildVariant("Shaders/Vulkan/PostFilters/Fog2.vk.vs.spv",

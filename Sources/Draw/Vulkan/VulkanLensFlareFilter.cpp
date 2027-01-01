@@ -19,7 +19,8 @@
  */
 
 #include "VulkanLensFlareFilter.h"
-#include "VulkanSpirvCache.h"
+#include "VulkanGraphicsPipeline.h"
+#include "VulkanShaderModule.h"
 #include "VulkanPushConstants.h"
 
 #include <algorithm>
@@ -36,7 +37,6 @@
 #include <Core/Debug.h>
 #include <Core/Settings.h>
 #include <Core/Exception.h>
-#include <Core/FileManager.h>
 #include <Core/Math.h>
 #include <Gui/SDLVulkanDevice.h>
 
@@ -246,79 +246,23 @@ namespace spades {
 			tripleSamplerDSL = MakeDSL(3); // visibility, modulation, flare
 		}
 
-		VkShaderModule VulkanLensFlareFilter::LoadSPIRV(const char* path) {
-			std::vector<uint32_t> code = SpirvCache::Read(path);
-
-			VkShaderModuleCreateInfo info{};
-			info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = code.size() * sizeof(uint32_t);
-			info.pCode    = code.data();
-
-			VkShaderModule mod;
-			if (vkCreateShaderModule(device->GetDevice(), &info, nullptr, &mod) != VK_SUCCESS)
-				SPRaise("Failed to create shader module: %s", path);
-			return mod;
-		}
-
 		void VulkanLensFlareFilter::InitPipelines() {
 			VkDevice dev          = device->GetDevice();
 			VkPipelineCache cache = renderer.GetPipelineCache();
 
-			VkShaderModule passVS    = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
-			VkShaderModule passFS    = LoadSPIRV("Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
-			VkShaderModule scannerVS = LoadSPIRV("Shaders/Vulkan/PostFilters/LensFlareScanner.vk.vs.spv");
-			VkShaderModule scannerFS = LoadSPIRV("Shaders/Vulkan/PostFilters/LensFlareScanner.vk.fs.spv");
-			VkShaderModule blurFS    = LoadSPIRV("Shaders/Vulkan/PostFilters/LensFlareBlur.vk.fs.spv");
-			VkShaderModule drawVS    = LoadSPIRV("Shaders/Vulkan/PostFilters/LensFlareDraw.vk.vs.spv");
-			VkShaderModule drawFS    = LoadSPIRV("Shaders/Vulkan/PostFilters/LensFlareDraw.vk.fs.spv");
+			VulkanShaderModule passVS(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.vs.spv");
+			VulkanShaderModule passFS(dev, "Shaders/Vulkan/PostFilters/PassThrough.vk.fs.spv");
+			VulkanShaderModule scannerVS(dev, "Shaders/Vulkan/PostFilters/LensFlareScanner.vk.vs.spv");
+			VulkanShaderModule scannerFS(dev, "Shaders/Vulkan/PostFilters/LensFlareScanner.vk.fs.spv");
+			VulkanShaderModule blurFS(dev, "Shaders/Vulkan/PostFilters/LensFlareBlur.vk.fs.spv");
+			VulkanShaderModule drawVS(dev, "Shaders/Vulkan/PostFilters/LensFlareDraw.vk.vs.spv");
+			VulkanShaderModule drawFS(dev, "Shaders/Vulkan/PostFilters/LensFlareDraw.vk.fs.spv");
 
-			// Shared fixed state ──────────────────────────────────
-
-			VkPipelineVertexInputStateCreateInfo vertexInput{};
-			vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-			VkPipelineInputAssemblyStateCreateInfo ia{};
-			ia.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-			ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-			VkPipelineViewportStateCreateInfo vp{};
-			vp.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-			vp.viewportCount = 1;
-			vp.scissorCount  = 1;
-
-			VkPipelineRasterizationStateCreateInfo rs{};
-			rs.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-			rs.polygonMode = VK_POLYGON_MODE_FILL;
-			rs.cullMode    = VK_CULL_MODE_NONE;
-			rs.lineWidth   = 1.0f;
-
-			VkPipelineMultisampleStateCreateInfo ms{};
-			ms.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-			ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-			VkPipelineDepthStencilStateCreateInfo ds{};
-			ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-
-			VkDynamicState dynArr[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-			VkPipelineDynamicStateCreateInfo dyn{};
-			dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-			dyn.dynamicStateCount = 2;
-			dyn.pDynamicStates    = dynArr;
-
-			VkPipelineColorBlendAttachmentState noBlend{};
-			noBlend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-
-			VkPipelineColorBlendAttachmentState addBlend{};
-			addBlend.blendEnable         = VK_TRUE;
-			addBlend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-			addBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-			addBlend.colorBlendOp        = VK_BLEND_OP_ADD;
-			addBlend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			addBlend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-			addBlend.alphaBlendOp        = VK_BLEND_OP_ADD;
-			addBlend.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-			                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+			const VkPipelineColorBlendAttachmentState noBlend =
+			  VulkanGraphicsPipeline::OpaqueAttachment();
+			const VkPipelineColorBlendAttachmentState addBlend =
+			  VulkanGraphicsPipeline::BlendedAttachment(VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE,
+			                                            VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE);
 
 			// Pipeline layouts ───────────────────────────────────
 
@@ -366,60 +310,34 @@ namespace spades {
 					SPRaise("Failed to create lens flare draw pipeline layout");
 			}
 
-			auto MakePipeline = [&](VkShaderModule vsModule,
+			// Pipelines ──────────────────────────────────────────
+			// Each draws a full-screen triangle or a quad made from the vertex
+			// index into one single-sample colour target.
+
+			VulkanGraphicsPipeline desc;
+			auto MakePipeline = [&](const char* name,
+			                         VkShaderModule vsModule,
 			                         VkShaderModule fsModule,
 			                         VkPipelineLayout layout,
 			                         VkRenderPass rp,
 			                         const VkPipelineColorBlendAttachmentState& blendState) {
-				VkPipelineShaderStageCreateInfo stages[2]{};
-				stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_VERTEX_BIT, vsModule, "main", nullptr};
-				stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-				              VK_SHADER_STAGE_FRAGMENT_BIT, fsModule, "main", nullptr};
-
-				VkPipelineColorBlendStateCreateInfo blend{};
-				blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-				blend.attachmentCount = 1;
-				blend.pAttachments    = &blendState;
-
-				VkGraphicsPipelineCreateInfo pi{};
-				pi.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-				pi.stageCount          = 2;
-				pi.pStages             = stages;
-				pi.pVertexInputState   = &vertexInput;
-				pi.pInputAssemblyState = &ia;
-				pi.pViewportState      = &vp;
-				pi.pRasterizationState = &rs;
-				pi.pMultisampleState   = &ms;
-				pi.pDepthStencilState  = &ds;
-				pi.pColorBlendState    = &blend;
-				pi.pDynamicState       = &dyn;
-				pi.layout              = layout;
-				pi.renderPass          = rp;
-				pi.subpass             = 0;
-
-				VkPipeline p;
-				if (vkCreateGraphicsPipelines(dev, cache, 1, &pi, nullptr, &p) != VK_SUCCESS)
-					SPRaise("Failed to create lens flare pipeline");
-				return p;
+				desc.ClearStages();
+				desc.AddStage(VK_SHADER_STAGE_VERTEX_BIT, vsModule);
+				desc.AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, fsModule);
+				desc.colorAttachments = {blendState};
+				desc.layout           = layout;
+				desc.renderPass       = rp;
+				return desc.Create(dev, cache, name);
 			};
 
-			scannerPipeline     = MakePipeline(scannerVS, scannerFS, scannerLayout,
-			                                    scannerRenderPass, noBlend);
-			blurPipeline        = MakePipeline(passVS,    blurFS,    blurLayout,
-			                                    blurRenderPass,    noBlend);
-			passthroughPipeline = MakePipeline(passVS,    passFS,    passthroughLayout,
-			                                    finalRenderPass,   noBlend);
-			flareDrawPipeline   = MakePipeline(drawVS,    drawFS,    flareDrawLayout,
-			                                    finalRenderPass,   addBlend);
-
-			vkDestroyShaderModule(dev, drawFS,    nullptr);
-			vkDestroyShaderModule(dev, drawVS,    nullptr);
-			vkDestroyShaderModule(dev, blurFS,    nullptr);
-			vkDestroyShaderModule(dev, scannerFS, nullptr);
-			vkDestroyShaderModule(dev, scannerVS, nullptr);
-			vkDestroyShaderModule(dev, passFS,    nullptr);
-			vkDestroyShaderModule(dev, passVS,    nullptr);
+			scannerPipeline     = MakePipeline("lens flare scanner", scannerVS, scannerFS,
+			                                    scannerLayout, scannerRenderPass, noBlend);
+			blurPipeline        = MakePipeline("lens flare blur", passVS, blurFS,
+			                                    blurLayout, blurRenderPass, noBlend);
+			passthroughPipeline = MakePipeline("lens flare passthrough", passVS, passFS,
+			                                    passthroughLayout, finalRenderPass, noBlend);
+			flareDrawPipeline   = MakePipeline("lens flare draw", drawVS, drawFS,
+			                                    flareDrawLayout, finalRenderPass, addBlend);
 		}
 
 		void VulkanLensFlareFilter::InitDescriptorPools() {
