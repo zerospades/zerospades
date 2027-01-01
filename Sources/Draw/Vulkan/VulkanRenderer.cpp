@@ -932,6 +932,12 @@ namespace spades {
 			// destructor already called SetGameMap(nullptr) which should have cleaned up properly.
 			// If not, calling RemoveListener on a deleted map causes "mutex lock failed" errors.
 
+			// Leaving a map is when the pipelines a session needs have all been made,
+			// and it is reached on every way out of a game, which the renderer's own
+			// end is not: it can outlive the window in a script's reference.
+			if (map && !newMapPtr && pipelineCache)
+				pipelineCache->SaveToDisk();
+
 			map = newMapPtr;
 
 			if (map) {
@@ -1384,6 +1390,20 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 			EnsureInitialized();
 			EnsureSceneStarted();
+
+			// The model pipelines take the map's shadow textures and the cascades'
+			// sampling set from the map's renderers: without a map there is nothing
+			// valid to bind for them, so the model is left out. No screen of the
+			// game draws a model without a map.
+			if (!map) {
+				static bool reported = false;
+				if (!reported) {
+					reported = true;
+					SPLog("Warning: a model was drawn without a map, which the Vulkan "
+					      "renderer does not draw");
+				}
+				return;
+			}
 
 			// Forward to model renderer
 			if (modelRenderer) {
