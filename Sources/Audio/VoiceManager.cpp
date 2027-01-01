@@ -92,22 +92,69 @@ namespace spades {
 			constexpr float kRayReuseDistance = 0.5F;
 		} // namespace
 
+		namespace {
+			// One second-order section of the loudness weighting.
+			struct Biquad {
+				double b0, b1, b2, a1, a2;
+				double z1 = 0.0, z2 = 0.0;
+
+				double operator()(double x) {
+					double y = b0 * x + z1;
+					z1 = b1 * x - a1 * y + z2;
+					z2 = b2 * x - a2 * y;
+					return y;
+				}
+			};
+
+			// The K weighting of ITU-R BS.1770, as the ear hears loudness: the lows
+			// count for less, the highs for 4 dB more.
+			struct Weighting {
+				Biquad shelf, highPass;
+
+				explicit Weighting(double rate) {
+					const double pi = 3.14159265358979323846;
+					// A sound sampled too low to hold the shelf is not lifted.
+					shelf = {1.0, 0.0, 0.0, 0.0, 0.0};
+					if (rate >= 8000.0) {
+						double k = std::tan(pi * 1681.97 / rate), q = 0.70718;
+						double vh = std::pow(10.0, 3.99984 / 20.0), vb = std::pow(vh, 0.49967);
+						double a0 = 1.0 + k / q + k * k;
+						shelf = {(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0,
+								 (vh - vb * k / q + k * k) / a0, 2.0 * (k * k - 1.0) / a0,
+								 (1.0 - k / q + k * k) / a0};
+					}
+					{
+						double k = std::tan(pi * 38.1355 / rate), q = 0.50033;
+						double a0 = 1.0 + k / q + k * k;
+						highPass = {1.0 / a0, -2.0 / a0, 1.0 / a0, 2.0 * (k * k - 1.0) / a0,
+									(1.0 - k / q + k * k) / a0};
+					}
+				}
+
+				double operator()(double x) { return highPass(shelf(x)); }
+			};
+		} // namespace
+
 		SoundEnvelope::SoundEnvelope(const int16_t* samples, std::size_t frames, int channels,
 									 int rate)
 			: duration((float)frames / (float)rate) {
 			if (!samples)
 				return;
 
-			// RMS level per window, then the maximum over what follows each window.
+			// Weighted RMS level per window, then the maximum over what follows each
+			// window.
+			std::vector<Weighting> weighting((std::size_t)channels, Weighting((double)rate));
 			std::size_t window = (std::size_t)std::max(rate / kEnvelopeRate, 1);
 			for (std::size_t i = 0; i < frames; i += window) {
-				std::size_t n = std::min(window, frames - i) * channels;
+				std::size_t n = std::min(window, frames - i);
 				double sum = 0.0;
 				for (std::size_t j = 0; j < n; j++) {
-					double s = samples[i * channels + j] / 32768.0;
-					sum += s * s;
+					for (int c = 0; c < channels; c++) {
+						double s = weighting[c](samples[(i + j) * channels + c] / 32768.0);
+						sum += s * s;
+					}
 				}
-				levels.push_back((float)std::sqrt(sum / (double)n));
+				levels.push_back((float)std::sqrt(sum / (double)(n * channels)));
 			}
 			for (std::size_t i = levels.size(); i-- > 1;)
 				levels[i - 1] = std::max(levels[i - 1], levels[i]);
