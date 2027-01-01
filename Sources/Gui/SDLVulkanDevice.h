@@ -129,6 +129,9 @@ namespace spades {
 
 			// Cleanup methods
 			void CleanupSwapchain();
+			/** Destroys all there is, for the destructor and for a constructor
+			 * that failed part way. */
+			void Destroy();
 
 		protected:
 			~SDLVulkanDevice();

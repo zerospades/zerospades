@@ -186,28 +186,35 @@ namespace spades {
 
 				SPLog("Vulkan device initialized successfully");
 			} catch (...) {
-				// Cleanup on failure
-				if (device != VK_NULL_HANDLE) {
-					vkDeviceWaitIdle(device);
-				}
+				// The destructor does not run for an object whose constructor
+				// threw: what was made so far is destroyed here.
+				Destroy();
 				throw;
 			}
 		}
 
 		SDLVulkanDevice::~SDLVulkanDevice() {
 			SPADES_MARK_FUNCTION();
+			Destroy();
+			SPLog("Vulkan device destroyed");
+		}
 
+		void SDLVulkanDevice::Destroy() {
 			if (device != VK_NULL_HANDLE) {
 				vkDeviceWaitIdle(device);
 
 				// Cleanup per-frame sync objects. renderFinished semaphores are
 				// per swapchain image and destroyed by CleanupSwapchain below.
-				for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-					if (imageAvailableSemaphores[i] != VK_NULL_HANDLE)
-						vkDestroySemaphore(device, imageAvailableSemaphores[i], nullptr);
-					if (inFlightFences[i] != VK_NULL_HANDLE)
-						vkDestroyFence(device, inFlightFences[i], nullptr);
+				for (VkSemaphore semaphore : imageAvailableSemaphores) {
+					if (semaphore != VK_NULL_HANDLE)
+						vkDestroySemaphore(device, semaphore, nullptr);
 				}
+				for (VkFence fence : inFlightFences) {
+					if (fence != VK_NULL_HANDLE)
+						vkDestroyFence(device, fence, nullptr);
+				}
+				imageAvailableSemaphores.clear();
+				inFlightFences.clear();
 
 				if (commandPool != VK_NULL_HANDLE)
 					vkDestroyCommandPool(device, commandPool, nullptr);
@@ -220,10 +227,12 @@ namespace spades {
 				}
 
 				vkDestroyDevice(device, nullptr);
+				device = VK_NULL_HANDLE;
 			}
 
-			if (surface != VK_NULL_HANDLE)
+			if (surface != VK_NULL_HANDLE && instance != VK_NULL_HANDLE)
 				vkDestroySurfaceKHR(instance, surface, nullptr);
+			surface = VK_NULL_HANDLE;
 
 			if (debugMessenger != VK_NULL_HANDLE) {
 				auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)
@@ -233,10 +242,11 @@ namespace spades {
 				}
 			}
 
+			debugMessenger = VK_NULL_HANDLE;
+
 			if (instance != VK_NULL_HANDLE)
 				vkDestroyInstance(instance, nullptr);
-
-			SPLog("Vulkan device destroyed");
+			instance = VK_NULL_HANDLE;
 		}
 
 		void SDLVulkanDevice::CreateInstance() {
@@ -483,13 +493,19 @@ namespace spades {
 		void SDLVulkanDevice::ResolveSampleCount() {
 			SPADES_MARK_FUNCTION();
 
-			// Highest sample count the device supports for *both* colour and depth
-			// framebuffer attachments — the scene pass uses one count for both, so
-			// we intersect the two masks.
+			// Highest sample count the device supports for all the scene pass does
+			// with one count: colour, depth and stencil attachments, which the
+			// resolve and depth passes then sample (`sampler2DMS`), so the masks
+			// are intersected.
 			VkPhysicalDeviceProperties props;
 			vkGetPhysicalDeviceProperties(physicalDevice, &props);
 			VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts &
-			                            props.limits.framebufferDepthSampleCounts;
+			                            props.limits.framebufferDepthSampleCounts &
+			                            props.limits.framebufferStencilSampleCounts &
+			                            props.limits.sampledImageColorSampleCounts &
+			                            props.limits.sampledImageIntegerSampleCounts &
+			                            props.limits.sampledImageDepthSampleCounts &
+			                            props.limits.sampledImageStencilSampleCounts;
 
 			if (counts & VK_SAMPLE_COUNT_8_BIT)      maxUsableSampleCount = VK_SAMPLE_COUNT_8_BIT;
 			else if (counts & VK_SAMPLE_COUNT_4_BIT) maxUsableSampleCount = VK_SAMPLE_COUNT_4_BIT;
@@ -507,8 +523,15 @@ namespace spades {
 			else if (requested >= 2) desired = VK_SAMPLE_COUNT_2_BIT;
 			else                     desired = VK_SAMPLE_COUNT_1_BIT;
 
-			sampleCount = static_cast<VkSampleCountFlagBits>(
-			    std::min<uint32_t>(desired, maxUsableSampleCount));
+			// The highest supported count within the request: a device need not
+			// support every count below its highest.
+			sampleCount = VK_SAMPLE_COUNT_1_BIT;
+			for (uint32_t bit = desired; bit > VK_SAMPLE_COUNT_1_BIT; bit >>= 1) {
+				if (counts & bit) {
+					sampleCount = static_cast<VkSampleCountFlagBits>(bit);
+					break;
+				}
+			}
 
 			if (sampleCount != desired) {
 				SPLog("MSAA: requested %dx clamped to %ux (device max %ux)",
@@ -518,6 +541,36 @@ namespace spades {
 			} else {
 				SPLog("MSAA: disabled");
 			}
+
+			// What the renderer uses that a device need not offer. Nearly all do,
+			// so this only says why, in the log, should one of them fail or show
+			// wrong: nothing falls back yet.
+			struct FormatUse {
+				VkFormat format;
+				VkFormatFeatureFlags features;
+				const char* what;
+			};
+			const VkFormatFeatureFlags filtered = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+			                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+			const FormatUse formatUses[] = {
+			  {VK_FORMAT_R32G32_SFLOAT, filtered, "the ambient shadows (R32G32_SFLOAT, filtered)"},
+			  {VK_FORMAT_A2R10G10B10_UNORM_PACK32, filtered,
+			   "the radiosity (A2R10G10B10_UNORM, filtered)"},
+			  {VK_FORMAT_D32_SFLOAT,
+			   VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
+			   "the model shadows and the model previews (D32_SFLOAT depth)"},
+			};
+			for (const FormatUse& use : formatUses) {
+				VkFormatProperties formatProps;
+				vkGetPhysicalDeviceFormatProperties(physicalDevice, use.format, &formatProps);
+				if ((formatProps.optimalTilingFeatures & use.features) != use.features)
+					SPLog("Warning: this device lacks a format the Vulkan renderer uses for %s",
+					      use.what);
+			}
+			if (props.limits.maxImageDimension3D < 512)
+				SPLog("Warning: this device's 3D images end at %u texels a side, short of the "
+				      "512 the Vulkan renderer's map volumes need",
+				      props.limits.maxImageDimension3D);
 		}
 
 		void SDLVulkanDevice::CreateLogicalDevice() {
@@ -692,7 +745,10 @@ namespace spades {
 		void SDLVulkanDevice::CreateSwapchain(VkSwapchainKHR oldSwapchain) {
 			// Query swapchain support
 			VkSurfaceCapabilitiesKHR capabilities;
-			vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
+			VkResult capsResult =
+			  vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
+			if (capsResult != VK_SUCCESS)
+				SPRaise("Failed to query the surface's capabilities (error code: %d)", capsResult);
 
 			const VkExtent2D extent = ChooseSwapchainExtent(capabilities);
 			if (extent.width == 0 || extent.height == 0) {
@@ -712,15 +768,31 @@ namespace spades {
 			vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &presentModeCount,
 				presentModes.data());
 
-			// Choose surface format (prefer SRGB if available)
+			// Choose the surface format: an 8-bit sRGB one, which encodes the
+			// linear scene as it is blitted in, BGRA first. Failing that an 8-bit
+			// one, so that a screenshot still reads four bytes a pixel.
+			if (formats.empty())
+				SPRaise("The surface offers no format to present in");
+			static const VkFormat preferredFormats[] = {
+			  VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM,
+			  VK_FORMAT_R8G8B8A8_UNORM};
 			VkSurfaceFormatKHR surfaceFormat = formats[0];
-			for (const auto& availableFormat : formats) {
-				if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB &&
-					availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-					surfaceFormat = availableFormat;
-					break;
+			bool formatFound = false;
+			for (VkFormat preferred : preferredFormats) {
+				for (const auto& availableFormat : formats) {
+					if (availableFormat.format == preferred &&
+					    availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+						surfaceFormat = availableFormat;
+						formatFound = true;
+						break;
+					}
 				}
+				if (formatFound)
+					break;
 			}
+			if (!formatFound)
+				SPLog("Warning: the surface offers no 8-bit RGBA format; presenting in format %d",
+				      (int)surfaceFormat.format);
 
 			// Waiting for the vertical blank or not, as `r_vsync` asks
 			presentVsync = GetVsyncSetting();
@@ -751,12 +823,10 @@ namespace spades {
 			createInfo.imageUsage =
 				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-			// Not every surface allows the extra usage; fall back rather than
-			// fail swapchain creation outright.
+			// Without it there is no valid way for this renderer to present.
 			if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
-				SPLog("Warning: surface does not support TRANSFER_DST swapchain usage; "
-				      "the present blit will be invalid on this driver");
-				createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+				SPRaise("The surface does not let its images be blitted to "
+				        "(no TRANSFER_DST usage), which the Vulkan renderer presents by");
 			}
 
 			// A screenshot reads the image as it is shown, where the surface lets
@@ -776,7 +846,18 @@ namespace spades {
 			}
 
 			createInfo.preTransform = capabilities.currentTransform;
+			// Opaque where the surface allows it, and otherwise whatever it does
 			createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+			if ((capabilities.supportedCompositeAlpha & createInfo.compositeAlpha) == 0) {
+				for (VkCompositeAlphaFlagBitsKHR alpha :
+				     {VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+				      VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR}) {
+					if (capabilities.supportedCompositeAlpha & alpha) {
+						createInfo.compositeAlpha = alpha;
+						break;
+					}
+				}
+			}
 			createInfo.presentMode = presentMode;
 			createInfo.clipped = VK_TRUE;
 			// Handing the old swapchain over lets the presentation engine retire
@@ -975,7 +1056,9 @@ namespace spades {
 				return true;
 
 			VkSurfaceCapabilitiesKHR capabilities;
-			vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &capabilities);
+			if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface,
+			                                              &capabilities) != VK_SUCCESS)
+				return false;
 			const VkExtent2D extent = ChooseSwapchainExtent(capabilities);
 			if (extent.width == 0 || extent.height == 0)
 				return false;
