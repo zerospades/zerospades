@@ -326,7 +326,9 @@ namespace spades {
 					if (eaxSource)
 						fx = internal->reverbFXSlot;
 
-					al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, fx, 0, flt);
+					// Obstruction, not occlusion: what hides the source dulls the direct
+					// path, while the sound still reaches the room around it.
+					al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, fx, 0, AL_FILTER_NULL);
 					ALCheckErrorPrecise();
 					al::qalSourcei(handle, AL_DIRECT_FILTER, flt);
 					ALCheckError();
@@ -653,7 +655,7 @@ namespace spades {
 					ALCheckErrorPrecise();
 					al::qalFilteri(obstructionFilter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
 					ALCheckErrorPrecise();
-					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAIN, 1.0F);
+					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAIN, 0.7F);
 					ALCheckErrorPrecise();
 					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAINHF, 0.1F);
 					ALCheckErrorPrecise();
