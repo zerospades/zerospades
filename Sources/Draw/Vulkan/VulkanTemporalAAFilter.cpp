@@ -19,6 +19,7 @@
  */
 
 #include "VulkanTemporalAAFilter.h"
+#include "VulkanSpirvCache.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanImage.h"
 #include "VulkanPushConstants.h"
@@ -209,13 +210,11 @@ namespace spades {
 		}
 
 		VkShaderModule VulkanTemporalAAFilter::LoadSPIRV(const char* path) {
-			std::string data = FileManager::ReadAllBytes(path);
-			std::vector<uint32_t> code(data.size() / sizeof(uint32_t));
-			std::memcpy(code.data(), data.data(), data.size());
+			std::vector<uint32_t> code = SpirvCache::Read(path);
 
 			VkShaderModuleCreateInfo info{};
 			info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			info.codeSize = data.size();
+			info.codeSize = code.size() * sizeof(uint32_t);
 			info.pCode = code.data();
 
 			VkShaderModule mod;

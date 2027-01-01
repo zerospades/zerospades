@@ -50,6 +50,24 @@ namespace spades {
 				return map;
 			}
 
+			/** Reads a SPIR-V file, past the cache, refusing one that can't be a
+			 * module: its size must be a whole number of words, as
+			 * `VkShaderModuleCreateInfo::codeSize` must, and it starts with the
+			 * magic number. */
+			inline std::vector<uint32_t> Read(const std::string& filename) {
+				std::unique_ptr<IStream> stream = FileManager::OpenForReading(filename.c_str());
+				if (!stream) {
+					SPRaise("Failed to open shader file: %s", filename.c_str());
+				}
+				size_t size = stream->GetLength();
+				if (size < 4 || size % 4 != 0)
+					SPRaise("Not a SPIR-V file (%d bytes): %s", (int)size, filename.c_str());
+				std::vector<uint32_t> code(size / 4);
+				if (stream->Read(code.data(), size) != size || code[0] != 0x07230203u)
+					SPRaise("Not a SPIR-V file: %s", filename.c_str());
+				return code;
+			}
+
 			inline std::vector<uint32_t> Load(const std::string& filename) {
 				{
 					std::lock_guard<std::mutex> lock{GetMutex()};
@@ -58,13 +76,7 @@ namespace spades {
 						return it->second;
 				}
 
-				std::unique_ptr<IStream> stream = FileManager::OpenForReading(filename.c_str());
-				if (!stream) {
-					SPRaise("Failed to open shader file: %s", filename.c_str());
-				}
-				size_t size = stream->GetLength();
-				std::vector<uint32_t> code(size / 4);
-				stream->Read(code.data(), size);
+				std::vector<uint32_t> code = Read(filename);
 
 				{
 					std::lock_guard<std::mutex> lock{GetMutex()};

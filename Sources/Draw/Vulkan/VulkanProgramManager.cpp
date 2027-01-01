@@ -19,6 +19,7 @@
  */
 
 #include "VulkanProgramManager.h"
+#include "VulkanSpirvCache.h"
 #include "VulkanProgram.h"
 #include "VulkanShader.h"
 #include <Gui/SDLVulkanDevice.h>
@@ -151,9 +152,7 @@ namespace spades {
 			auto shader = Handle<VulkanShader>::New(device, type, name);
 
 			// Load pre-compiled SPIR-V binary
-			std::string source = FileManager::ReadAllBytes(name.c_str());
-			std::vector<uint32_t> spirvCode(source.size() / sizeof(uint32_t));
-			memcpy(spirvCode.data(), source.data(), source.size());
+			std::vector<uint32_t> spirvCode = SpirvCache::Read(name);
 			shader->LoadSPIRV(spirvCode);
 
 			return shader;
