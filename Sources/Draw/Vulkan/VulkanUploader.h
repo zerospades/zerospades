@@ -82,8 +82,15 @@ namespace spades {
 			std::mutex mutex;
 			// Holding what is yet to be recorded, the last of them being filled
 			std::vector<Block> filling;
-			// Read by the frame last recorded in each slot
-			std::vector<std::vector<Block>> inFlight;
+			// What the frame last recorded in a slot names: the staging memory it
+			// reads, and what it copies to, which whoever asked for the upload may
+			// have let go of since
+			struct InFlight {
+				std::vector<Block> blocks;
+				std::vector<Handle<VulkanBuffer>> buffers;
+				std::vector<Handle<VulkanImage>> images;
+			};
+			std::vector<InFlight> inFlight;
 			std::vector<Block> unused;
 			std::vector<BufferUpload> bufferUploads;
 			std::vector<ImageUpload> imageUploads;

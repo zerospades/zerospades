@@ -48,14 +48,19 @@ namespace spades {
 		VulkanUploader::~VulkanUploader() {}
 
 		void VulkanUploader::Close() {
-			std::lock_guard<std::mutex> lock(mutex);
-			closed = true;
-			bufferUploads.clear();
-			imageUploads.clear();
-			filling.clear();
-			unused.clear();
-			for (std::vector<Block>& blocks : inFlight)
-				blocks.clear();
+			// Let go of outside the lock, as in BeginFrame
+			std::vector<BufferUpload> buffers;
+			std::vector<ImageUpload> images;
+			std::vector<InFlight> frames(inFlight.size());
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				closed = true;
+				buffers.swap(bufferUploads);
+				images.swap(imageUploads);
+				frames.swap(inFlight);
+				filling.clear();
+				unused.clear();
+			}
 		}
 
 		VulkanUploader::Staged VulkanUploader::Stage(const void* data, VkDeviceSize size) {
@@ -128,19 +133,25 @@ namespace spades {
 		}
 
 		void VulkanUploader::BeginFrame(std::size_t frameSlot) {
-			std::lock_guard<std::mutex> lock(mutex);
+			// Let go of outside the lock: the last reference to an image destroys
+			// it, which tells whoever holds sets or framebuffers of it
+			InFlight done;
+			{
+				std::lock_guard<std::mutex> lock(mutex);
 
-			VkDeviceSize kept = 0;
-			for (const Block& block : unused)
-				kept += block.buffer->GetSize();
-			for (Block& block : inFlight[frameSlot]) {
-				if (kept + block.buffer->GetSize() > kRetainedSize)
-					continue;
-				kept += block.buffer->GetSize();
-				block.used = 0;
-				unused.push_back(std::move(block));
+				VkDeviceSize kept = 0;
+				for (const Block& block : unused)
+					kept += block.buffer->GetSize();
+				for (Block& block : inFlight[frameSlot].blocks) {
+					if (kept + block.buffer->GetSize() > kRetainedSize)
+						continue;
+					kept += block.buffer->GetSize();
+					block.used = 0;
+					unused.push_back(std::move(block));
+				}
+				done = std::move(inFlight[frameSlot]);
+				inFlight[frameSlot] = InFlight();
 			}
-			inFlight[frameSlot].clear();
 		}
 
 		void VulkanUploader::Flush(VkCommandBuffer commandBuffer, std::size_t frameSlot) {
@@ -150,11 +161,16 @@ namespace spades {
 			if (bufferUploads.empty() && imageUploads.empty())
 				return;
 
+			// The command buffer names what it copies to until the frame is done
+			// with, whoever else still holds it
+			InFlight& frame = inFlight[frameSlot];
+
 			if (!bufferUploads.empty()) {
-				for (const BufferUpload& upload : bufferUploads) {
+				for (BufferUpload& upload : bufferUploads) {
 					const VkBufferCopy copy{upload.source.offset, upload.targetOffset, upload.size};
 					vkCmdCopyBuffer(commandBuffer, upload.source.buffer, upload.target->GetBuffer(),
 					                1, &copy);
+					frame.buffers.push_back(std::move(upload.target));
 				}
 
 				// Read from as vertices, indices or uniforms by what follows
@@ -183,6 +199,7 @@ namespace spades {
 				VulkanImage& image = *upload.target;
 				if (writing != &image) {
 					finish();
+					frame.images.push_back(upload.target);
 					// Whatever it held goes on being read outside of the region
 					// written, unless it held nothing yet
 					const bool fresh = image.GetCurrentLayout() == VK_IMAGE_LAYOUT_UNDEFINED;
@@ -209,9 +226,8 @@ namespace spades {
 			imageUploads.clear();
 
 			// The frame reads its staging memory until it is done with
-			std::vector<Block>& blocks = inFlight[frameSlot];
 			for (Block& block : filling)
-				blocks.push_back(std::move(block));
+				frame.blocks.push_back(std::move(block));
 			filling.clear();
 		}
 
