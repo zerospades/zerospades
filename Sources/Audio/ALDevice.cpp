@@ -303,6 +303,14 @@ namespace spades {
 					origin = MakeVector3(0, 0, 0);
 				}
 
+				// Moves a source placed by Set3D.
+				void SetOrigin(const Vector3& v) {
+					ALfloat pos[] = {v.x, v.y, v.z};
+					al::qalSourcefv(handle, AL_POSITION, pos);
+					ALCheckErrorPrecise();
+					origin = v;
+				}
+
 				// after calling Set2D/Set3D, must be called
 				void ApplyFilter(bool obstructed) {
 					SPADES_MARK_FUNCTION();
@@ -387,6 +395,9 @@ namespace spades {
 				srcs[source]->gain = gain;
 				srcs[source]->ApplyGain();
 				ALCheckErrorPrecise();
+			}
+			void SetSourceOrigin(int source, const Vector3& origin) override {
+				srcs[source]->SetOrigin(origin);
 			}
 			void SetSourceObstructed(int source, bool obstructed) override {
 				srcs[source]->ApplyFilter(obstructed);

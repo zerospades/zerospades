@@ -81,6 +81,8 @@ namespace spades {
 									 float gain, bool obstructed) = 0;
 			virtual void StopSource(int source) = 0;
 			virtual void SetSourceGain(int source, float gain) = 0;
+			/** Of a world source. */
+			virtual void SetSourceOrigin(int source, const Vector3& origin) = 0;
 			virtual void SetSourceObstructed(int source, bool obstructed) = 0;
 
 			/** Whether obstruction is rendered at all; `IsBlocked` is not called otherwise. */

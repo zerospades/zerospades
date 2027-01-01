@@ -183,7 +183,8 @@ namespace spades {
 		}
 
 		// Folds world voice `v` into the same sound started by the same event
-		// nearby, if any: uncorrelated levels add as powers.
+		// nearby, if any: uncorrelated levels add as powers, and the one voice is
+		// heard from between the two, nearer the louder.
 		bool VoiceManager::Merge(const Voice& v, Clock::time_point now) {
 			if (v.kind != VoiceKind::World)
 				return false;
@@ -197,9 +198,15 @@ namespace spades {
 					o.param.pitch != v.param.pitch ||
 					(o.origin - v.origin).GetLength() > kMergeDistance)
 					continue;
-				o.param.volume = std::hypot(o.param.volume, v.param.volume);
-				if (o.source >= 0)
+				float power = o.param.volume * o.param.volume;
+				float added = v.param.volume * v.param.volume;
+				if (power + added > 0.0F)
+					o.origin += (v.origin - o.origin) * (added / (power + added));
+				o.param.volume = std::sqrt(power + added);
+				if (o.source >= 0) {
+					output.SetSourceOrigin(o.source, o.origin);
 					SetGainScale(o, o.gainScale);
+				}
 				return true;
 			}
 			return false;
