@@ -23,13 +23,10 @@ indirect drawing, instancing and GPU culling for the map; async uploads on a
 transfer queue; resolving the mirror's multisampled depth at `r_water` 3 through
 `VK_KHR_depth_stencil_resolve` instead of storing it whole for a resolve pass.
 
-Framebuffers and descriptor sets are made anew every frame by each post-process
-filter and by the 2D layer's `Flush` (vertex and index buffers too): cache them
-per (render pass, image view) and keep grow-only buffers. Static geometry (chunks,
-models, water) sits in host-visible memory: stage it to device-local memory.
-`VulkanImageWrapper::Update` and the one-time uploads stall the queue
-(`vkQueueWaitIdle`), once per dirty minimap chunk. No temporary image is reused
-within a frame, so depth of field and bloom hold many full-size targets.
+No temporary image is reused within a frame, so depth of field and bloom hold
+many full-size targets. The lighting subsystems (map lighting, occupancy, ambient
+shadow, radiosity, the shadow maps, SSAO) still set their images up in command
+buffers of their own, submitted and waited for: at setup, not while drawing.
 
 ## Notes
 

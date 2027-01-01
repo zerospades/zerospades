@@ -22,7 +22,7 @@
 #include "VulkanRenderer.h"
 #include "VulkanImage.h"
 #include "VulkanImageWrapper.h"
-#include "VulkanBuffer.h"
+#include "VulkanUploader.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Core/Bitmap.h>
 #include <Core/Debug.h>
@@ -31,8 +31,9 @@
 namespace spades {
 	namespace draw {
 
-		VulkanImageManager::VulkanImageManager(Handle<gui::SDLVulkanDevice> dev)
-		    : device(dev), whiteImage(nullptr) {
+		VulkanImageManager::VulkanImageManager(Handle<gui::SDLVulkanDevice> dev,
+		                                       Handle<VulkanUploader> up)
+		    : device(std::move(dev)), uploader(std::move(up)), whiteImage(nullptr) {
 			SPADES_MARK_FUNCTION();
 		}
 
@@ -92,104 +93,8 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 
 			try {
-				uint32_t width = static_cast<uint32_t>(bmp.GetWidth());
-				uint32_t height = static_cast<uint32_t>(bmp.GetHeight());
-
-				// Create Vulkan image
-				Handle<VulkanImage> vkImage(new VulkanImage(
-					device, width, height, VK_FORMAT_R8G8B8A8_UNORM,
-					VK_IMAGE_TILING_OPTIMAL,
-					VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), false);
-
-				// Upload the bitmap as is: its first row is the picture's top, and the
-				// image's first row is where `v = 0` samples, as in GL.
-				VkDeviceSize imageSize = width * height * 4;
-
-				Handle<VulkanBuffer> stagingBuffer(new VulkanBuffer(
-					device, imageSize,
-					VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), false);
-
-				stagingBuffer->UpdateData(bmp.GetPixels(), imageSize);
-
-				// Create temporary command buffer for upload
-				VkCommandBufferAllocateInfo allocInfo{};
-				allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-				allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-				allocInfo.commandPool = device->GetCommandPool();
-				allocInfo.commandBufferCount = 1;
-
-				VkCommandBuffer commandBuffer;
-				if (vkAllocateCommandBuffers(device->GetDevice(), &allocInfo, &commandBuffer) != VK_SUCCESS) {
-					SPRaise("Failed to allocate command buffer for image upload");
-				}
-
-				VkCommandBufferBeginInfo beginInfo{};
-				beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-				beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-				if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-					SPRaise("Failed to begin command buffer for image upload");
-				}
-
-				// Transition image to transfer dst
-				vkImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-					0, VK_ACCESS_TRANSFER_WRITE_BIT,
-					VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-				// Copy buffer to image
-				vkImage->CopyFromBuffer(commandBuffer, stagingBuffer->GetBuffer());
-
-				// Transition image to shader read
-				vkImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-					VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-
-				vkEndCommandBuffer(commandBuffer);
-
-				// Submit and wait on an explicit fence. A bare vkQueueWaitIdle with
-				// unchecked results can silently leave the texture un-uploaded (blank)
-				// on some drivers (observed on AMD/amdvlk), which is invisible for
-				// additively-blended images like weapon reflex reticles. Check every
-				// result and fail loudly with the image name so a bad upload is never
-				// cached as a valid-but-blank texture.
-				VkSubmitInfo submitInfo{};
-				submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-				submitInfo.commandBufferCount = 1;
-				submitInfo.pCommandBuffers = &commandBuffer;
-
-				VkFenceCreateInfo fenceInfo{};
-				fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-				VkFence uploadFence = VK_NULL_HANDLE;
-				vkCreateFence(device->GetDevice(), &fenceInfo, nullptr, &uploadFence);
-
-				VkResult submitRes =
-				    vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, uploadFence);
-				VkResult waitRes = VK_SUCCESS;
-				if (submitRes == VK_SUCCESS) {
-					waitRes = (uploadFence != VK_NULL_HANDLE)
-					              ? vkWaitForFences(device->GetDevice(), 1, &uploadFence,
-					                                VK_TRUE, UINT64_MAX)
-					              : vkQueueWaitIdle(device->GetGraphicsQueue());
-				}
-				if (uploadFence != VK_NULL_HANDLE)
-					vkDestroyFence(device->GetDevice(), uploadFence, nullptr);
-				vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &commandBuffer);
-
-				if (submitRes != VK_SUCCESS)
-					SPRaise("Failed to submit upload for image '%s' (error %d)", name.c_str(), submitRes);
-				if (waitRes != VK_SUCCESS)
-					SPRaise("Upload did not complete for image '%s' (error %d)", name.c_str(), waitRes);
-
-				// Create sampler for the image
-				vkImage->CreateSampler();
-
-				SPLog("VulkanImageManager: uploaded '%s' (%ux%u)", name.c_str(), width, height);
-
-				// Wrap in IImage interface
-				return Handle<client::IImage>(
-					new VulkanImageWrapper(vkImage, static_cast<float>(width), static_cast<float>(height)),
-					false).Cast<client::IImage>();
+				return VulkanImageWrapper::Create(device, uploader, bmp, VK_FILTER_LINEAR)
+				  .Cast<client::IImage>();
 			} catch (const std::exception& ex) {
 				SPLog("Failed to create Vulkan image '%s': %s", name.c_str(), ex.what());
 				return Handle<client::IImage>();

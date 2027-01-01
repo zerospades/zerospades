@@ -114,19 +114,5 @@ namespace spades {
 			Unmap();
 		}
 
-		void VulkanBuffer::CopyFrom(VulkanBuffer& srcBuffer, VkCommandBuffer commandBuffer,
-		                            VkDeviceSize srcOffset, VkDeviceSize dstOffset, VkDeviceSize copySize) {
-			if (copySize == VK_WHOLE_SIZE) {
-				copySize = srcBuffer.GetSize();
-			}
-
-			VkBufferCopy copyRegion{};
-			copyRegion.srcOffset = srcOffset;
-			copyRegion.dstOffset = dstOffset;
-			copyRegion.size = copySize;
-
-			vkCmdCopyBuffer(commandBuffer, srcBuffer.GetBuffer(), buffer, 1, &copyRegion);
-		}
-
 	} // namespace draw
 } // namespace spades

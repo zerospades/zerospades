@@ -35,9 +35,11 @@ namespace spades {
 	namespace draw {
 		class VulkanRenderer;
 		class VulkanImageWrapper;
+		class VulkanUploader;
 
 		class VulkanImageManager {
 			Handle<gui::SDLVulkanDevice> device;
+			Handle<VulkanUploader> uploader;
 			std::map<std::string, Handle<client::IImage>> images;
 			Handle<client::IImage> whiteImage;
 
@@ -45,7 +47,7 @@ namespace spades {
 			Handle<client::IImage> CreateImage(Bitmap&, const std::string& name);
 
 		public:
-			explicit VulkanImageManager(Handle<gui::SDLVulkanDevice> dev);
+			VulkanImageManager(Handle<gui::SDLVulkanDevice> dev, Handle<VulkanUploader> uploader);
 			~VulkanImageManager();
 
 			Handle<client::IImage> RegisterImage(const std::string& name);

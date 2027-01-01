@@ -64,6 +64,7 @@ namespace spades {
 		class VulkanPipelineCache;
 		class VulkanImage;
 		class VulkanTemporaryImagePool;
+		class VulkanUploader;
 		class VulkanBuffer;
 		class VulkanAutoExposureFilter;
 		class VulkanBloomFilter;
@@ -183,6 +184,8 @@ namespace spades {
 			std::unique_ptr<VulkanImageManager> imageManager;
 			Handle<VulkanPipelineCache> pipelineCache;
 			Handle<VulkanTemporaryImagePool> temporaryImagePool;
+			/** Carries what the CPU makes into buffers and images of the GPU's */
+			Handle<VulkanUploader> uploader;
 		std::unique_ptr<VulkanAutoExposureFilter> autoExposureFilter;
 		std::unique_ptr<VulkanBloomFilter> bloomFilter;
 		std::unique_ptr<VulkanFogFilter> fogFilter;
@@ -550,6 +553,7 @@ namespace spades {
 			void QueueForDeletion(Handle<RefCountedObject> object);
 
 			// Temporary image pool for render target reuse
+			VulkanUploader& GetUploader() { return *uploader; }
 			VulkanTemporaryImagePool* GetTemporaryImagePool() { return temporaryImagePool.GetPointerOrNull(); }
 		};
 

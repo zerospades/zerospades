@@ -20,7 +20,7 @@
 
 #include "VulkanImageWrapper.h"
 #include "VulkanImage.h"
-#include "VulkanBuffer.h"
+#include "VulkanUploader.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Core/Bitmap.h>
 #include <Core/Debug.h>
@@ -28,8 +28,11 @@
 namespace spades {
 	namespace draw {
 
-		VulkanImageWrapper::VulkanImageWrapper(Handle<VulkanImage> img, float w, float h)
-		    : image(std::move(img)), width(w), height(h) {
+		VulkanImageWrapper::VulkanImageWrapper(Handle<VulkanImage> img, Handle<VulkanUploader> up)
+		    : image(std::move(img)),
+		      uploader(std::move(up)),
+		      width(static_cast<float>(image->GetWidth())),
+		      height(static_cast<float>(image->GetHeight())) {
 			SPADES_MARK_FUNCTION();
 		}
 
@@ -37,87 +40,33 @@ namespace spades {
 			SPADES_MARK_FUNCTION();
 		}
 
+		Handle<VulkanImageWrapper> VulkanImageWrapper::Create(Handle<gui::SDLVulkanDevice> device,
+		                                                      Handle<VulkanUploader> uploader,
+		                                                      Bitmap& bitmap, VkFilter filter) {
+			SPADES_MARK_FUNCTION();
+
+			const uint32_t width = static_cast<uint32_t>(bitmap.GetWidth());
+			const uint32_t height = static_cast<uint32_t>(bitmap.GetHeight());
+
+			// The bitmap's bytes are red, green, blue and alpha in that order
+			Handle<VulkanImage> image = Handle<VulkanImage>::New(
+			  device, width, height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL,
+			  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+			  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+			image->CreateSampler(filter, filter, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+			uploader->Upload(*image, bitmap.GetPixels(), (VkDeviceSize)width * height * 4);
+
+			return Handle<VulkanImageWrapper>::New(image, uploader);
+		}
+
 		void VulkanImageWrapper::Update(Bitmap& bmp, int x, int y) {
 			SPADES_MARK_FUNCTION();
 
-			if (!image) {
-				SPLog("VulkanImageWrapper::Update: No image to update");
-				return;
-			}
-
-			auto device = image->GetDevice();
-			VkDevice vkDevice = device->GetDevice();
-
-			uint32_t updateWidth = bmp.GetWidth();
-			uint32_t updateHeight = bmp.GetHeight();
-			VkDeviceSize imageSize = updateWidth * updateHeight * 4;
-
-			// Create staging buffer
-			Handle<VulkanBuffer> stagingBuffer(new VulkanBuffer(
-				device, imageSize,
-				VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), false);
-
 			// Rows in the bitmap's order, as the whole image was uploaded
-			stagingBuffer->UpdateData(bmp.GetPixels(), imageSize);
-
-			// Create temporary command buffer
-			VkCommandBufferAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-			allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-			allocInfo.commandPool = device->GetCommandPool();
-			allocInfo.commandBufferCount = 1;
-
-			VkCommandBuffer commandBuffer;
-			if (vkAllocateCommandBuffers(vkDevice, &allocInfo, &commandBuffer) != VK_SUCCESS) {
-				SPRaise("Failed to allocate command buffer for image mipmaps");
-			}
-
-			VkCommandBufferBeginInfo beginInfo{};
-			beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-			beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-			if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-				SPRaise("Failed to begin command buffer for image mipmaps");
-			}
-
-			// Transition to transfer dst layout
-			image->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-				VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-				VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-			// Copy buffer to image region
-			VkBufferImageCopy region{};
-			region.bufferOffset = 0;
-			region.bufferRowLength = 0;
-			region.bufferImageHeight = 0;
-			region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			region.imageSubresource.mipLevel = 0;
-			region.imageSubresource.baseArrayLayer = 0;
-			region.imageSubresource.layerCount = 1;
-			region.imageOffset = {x, y, 0};
-			region.imageExtent = {updateWidth, updateHeight, 1};
-
-			vkCmdCopyBufferToImage(commandBuffer, stagingBuffer->GetBuffer(),
-				image->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-			// Transition back to shader read layout
-			image->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-				VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-
-			vkEndCommandBuffer(commandBuffer);
-
-			// Submit and wait
-			VkSubmitInfo submitInfo{};
-			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-			submitInfo.commandBufferCount = 1;
-			submitInfo.pCommandBuffers = &commandBuffer;
-
-			if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE) != VK_SUCCESS)
-				SPRaise("Failed to submit a one-time command buffer");
-			vkQueueWaitIdle(device->GetGraphicsQueue());
-
-			vkFreeCommandBuffers(vkDevice, device->GetCommandPool(), 1, &commandBuffer);
+			const uint32_t updateWidth = static_cast<uint32_t>(bmp.GetWidth());
+			const uint32_t updateHeight = static_cast<uint32_t>(bmp.GetHeight());
+			uploader->Upload(*image, VkRect2D{{x, y}, {updateWidth, updateHeight}}, bmp.GetPixels(),
+			                 (VkDeviceSize)updateWidth * updateHeight * 4);
 		}
 
 	} // namespace draw

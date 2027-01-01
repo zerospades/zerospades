@@ -93,6 +93,8 @@ namespace spades {
 			uint32_t GetWidth() const { return width; }
 			uint32_t GetHeight() const { return height; }
 			VkFormat GetFormat() const { return format; }
+			/** The layout the commands recorded so far leave the image in */
+			VkImageLayout GetCurrentLayout() const { return currentLayout; }
 			VkSampleCountFlagBits GetSampleCount() const { return samples; }
 			Handle<gui::SDLVulkanDevice> GetDevice() const { return device; }
 
@@ -106,10 +108,6 @@ namespace spades {
 
 			// Copy data from buffer to specific array layer
 			void CopyFromBufferToLayer(VkCommandBuffer commandBuffer, VkBuffer buffer, uint32_t layer);
-
-			// Copy region from buffer to image
-			void CopyRegionFromBuffer(VkCommandBuffer commandBuffer, VkBuffer buffer,
-			                          uint32_t x, uint32_t y, uint32_t regionWidth, uint32_t regionHeight);
 
 			// Generate mipmaps
 			void GenerateMipmaps(VkCommandBuffer commandBuffer);

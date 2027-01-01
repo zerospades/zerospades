@@ -4,6 +4,7 @@
 #include "VulkanRenderer.h"
 #include "VulkanFramebufferManager.h"
 #include "VulkanBuffer.h"
+#include "VulkanUploader.h"
 #include "VulkanImage.h"
 #include "VulkanGraphicsPipeline.h"
 #include "VulkanPushConstants.h"
@@ -403,63 +404,12 @@ namespace spades {
 				occlusionQueryIssued.assign(slots, false);
 			}
 
-			if (!map)
-				return;
+			// The mesh is the same whatever the map, and is uploaded ahead of the
+			// frame that first draws the water
+			BuildMesh();
 
-			CreateMapResources();
-
-			// Build mesh
-			{
-				std::vector<float> vertices;
-				std::vector<uint32_t> indices;
-
-				int meshSize = 16;
-				if (waterQuality >= 2)
-					meshSize = 128;
-				float meshSizeInv = 1.0F / (float)meshSize;
-				for (int y = -meshSize; y <= meshSize; y++) {
-					for (int x = -meshSize; x <= meshSize; x++) {
-						float vx = (float)(x)*meshSizeInv;
-						float vy = (float)(y)*meshSizeInv;
-						vx *= vx * vx;
-						vy *= vy * vy;
-						vertices.push_back(vx);
-						vertices.push_back(vy);
-					}
-				}
-#define VID(x, y) (((x) + meshSize) + ((y) + meshSize) * (meshSize * 2 + 1))
-				for (int x = -meshSize; x < meshSize; x++) {
-					for (int y = -meshSize; y < meshSize; y++) {
-						indices.push_back(VID(x, y));
-						indices.push_back(VID(x + 1, y));
-						indices.push_back(VID(x, y + 1));
-
-						indices.push_back(VID(x + 1, y));
-						indices.push_back(VID(x + 1, y + 1));
-						indices.push_back(VID(x, y + 1));
-					}
-				}
-
-				if (!vertices.empty()) {
-					size_t vbSize = vertices.size() * sizeof(float);
-					vertexBuffer = Handle<VulkanBuffer>::New(device, vbSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-						VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-					void* vdata = vertexBuffer->Map();
-					memcpy(vdata, vertices.data(), vbSize);
-					vertexBuffer->Unmap();
-				}
-
-				if (!indices.empty()) {
-					size_t ibSize = indices.size() * sizeof(uint32_t);
-					indexBuffer = Handle<VulkanBuffer>::New(device, ibSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-						VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-					void* idata = indexBuffer->Map();
-					memcpy(idata, indices.data(), ibSize);
-					indexBuffer->Unmap();
-
-					numIndices = static_cast<unsigned int>(indices.size());
-				}
-			}
+			if (map)
+				CreateMapResources();
 		}
 
 		VulkanWaterRenderer::~VulkanWaterRenderer() {
@@ -671,26 +621,16 @@ namespace spades {
 		}
 	}
 
-		void VulkanWaterRenderer::Realize() {
+		void VulkanWaterRenderer::BuildMesh() {
 			SPADES_MARK_FUNCTION();
-		SPLog("VulkanWaterRenderer::Realize: creating pipeline");
 
-		// Create water resources if not already created (in case constructor returned early due to null map)
-		if (!textureImage && gameMap) {
-			SPLog("Creating water resources (textures, wave images)");
-			CreateMapResources();
-		}
-
-		// Build mesh if not already built (in case constructor returned early due to null map)
-		if (numIndices == 0) {
-			SPLog("Building water mesh");
+			// A grid over the view, finer towards its centre, which the vertex
+			// shader lays on the water around the eye
 			std::vector<float> vertices;
 			std::vector<uint32_t> indices;
 
-			int meshSize = 16;
-			if (waterQuality >= 2)
-				meshSize = 128;
-			float meshSizeInv = 1.0F / (float)meshSize;
+			const int meshSize = waterQuality >= 2 ? 128 : 16;
+			const float meshSizeInv = 1.0F / (float)meshSize;
 			for (int y = -meshSize; y <= meshSize; y++) {
 				for (int x = -meshSize; x <= meshSize; x++) {
 					float vx = (float)(x)*meshSizeInv;
@@ -701,39 +641,37 @@ namespace spades {
 					vertices.push_back(vy);
 				}
 			}
-#define VID(x, y) (((x) + meshSize) + ((y) + meshSize) * (meshSize * 2 + 1))
+			const auto vertexAt = [meshSize](int x, int y) {
+				return static_cast<uint32_t>((x + meshSize) + (y + meshSize) * (meshSize * 2 + 1));
+			};
 			for (int x = -meshSize; x < meshSize; x++) {
 				for (int y = -meshSize; y < meshSize; y++) {
-					indices.push_back(VID(x, y));
-					indices.push_back(VID(x + 1, y));
-					indices.push_back(VID(x, y + 1));
+					indices.push_back(vertexAt(x, y));
+					indices.push_back(vertexAt(x + 1, y));
+					indices.push_back(vertexAt(x, y + 1));
 
-					indices.push_back(VID(x + 1, y));
-					indices.push_back(VID(x + 1, y + 1));
-					indices.push_back(VID(x, y + 1));
+					indices.push_back(vertexAt(x + 1, y));
+					indices.push_back(vertexAt(x + 1, y + 1));
+					indices.push_back(vertexAt(x, y + 1));
 				}
 			}
 
-			if (!vertices.empty()) {
-				size_t vbSize = vertices.size() * sizeof(float);
-				vertexBuffer = Handle<VulkanBuffer>::New(device, vbSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-				void* vdata = vertexBuffer->Map();
-				memcpy(vdata, vertices.data(), vbSize);
-				vertexBuffer->Unmap();
-			}
+			VulkanUploader& uploader = renderer.GetUploader();
+			vertexBuffer = uploader.CreateBuffer(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices.data(),
+			                                     vertices.size() * sizeof(float));
+			indexBuffer = uploader.CreateBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indices.data(),
+			                                    indices.size() * sizeof(uint32_t));
+			numIndices = static_cast<unsigned int>(indices.size());
+		}
 
-			if (!indices.empty()) {
-				size_t ibSize = indices.size() * sizeof(uint32_t);
-				indexBuffer = Handle<VulkanBuffer>::New(device, ibSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-				void* idata = indexBuffer->Map();
-				memcpy(idata, indices.data(), ibSize);
-				indexBuffer->Unmap();
+		void VulkanWaterRenderer::Realize() {
+			SPADES_MARK_FUNCTION();
+		SPLog("VulkanWaterRenderer::Realize: creating pipeline");
 
-				numIndices = static_cast<unsigned int>(indices.size());
-				SPLog("Water mesh built: %d indices", numIndices);
-			}
+		// The map's resources, if the renderer was made without a map
+		if (!textureImage && gameMap) {
+			SPLog("Creating water resources (textures, wave images)");
+			CreateMapResources();
 		}
 
 		CreateLayouts();
@@ -1053,8 +991,7 @@ namespace spades {
 				}
 			}
 
-			// Keep staging buffers alive until submission completes
-			std::vector<Handle<VulkanBuffer>> stagingBuffers;
+			VulkanUploader& uploader = renderer.GetUploader();
 
 			if (fullUpdate) {
 				uint32_t* pixels = bitmap.data();
@@ -1080,35 +1017,13 @@ namespace spades {
 					*(pixels++) = lin;
 				}
 
-				if (modified) {
-					// Upload full bitmap via staging buffer
-					size_t bmpSize = w * h * sizeof(uint32_t);
-					Handle<VulkanBuffer> staging = Handle<VulkanBuffer>::New(
-						device, bmpSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-						VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-					void* data = staging->Map();
-					memcpy(data, bitmap.data(), bmpSize);
-					staging->Unmap();
-					renderer.QueueBufferForDeletion(staging); // Queue for deferred deletion
-
-					textureImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-						VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-						VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-					textureImage->CopyFromBuffer(commandBuffer, staging->GetBuffer());
-
-					textureImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-						VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-						VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-
-				}
+				if (modified)
+					uploader.Upload(*textureImage, bitmap.data(), (VkDeviceSize)w * h * sizeof(uint32_t));
 
 				for (size_t i = 0; i < updateBitmap.size(); i++)
 					updateBitmap[i] = 0;
 			} else {
-				// Partial update - upload only changed regions
-				bool hasPartialUpdates = false;
-
+				// Only the strips of 32 pixels that changed
 				for (size_t i = 0; i < updateBitmap.size(); i++) {
 					if (updateBitmap[i] == 0) continue;
 
@@ -1126,38 +1041,14 @@ namespace spades {
 						pixels[j] = lin;
 					}
 
-					if (modified) {
-						Handle<VulkanBuffer> staging = Handle<VulkanBuffer>::New(
-							device, 32 * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-							VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-						void* data = staging->Map();
-						memcpy(data, pixels, 32 * sizeof(uint32_t));
-						staging->Unmap();
-						renderer.QueueBufferForDeletion(staging); // Queue for deferred deletion
-
-						if (!hasPartialUpdates) {
-							textureImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-								VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-								VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-						}
-
-						textureImage->CopyRegionFromBuffer(commandBuffer, staging->GetBuffer(),
-							static_cast<uint32_t>(x), static_cast<uint32_t>(y), 32, 1);
-						hasPartialUpdates = true;
-					}
+					if (modified)
+						uploader.Upload(*textureImage, VkRect2D{{x, y}, {32, 1}}, pixels,
+						                32 * sizeof(uint32_t));
 
 					updateBitmap[i] = 0;
 				}
-
-				if (hasPartialUpdates) {
-					textureImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-						VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-						VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-				}
 			}
 		}
-
-
 
 	void VulkanWaterRenderer::CreateUniformBuffers() {
 		// Create uniform buffers for each frame in flight

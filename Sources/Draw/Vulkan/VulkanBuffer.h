@@ -57,9 +57,6 @@ namespace spades {
 			// Copy data to buffer (for host-visible buffers)
 			void UpdateData(const void* data, VkDeviceSize dataSize, VkDeviceSize offset = 0);
 
-			// Copy from another buffer using command buffer
-			void CopyFrom(VulkanBuffer& srcBuffer, VkCommandBuffer commandBuffer, VkDeviceSize srcOffset = 0,
-			              VkDeviceSize dstOffset = 0, VkDeviceSize copySize = VK_WHOLE_SIZE);
 		};
 
 	} // namespace draw

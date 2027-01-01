@@ -125,6 +125,8 @@ namespace spades {
 			 * wave tanks, images and staging */
 			void CreateMapResources();
 			void CreateUniformBuffers();
+			/** Makes the grid the water is drawn with */
+			void BuildMesh();
 			void UpdateUniformBuffers(uint32_t frameIndex);
 			void CreateLayouts();
 			void CleanupDescriptorResources();

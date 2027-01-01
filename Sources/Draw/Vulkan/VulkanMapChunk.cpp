@@ -28,6 +28,7 @@
 #include "VulkanMapRenderer.h"
 #include "VulkanRenderer.h"
 #include "VulkanBuffer.h"
+#include "VulkanUploader.h"
 #include <Gui/SDLVulkanDevice.h>
 #include <Client/GameMap.h>
 #include <Core/Debug.h>
@@ -285,9 +286,10 @@ namespace spades {
 				}
 			}
 
-			// Upload into buffers of their own. The previous ones may still be
-			// drawn from by a frame in flight, so they are never written again:
-			// they are retired, and freed once no frame can use them.
+			// Into buffers of their own, in the GPU's memory. The previous ones may
+			// still be drawn from by a frame in flight: they are retired, and freed
+			// once no frame can use them.
+			VulkanUploader& uploader = renderer.GetRenderer().GetUploader();
 			auto upload = [&](Handle<VulkanBuffer>& buffer, const void* data, std::size_t size,
 			                  VkBufferUsageFlags usage) {
 				if (buffer)
@@ -295,11 +297,7 @@ namespace spades {
 				buffer.Set(nullptr, false);
 				if (size == 0)
 					return;
-				buffer = Handle<VulkanBuffer>::New(
-				  device, size, usage,
-				  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-				std::memcpy(buffer->Map(), data, size);
-				buffer->Unmap();
+				buffer = uploader.CreateBuffer(usage, data, size);
 			};
 			upload(vertexBuffer, vertices.data(), vertices.size() * sizeof(Vertex),
 			       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);

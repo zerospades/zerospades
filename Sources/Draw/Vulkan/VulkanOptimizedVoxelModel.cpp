@@ -29,6 +29,7 @@
 #include "VulkanSceneStencil.h"
 #include "VulkanShadowMapRenderer.h"
 #include "VulkanBuffer.h"
+#include "VulkanUploader.h"
 #include "VulkanImage.h"
 #include "VulkanImageWrapper.h"
 #include "VulkanSceneLights.h"
@@ -162,29 +163,13 @@ namespace spades {
 
 			BuildVertices(m);
 
-			// Create vertex buffer
-			if (!vertices.empty()) {
-				size_t vertexBufferSize = vertices.size() * sizeof(Vertex);
-				vertexBuffer = Handle<VulkanBuffer>::New(
-				    device, vertexBufferSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-				    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-
-				void* data = vertexBuffer->Map();
-				memcpy(data, vertices.data(), vertexBufferSize);
-				vertexBuffer->Unmap();
-			}
-
-			// Create index buffer
-			if (!indices.empty()) {
-				size_t indexBufferSize = indices.size() * sizeof(uint32_t);
-				indexBuffer = Handle<VulkanBuffer>::New(
-				    device, indexBufferSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-				    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-
-				void* data = indexBuffer->Map();
-				memcpy(data, indices.data(), indexBufferSize);
-				indexBuffer->Unmap();
-			}
+			VulkanUploader& uploader = renderer.GetUploader();
+			if (!vertices.empty())
+				vertexBuffer = uploader.CreateBuffer(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices.data(),
+				                                     vertices.size() * sizeof(Vertex));
+			if (!indices.empty())
+				indexBuffer = uploader.CreateBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indices.data(),
+				                                    indices.size() * sizeof(uint32_t));
 
 			origin = m->GetOrigin();
 			origin -= 0.5F; // (0,0,0) is center of voxel (0,0,0)

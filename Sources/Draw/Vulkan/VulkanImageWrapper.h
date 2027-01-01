@@ -20,15 +20,20 @@
 
 #pragma once
 
+#include <vulkan/vulkan.h>
+
 #include <Client/IImage.h>
 #include <Core/Math.h>
+#include <Gui/SDLVulkanDevice.h>
 
 namespace spades {
 	namespace draw {
 		class VulkanImage;
+		class VulkanUploader;
 
 		class VulkanImageWrapper : public client::IImage {
 			Handle<VulkanImage> image;
+			Handle<VulkanUploader> uploader;
 			float width;
 			float height;
 
@@ -36,7 +41,15 @@ namespace spades {
 			~VulkanImageWrapper();
 
 		public:
-			VulkanImageWrapper(Handle<VulkanImage> img, float w, float h);
+			VulkanImageWrapper(Handle<VulkanImage> img, Handle<VulkanUploader> uploader);
+
+			/**
+			 * An image of `bitmap`, sampled with `filter` and clamped to its edges.
+			 * Its first row is the picture's top, where `v = 0` samples, as in GL.
+			 */
+			static Handle<VulkanImageWrapper> Create(Handle<gui::SDLVulkanDevice> device,
+			                                         Handle<VulkanUploader> uploader,
+			                                         Bitmap& bitmap, VkFilter filter);
 
 			void Update(Bitmap& bmp, int x, int y) override;
 

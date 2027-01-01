@@ -54,6 +54,7 @@
 #include "VulkanShaderModule.h"
 #include "VulkanPipelineCache.h"
 #include "VulkanTemporaryImagePool.h"
+#include "VulkanUploader.h"
 #include "VulkanAutoExposureFilter.h"
 #include "VulkanBloomFilter.h"
 #include "VulkanFogFilter.h"
@@ -162,6 +163,7 @@ namespace spades {
 			pipelineCache = Handle<VulkanPipelineCache>::New(device);
 			modelManager = Handle<VulkanModelManager>::New(*this);
 			temporaryImagePool = Handle<VulkanTemporaryImagePool>::New(device);
+			uploader = Handle<VulkanUploader>::New(device, device->GetMaxFramesInFlight());
 			InitializeVulkanResources();  // Create semaphores for synchronization
 
 			// Create framebuffer manager for offscreen rendering
@@ -180,7 +182,7 @@ namespace spades {
 				spriteRenderer = stmp::make_unique<VulkanSpriteRenderer>(*this);
 				longSpriteRenderer = stmp::make_unique<VulkanLongSpriteRenderer>(*this);
 				imageRenderer = stmp::make_unique<VulkanImageRenderer>(*this);
-			imageManager = stmp::make_unique<VulkanImageManager>(device);
+			imageManager = stmp::make_unique<VulkanImageManager>(device, uploader);
 			waterRenderer = stmp::make_unique<VulkanWaterRenderer>(*this, map);
 
 			// The 1x1 white image for solid color rendering, the one `*white` names
@@ -301,6 +303,11 @@ namespace spades {
 				temporaryImagePool->Clear();
 			}
 			temporaryImagePool = nullptr;
+
+			// Images that scripts hold may outlive the renderer
+			if (uploader)
+				uploader->Close();
+			uploader = nullptr;
 
 			CleanupVulkanResources();
 
@@ -783,79 +790,8 @@ namespace spades {
 	Handle<client::IImage> VulkanRenderer::CreateImage(Bitmap& bitmap, VkFilter filter) {
 		SPADES_MARK_FUNCTION();
 		try {
-			uint32_t width = static_cast<uint32_t>(bitmap.GetWidth());
-			uint32_t height = static_cast<uint32_t>(bitmap.GetHeight());
-
-				// Create Vulkan image
-				// Use RGBA format to match SDL's ABGR8888 bitmap format (which is RGBA in memory on little-endian)
-				Handle<VulkanImage> vkImage(new VulkanImage(
-					device, width, height, VK_FORMAT_R8G8B8A8_UNORM,
-					VK_IMAGE_TILING_OPTIMAL,
-					VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-					VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT), false);
-
-				// Upload the bitmap as is: its first row is the picture's top, and the
-				// image's first row is where `v = 0` samples, as in GL.
-				VkDeviceSize imageSize = width * height * 4;
-
-				Handle<VulkanBuffer> stagingBuffer(new VulkanBuffer(
-					device, imageSize,
-					VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-					VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT), false);
-
-				stagingBuffer->UpdateData(bitmap.GetPixels(), imageSize);
-
-				// Create temporary command buffer for upload
-				VkCommandBufferAllocateInfo allocInfo{};
-				allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-				allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-				allocInfo.commandPool = device->GetCommandPool();
-				allocInfo.commandBufferCount = 1;
-
-				VkCommandBuffer commandBuffer;
-				if (vkAllocateCommandBuffers(device->GetDevice(), &allocInfo, &commandBuffer) != VK_SUCCESS) {
-					SPRaise("Failed to allocate command buffer for screenshot");
-				}
-
-				VkCommandBufferBeginInfo beginInfo{};
-				beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-				beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-				if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-					SPRaise("Failed to begin command buffer for screenshot");
-				}
-
-				// Transition image to transfer dst
-				vkImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-					0, VK_ACCESS_TRANSFER_WRITE_BIT,
-					VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-				// Copy buffer to image
-				vkImage->CopyFromBuffer(commandBuffer, stagingBuffer->GetBuffer());
-
-				// Transition image to shader read
-				vkImage->TransitionLayout(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-					VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-					VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-
-				vkEndCommandBuffer(commandBuffer);
-
-				// Submit immediately so any subsequent Update() calls via IImage::Update()
-				// don't race against a deferred blank upload (which would overwrite glyph data)
-				VkSubmitInfo uploadSubmit{};
-				uploadSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-				uploadSubmit.commandBufferCount = 1;
-				uploadSubmit.pCommandBuffers = &commandBuffer;
-				if (vkQueueSubmit(device->GetGraphicsQueue(), 1, &uploadSubmit, VK_NULL_HANDLE) != VK_SUCCESS)
-					SPRaise("Failed to submit a one-time command buffer");
-				vkQueueWaitIdle(device->GetGraphicsQueue());
-				vkFreeCommandBuffers(device->GetDevice(), device->GetCommandPool(), 1, &commandBuffer);
-
-				vkImage->CreateSampler(filter, filter, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-				// Wrap in IImage interface
-				return Handle<client::IImage>(
-					new VulkanImageWrapper(vkImage, static_cast<float>(width), static_cast<float>(height)),
-					false).Cast<client::IImage>();
+				return VulkanImageWrapper::Create(device, uploader, bitmap, filter)
+				  .Cast<client::IImage>();
 			} catch (const std::exception& ex) {
 				SPLog("Failed to create Vulkan image: %s", ex.what());
 				return Handle<client::IImage>();
@@ -2256,6 +2192,7 @@ namespace spades {
 
 			// Process deferred deletions at the start of each frame
 			ProcessDeferredDeletions();
+			uploader->BeginFrame(currentFrameSlot);
 
 			// The depth resolves of the last frame are not this one's
 			if (depthResolveFilter)
@@ -2285,24 +2222,11 @@ namespace spades {
 		// Realize map chunks BEFORE starting render pass (updates buffers outside render pass)
 		if (sceneUsedInThisFrame && mapRenderer) {
 			mapRenderer->Realize();
-
-			// Insert memory barrier to ensure host writes are visible to vertex shader reads
-			// This synchronizes CPU-side buffer updates (from Map/Unmap) with GPU vertex fetching
-			VkMemoryBarrier memoryBarrier{};
-			memoryBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-			memoryBarrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-			memoryBarrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
-
-			vkCmdPipelineBarrier(
-				commandBuffer,
-				VK_PIPELINE_STAGE_HOST_BIT,
-				VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-				0,
-				1, &memoryBarrier,
-				0, nullptr,
-				0, nullptr
-			);
 		}
+
+		// What was made or changed since the last frame, into the GPU's memory
+		// ahead of everything drawn with it
+		uploader->Flush(commandBuffer, currentFrameSlot);
 
 		// Update map shadow heightmap texture (incremental updates from block changes)
 		if (sceneUsedInThisFrame && mapShadowRenderer) {
@@ -3451,21 +3375,10 @@ namespace spades {
 
 			uint16_t indices[] = {0, 1, 2, 2, 1, 3};
 
-			skyVertexBuffer = Handle<VulkanBuffer>::New(
-				device,
-				sizeof(vertices),
-				VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-			);
-			skyVertexBuffer->UpdateData(vertices, sizeof(vertices));
-
-			skyIndexBuffer = Handle<VulkanBuffer>::New(
-				device,
-				sizeof(indices),
-				VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-				VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-			);
-			skyIndexBuffer->UpdateData(indices, sizeof(indices));
+			skyVertexBuffer =
+			  uploader->CreateBuffer(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices, sizeof(vertices));
+			skyIndexBuffer =
+			  uploader->CreateBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indices, sizeof(indices));
 
 			SPLog("Sky pipeline created successfully");
 		}
