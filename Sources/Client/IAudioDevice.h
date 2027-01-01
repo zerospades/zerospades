@@ -68,8 +68,40 @@ namespace spades {
 			/** Fades out and stops every sound still playing with `tag`. */
 			virtual void StopTagged(int tag) { (void)tag; }
 
+			/**
+			 * Marks every sound played from now on as coming from `emitter` (`0`: none),
+			 * so that one source of sounds cannot take every voice. Returns the emitter
+			 * it replaces. Set it through `AudioEmitterScope`.
+			 */
+			virtual int SetPlayEmitter(int emitter) {
+				(void)emitter;
+				return 0;
+			}
+
+			/**
+			 * Says where `emitter` is now. The world sounds it played close to itself
+			 * move along with it. Call it every frame for an emitter that moves.
+			 */
+			virtual void SetEmitterPosition(int emitter, const Vector3& position) {
+				(void)emitter;
+				(void)position;
+			}
+
 			virtual void Respatialize(const Vector3& eye, const Vector3& front,
 			                          const Vector3& up) = 0;
+		};
+
+		/** Sets the play emitter for its lifetime, and restores the outer one after. */
+		class AudioEmitterScope {
+			IAudioDevice& dev;
+			int outer;
+
+		public:
+			AudioEmitterScope(IAudioDevice& dev, int emitter)
+			    : dev(dev), outer(dev.SetPlayEmitter(emitter)) {}
+			~AudioEmitterScope() { dev.SetPlayEmitter(outer); }
+			AudioEmitterScope(const AudioEmitterScope&) = delete;
+			AudioEmitterScope& operator=(const AudioEmitterScope&) = delete;
 		};
 	} // namespace client
 } // namespace spades

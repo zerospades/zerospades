@@ -18,15 +18,19 @@
 
  */
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #include "ALDevice.h"
 #include "ALFuncs.h"
+#include "VoiceManager.h"
 #include <Client/GameMap.h>
 #include <Client/IAudioChunk.h>
 #include <Core/AudioStream.h>
@@ -41,6 +45,7 @@ DEFINE_SPADES_SETTING(s_maxPolyphonics, "96");
 DEFINE_SPADES_SETTING(s_eax, "1");
 DEFINE_SPADES_SETTING(s_alPreciseErrorCheck, "1");
 DEFINE_SPADES_SETTING(s_openalDevice, "");
+DEFINE_SPADES_SETTING(s_voiceStats, "0");
 
 // lm: seems to be missing for me..
 #ifndef ALC_ALL_DEVICES_SPECIFIER
@@ -95,6 +100,7 @@ namespace spades {
 		class ALAudioChunk : public client::IAudioChunk {
 			ALuint handle;
 			ALuint format;
+			SoundEnvelope envelope;
 
 		protected:
 			virtual ~ALAudioChunk() {
@@ -154,12 +160,21 @@ namespace spades {
 				al::qalBufferData(handle, alFormat, bytes.data(), (ALuint)bytes.size(),
 								  audioStream->GetSamplingFrequency());
 				ALCheckError();
+				// The levels are read from 16-bit samples only.
+				bool is16 = audioStream->GetSampleFormat() != IAudioStream::UnsignedByte;
+				int channels = audioStream->GetNumChannels();
+				envelope = SoundEnvelope(
+				  is16 ? reinterpret_cast<const int16_t*>(bytes.data()) : nullptr,
+				  bytes.size() / (channels * (is16 ? 2 : 1)), channels,
+				  audioStream->GetSamplingFrequency());
 			}
+
+			const SoundEnvelope& GetEnvelope() const { return envelope; }
 
 			ALuint GetFormat() { return format; }
 		};
 
-		class ALDevice::Internal {
+		class ALDevice::Internal final : IVoiceOutput {
 		public:
 			bool useEAX;
 			ALCdevice* alDevice;
@@ -168,7 +183,11 @@ namespace spades {
 			ALuint reverbFXSlot;
 			ALuint reverbFX;
 
-			ALuint obstructionFilter;
+			// What full obstruction leaves of a sound (-3 dB), and of its highs (-20 dB more).
+			static constexpr float kObstructionGain = 0.7F;
+			static constexpr float kObstructionGainHF = 0.1F;
+			// Of the highs, in units of OpenAL's 0.05 dB per block: 5 dB at 100 blocks.
+			static constexpr float kAirAbsorption = 1.0F;
 
 			client::GameMap* map;
 
@@ -179,18 +198,25 @@ namespace spades {
 				bool stereo;
 				bool local;
 				client::AudioParam param;
-				// The tag it was played under, see `SetPlayTag`.
-				int tag = 0;
-				// Fading out since `fadeStart`, then stopped.
-				bool fading = false;
-				std::chrono::steady_clock::time_point fadeStart;
-				float fadeGain = 0.0F;
+				Vector3 origin;
+				// Before the distance attenuation of a stereo source, see `ApplyGain`.
+				float gain = 1.0F;
+				// Playing a voice.
+				bool active = false;
+				// The low-pass of this source's obstruction; 0 without EFX.
+				ALuint filter = 0;
 
 				ALSrc(Internal* i) : internal(i) {
 					SPADES_MARK_FUNCTION();
 
 					al::qalGenSources(1, &handle);
 					ALCheckError();
+					if (internal->useEAX) {
+						al::qalGenFilters(1, &filter);
+						ALCheckErrorPrecise();
+						al::qalFilteri(filter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+						ALCheckErrorPrecise();
+					}
 				}
 
 				~ALSrc() {
@@ -198,6 +224,10 @@ namespace spades {
 
 					al::qalDeleteSources(1, &handle);
 					ALCheckErrorPrecise();
+					if (filter) {
+						al::qalDeleteFilters(1, &filter);
+						ALCheckErrorPrecise();
+					}
 				}
 
 				void Terminate() {
@@ -207,22 +237,7 @@ namespace spades {
 					ALCheckErrorPrecise();
 					al::qalSourcei(handle, AL_BUFFER, 0);
 					ALCheckError();
-				}
-
-				bool IsPlaying() {
-					SPADES_MARK_FUNCTION();
-
-					ALint value;
-					al::qalGetSourcei(handle, AL_BUFFER, &value);
-					ALCheckError();
-					if (value == 0)
-						return false;
-
-					al::qalGetSourcei(handle, AL_SOURCE_STATE, &value);
-					ALCheckError();
-					if (value == AL_STOPPED)
-						return false;
-					return true;
+					active = false;
 				}
 
 				// must be called
@@ -231,14 +246,26 @@ namespace spades {
 
 					al::qalSourcef(handle, AL_PITCH, param.pitch);
 					ALCheckErrorPrecise();
-					al::qalSourcef(handle, AL_GAIN, param.volume);
-					ALCheckErrorPrecise();
 					al::qalSourcef(handle, AL_REFERENCE_DISTANCE, param.referenceDistance);
 
 					UpdateMasterVolume();
 
 					ALCheckError();
 					this->param = param;
+				}
+
+				// A stereo source is not spatialized by AL, so the distance attenuation
+				// of one in the world is applied here, and follows the listener.
+				bool FollowsListener() const { return stereo && !local; }
+
+				// After SetParam and Set2D/Set3D.
+				void ApplyGain() {
+					float g = gain;
+					if (FollowsListener()) {
+						float dist = (origin - internal->voices->GetListener()).GetLength();
+						g /= std::max(dist / param.referenceDistance, 1.0F);
+					}
+					al::qalSourcef(handle, AL_GAIN, g);
 				}
 
 				// either Set3D or Set2D must be called
@@ -259,9 +286,14 @@ namespace spades {
 						al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, internal->reverbFXSlot, 0,
 										AL_FILTER_NULL);
 						ALCheckErrorPrecise();
+						// The air takes the highs of a far sound, which tells how far it is.
+						al::qalSourcef(handle, AL_AIR_ABSORPTION_FACTOR,
+									   local ? 0.0F : kAirAbsorption);
+						ALCheckErrorPrecise();
 					}
 					eaxSource = true;
 					this->local = local;
+					origin = v;
 					ALCheckError();
 				}
 
@@ -284,94 +316,65 @@ namespace spades {
 						ALCheckErrorPrecise();
 						al::qalSourcei(handle, AL_DIRECT_FILTER, 0);
 						ALCheckErrorPrecise();
+						al::qalSourcef(handle, AL_AIR_ABSORPTION_FACTOR, 0.0F);
+						ALCheckErrorPrecise();
 					}
 					ALCheckError();
 					eaxSource = false;
 					local = true;
+					origin = MakeVector3(0, 0, 0);
+				}
+
+				// Moves a source placed by Set3D.
+				void SetOrigin(const Vector3& v) {
+					ALfloat pos[] = {v.x, v.y, v.z};
+					al::qalSourcefv(handle, AL_POSITION, pos);
+					ALCheckErrorPrecise();
+					origin = v;
 				}
 
 				// after calling Set2D/Set3D, must be called
-				void UpdateObstruction() {
+				// `obstruction` goes from 0, heard clear, to 1, fully hidden.
+				void ApplyFilter(float obstruction) {
 					SPADES_MARK_FUNCTION();
-
-					// update stereo source's volume (not spatialized by AL)
-					// FIXME: move to another function?
-					if (stereo && !local) {
-						ALfloat v3[3];
-						al::qalGetListenerfv(AL_POSITION, v3);
-						Vector3 eye = {v3[0], v3[1], v3[2]};
-						ALCheckErrorPrecise();
-						al::qalGetSourcefv(handle, AL_POSITION, v3);
-						Vector3 pos = {v3[0], v3[1], v3[2]};
-						ALCheckErrorPrecise();
-
-						float dist = (pos - eye).GetLength();
-						dist /= param.referenceDistance;
-						if (dist < 1.0F)
-							dist = 1.0F;
-						dist = 1.0F / dist;
-						al::qalSourcef(handle, AL_GAIN, param.volume * dist);
-						ALCheckError();
-					}
 
 					if (!internal->useEAX)
 						return;
 
-					ALint value;
-
-					al::qalGetSourcei(handle, AL_SOURCE_RELATIVE, &value);
-					ALCheckErrorPrecise();
-
-					bool enableObstruction = true;
-					if (value)
-						enableObstruction = false;
-
-					// raytrace
-					client::GameMap* map = internal->map;
-					if (map && enableObstruction) {
-						ALfloat v3[3];
-						al::qalGetListenerfv(AL_POSITION, v3);
-						Vector3 eye = {v3[0], v3[1], v3[2]};
-						ALCheckErrorPrecise();
-						al::qalGetSourcefv(handle, AL_POSITION, v3);
-						Vector3 pos = {v3[0], v3[1], v3[2]};
-						ALCheckErrorPrecise();
-						Vector3 checkPos;
-						for (int x = -1; x <= 1; x++)
-						for (int y = -1; y <= 1; y++)
-						for (int z = -1; z <= 1; z++) {
-							IntVector3 hitPos;
-							checkPos = pos + MakeVector3((float)x, (float)y, (float)z) * 0.2F;
-							if (!map->CastRay(eye, (checkPos - eye).Normalize(),
-								(checkPos - eye).GetLength(), hitPos))
-								enableObstruction = false;
-						}
-					} else {
-						enableObstruction = false;
-					}
-
 					ALuint fx = AL_EFFECTSLOT_NULL;
 					ALuint flt = AL_FILTER_NULL;
 
-					if (enableObstruction)
-						flt = internal->obstructionFilter;
+					if (obstruction > 0.0F) {
+						// In dB, from nothing to the whole of kObstructionGain/GainHF.
+						al::qalFilterf(filter, AL_LOWPASS_GAIN,
+									   std::pow(kObstructionGain, obstruction));
+						ALCheckErrorPrecise();
+						al::qalFilterf(filter, AL_LOWPASS_GAINHF,
+									   std::pow(kObstructionGainHF, obstruction));
+						ALCheckErrorPrecise();
+						// A source copies the filter it is given: set again below.
+						flt = filter;
+					}
 					if (eaxSource)
 						fx = internal->reverbFXSlot;
 
-					al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, fx, 0, flt);
+					// Obstruction, not occlusion: what hides the source dulls the direct
+					// path, while the sound still reaches the room around it.
+					al::qalSource3i(handle, AL_AUXILIARY_SEND_FILTER, fx, 0, AL_FILTER_NULL);
 					ALCheckErrorPrecise();
 					al::qalSourcei(handle, AL_DIRECT_FILTER, flt);
 					ALCheckError();
 				}
 
-				void PlayBufferOneShot(ALuint buffer) {
+				// `offset` is in seconds of the buffer.
+				void PlayBufferOneShot(ALuint buffer, float offset) {
 					SPADES_MARK_FUNCTION();
 
 					al::qalSourcei(handle, AL_LOOPING, AL_FALSE);
 					ALCheckErrorPrecise();
 					al::qalSourcei(handle, AL_BUFFER, buffer);
 					ALCheckErrorPrecise();
-					al::qalSourcei(handle, AL_SAMPLE_OFFSET, 0);
+					al::qalSourcef(handle, AL_SEC_OFFSET, offset);
 					ALCheckErrorPrecise();
 
 					// Clear any pending errors before alSourcePlay
@@ -390,70 +393,131 @@ namespace spades {
 			};
 
 			std::vector<ALSrc*> srcs;
+			std::unique_ptr<VoiceManager> voices;
 
 			// The tag given to sounds played now, see `SetPlayTag`.
 			int playTag = 0;
+			// The emitter of sounds played now, see `SetPlayEmitter`.
+			int playEmitter = 0;
 
-			// Long enough to avoid a click, short enough to read as a stop.
-			static constexpr float kStopFadeSeconds = 0.05F;
+			using Clock = VoiceManager::Clock;
 
-			// Every allocated source starts untagged by an earlier play and unfaded.
-			ALSrc* AllocTaggedChunk() {
-				ALSrc* src = AllocChunk();
-				if (src) {
-					src->tag = playTag;
-					src->fading = false;
-				}
-				return src;
-			}
-
-			void StopTagged(int tag) {
+			// IVoiceOutput
+			void StartSource(int source, const VoiceRequest& request, float offset, float gain,
+							 float obstruction) override {
 				SPADES_MARK_FUNCTION();
 
-				for (ALSrc* src : srcs) {
-					if (src->tag != tag || src->fading || !src->IsPlaying())
-						continue;
-					src->fading = true;
-					src->fadeStart = std::chrono::steady_clock::now();
-					al::qalGetSourcef(src->handle, AL_GAIN, &src->fadeGain);
-					ALCheckErrorPrecise();
+				ALSrc* src = srcs[source];
+				ALAudioChunk* chunk = static_cast<ALAudioChunk*>(request.chunk.GetPointerOrNull());
+
+				src->active = true;
+				src->stereo = chunk->GetFormat() == AL_FORMAT_STEREO16;
+				src->SetParam(request.param);
+				switch (request.kind) {
+					case VoiceKind::World: src->Set3D(request.origin); break;
+					case VoiceKind::Local3D: src->Set3D(request.origin, true); break;
+					case VoiceKind::Local2D: src->Set2D(); break;
 				}
+				src->gain = gain;
+				src->ApplyGain();
+				ALCheckError();
+				src->ApplyFilter(obstruction);
+				src->PlayBufferOneShot(chunk->GetHandle(), offset);
+			}
+			void StopSource(int source) override { srcs[source]->Terminate(); }
+			void SetSourceGain(int source, float gain) override {
+				srcs[source]->gain = gain;
+				srcs[source]->ApplyGain();
+				ALCheckErrorPrecise();
+			}
+			void SetSourceOrigin(int source, const Vector3& origin) override {
+				srcs[source]->SetOrigin(origin);
+			}
+			void SetSourceObstruction(int source, float obstruction) override {
+				srcs[source]->ApplyFilter(obstruction);
+			}
+			bool CanObstruct() override { return useEAX && map; }
+			bool IsBlocked(const Vector3& from, const Vector3& to) override {
+				Vector3 d = to - from;
+				float len = d.GetLength();
+				IntVector3 hit;
+				return len > 1.0e-3F && map->CastRay(from, d / len, len, hit);
 			}
 
-			// Stops every fading sound now, for when no frame may come to finish it.
-			void FinishFades() {
-				for (ALSrc* src : srcs) {
-					if (!src->fading)
-						continue;
-					src->Terminate();
-					src->fading = false;
-					src->tag = 0;
-				}
+			void Submit(ALAudioChunk* chunk, const Vector3& origin, const client::AudioParam& param,
+						VoiceKind kind) {
+				SPADES_MARK_FUNCTION();
+
+				if (!chunk)
+					return;
+				VoiceRequest request;
+				request.chunk = Handle<client::IAudioChunk>(chunk);
+				request.envelope = &chunk->GetEnvelope();
+				request.origin = origin;
+				request.param = param;
+				request.kind = kind;
+				request.tag = playTag;
+				request.emitter = playEmitter;
+				voices->Submit(request, Clock::now());
 			}
 
-			// Called every frame from `Respatialize`.
-			void UpdateFades() {
-				auto now = std::chrono::steady_clock::now();
-				for (ALSrc* src : srcs) {
-					if (!src->fading)
-						continue;
-					float t = std::chrono::duration<float>(now - src->fadeStart).count() /
-							  kStopFadeSeconds;
-					if (t >= 1.0F || !src->IsPlaying()) {
-						src->Terminate();
-						src->fading = false;
-						src->tag = 0;
-						continue;
-					}
-					al::qalSourcef(src->handle, AL_GAIN, src->fadeGain * (1.0F - t));
-					ALCheckErrorPrecise();
-				}
+			Clock::time_point statsTime = Clock::now();
+
+			// Taken even when not logged, so that the counters cannot overflow.
+			void LogVoiceStats(Clock::time_point now) {
+				float seconds = Seconds(now - statsTime);
+				if (seconds < 1.0F)
+					return;
+				statsTime = now;
+				VoiceManager::Stats s = voices->TakeStats();
+				if (s_voiceStats)
+					SPLog("voices: %d submitted, %d culled, %d merged, %d capped, %d dropped, "
+						  "%d deferred, %d promoted, %d stolen, %d live, %d waiting, %d rays/s",
+						  s.submitted, s.culled, s.merged, s.capped, s.dropped, s.deferred,
+						  s.promoted, s.stolen, s.live, s.waiting, (int)((float)s.rays / seconds));
 			}
 
 			// reverb simulator
 			int roomHistoryPos;
 			std::vector<float> roomHistory;
 			std::vector<float> roomFeedbackHistory;
+
+			// Each upload costs 22 parameters and a copy of the effect into the slot,
+			// so it happens at most this often, and only for an audible change.
+			static constexpr float kReverbPeriod = 0.1F;
+			bool reverbSet = false;
+			EFXEAXREVERBPROPERTIES reverbProp;
+			Clock::time_point reverbTime;
+
+			// Compares the fields `Respatialize` computes; the others are the preset's.
+			// 5% is about 0.4 dB of gain; the floor ignores changes in inaudible gains.
+			static bool ReverbDiffers(const EFXEAXREVERBPROPERTIES& a,
+									  const EFXEAXREVERBPROPERTIES& b) {
+				auto differs = [](float x, float y) {
+					return std::fabs(x - y) > 0.05F * std::max(std::fabs(x), std::fabs(y)) + 1.0e-3F;
+				};
+				return differs(a.flGain, b.flGain) || differs(a.flDecayTime, b.flDecayTime) ||
+					   differs(a.flLateReverbDelay, b.flLateReverbDelay) ||
+					   differs(a.flReflectionsDelay, b.flReflectionsDelay) ||
+					   differs(a.flLateReverbGain, b.flLateReverbGain) ||
+					   differs(a.flReflectionsGain, b.flReflectionsGain);
+			}
+
+			// Holds back this frame's changes until the end of the scope, so that the
+			// mixer takes them together, also when an AL error is raised.
+			// alcSuspendContext is not used: some implementations stop rendering.
+			struct DeferredUpdates {
+				DeferredUpdates() {
+					if (al::qalDeferUpdatesSOFT)
+						al::qalDeferUpdatesSOFT();
+				}
+				~DeferredUpdates() {
+					if (al::qalProcessUpdatesSOFT)
+						al::qalProcessUpdatesSOFT();
+				}
+				DeferredUpdates(const DeferredUpdates&) = delete;
+				DeferredUpdates& operator=(const DeferredUpdates&) = delete;
+			};
 
 			void updateEFXReverb(LPEFXEAXREVERBPROPERTIES reverb) {
 				SPADES_MARK_FUNCTION_DEBUG();
@@ -580,6 +644,11 @@ namespace spades {
 					useEAX = false;
 				}
 
+				if (al::InitDeferredUpdates())
+					SPLog("AL_SOFT_deferred_updates enabled");
+				else
+					SPLog("AL_SOFT_deferred_updates unavailable, frame updates not batched");
+
 				// somehow Apple OpenAL reports an error whose source is unknown...
 				// so we clear that now
 				while (al::qalGetError() != AL_NO_ERROR)
@@ -587,10 +656,13 @@ namespace spades {
 
 				ALCheckError();
 
-				for (int i = 0; i < (int)s_maxPolyphonics; i++)
+				int numSrcs = std::max((int)s_maxPolyphonics, 4);
+				for (int i = 0; i < numSrcs; i++)
 					srcs.push_back(new ALSrc(this));
+				voices.reset(new VoiceManager(*this, numSrcs));
 
-				SPLog("%d source(s) initialized", (int)s_maxPolyphonics);
+				SPLog("%d source(s) initialized, %d voice(s) budgeted", numSrcs,
+					  (int)voices->GetBudget());
 
 				al::qalDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
 				ALCheckErrorPrecise();
@@ -611,15 +683,6 @@ namespace spades {
 					al::qalAuxiliaryEffectSloti(reverbFXSlot, AL_EFFECTSLOT_EFFECT, reverbFX);
 					ALCheckError();
 
-					al::qalGenFilters(1, &obstructionFilter);
-					ALCheckErrorPrecise();
-					al::qalFilteri(obstructionFilter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
-					ALCheckErrorPrecise();
-					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAIN, 1.0F);
-					ALCheckErrorPrecise();
-					al::qalFilterf(obstructionFilter, AL_LOWPASS_GAINHF, 0.1F);
-					ALCheckErrorPrecise();
-
 					for (int i = 0; i < 128; i++) {
 						roomHistory.push_back(20000.0F);
 						roomFeedbackHistory.push_back(0.0F);
@@ -633,65 +696,22 @@ namespace spades {
 					delete srcs[i];
 			}
 
-			ALSrc* AllocChunk() {
-				SPADES_MARK_FUNCTION();
-
-				size_t start = SampleRandomInt<std::size_t>(0, srcs.size() - 1);
-				for (size_t i = 0; i < srcs.size(); i++) {
-					ALSrc* src = srcs[(i + start) % srcs.size()];
-					if (src->IsPlaying())
-						continue;
-					return src;
-				}
-
-				ALSrc* src = SampleRandomElement(srcs);
-				src->Terminate();
-				return src;
-			}
-
 			void Play(ALAudioChunk* chunk, const Vector3& origin, const client::AudioParam& param) {
-				SPADES_MARK_FUNCTION();
-
-				ALSrc* src = AllocTaggedChunk();
-				if (UNLIKELY(!src))
-					return;
-
-				src->stereo = chunk->GetFormat() == AL_FORMAT_STEREO16;
-				src->SetParam(param);
-				src->Set3D(origin);
-				src->UpdateObstruction();
-				src->PlayBufferOneShot(chunk->GetHandle());
+				Submit(chunk, origin, param, VoiceKind::World);
 			}
 			void PlayLocal(ALAudioChunk* chunk, const Vector3& origin,
 						   const client::AudioParam& param) {
-				SPADES_MARK_FUNCTION();
-
-				ALSrc* src = AllocTaggedChunk();
-				if (!src)
-					return;
-
-				src->stereo = chunk->GetFormat() == AL_FORMAT_STEREO16;
-				src->SetParam(param);
-				src->Set3D(origin, true);
-				src->UpdateObstruction();
-				src->PlayBufferOneShot(chunk->GetHandle());
+				Submit(chunk, origin, param, VoiceKind::Local3D);
 			}
 			void PlayLocal(ALAudioChunk* chunk, const client::AudioParam& param) {
-				SPADES_MARK_FUNCTION();
-
-				ALSrc* src = AllocTaggedChunk();
-				if (!src)
-					return;
-
-				src->stereo = chunk->GetFormat() == AL_FORMAT_STEREO16;
-				src->SetParam(param);
-				src->Set2D();
-				src->UpdateObstruction();
-				src->PlayBufferOneShot(chunk->GetHandle());
+				Submit(chunk, MakeVector3(0, 0, 0), param, VoiceKind::Local2D);
 			}
 
 			void Respatialize(const Vector3& eye, const Vector3& front, const Vector3& up) {
 				SPADES_MARK_FUNCTION();
+
+				DeferredUpdates batch;
+				auto now = Clock::now();
 
 				float pos[] = {eye.x, eye.y, eye.z};
 				float vel[] = {0, 0, 0};
@@ -704,7 +724,13 @@ namespace spades {
 				al::qalListenerfv(AL_ORIENTATION, orient);
 				ALCheckError();
 
-				UpdateFades();
+				voices->Update(eye, now);
+				for (ALSrc* src : srcs) {
+					if (src->active && src->FollowsListener())
+						src->ApplyGain();
+				}
+				ALCheckErrorPrecise();
+				LogVoiceStats(now);
 
 				// do reverb simulation
 				if (useEAX) {
@@ -795,16 +821,15 @@ namespace spades {
 
 					// printf("late: %f, ref: %f\n", prop.flLateReverbGain, prop.flReflectionsGain);
 
-					updateEFXReverb(&prop);
-
-					al::qalAuxiliaryEffectSloti(reverbFXSlot, AL_EFFECTSLOT_EFFECT, reverbFX);
-					ALCheckError();
-				}
-
-				for (size_t i = 0; i < srcs.size(); i++) {
-					ALSrc* s = srcs[i];
-					if ((SampleRandomInt(0, 7) == 0) && s->IsPlaying())
-						s->UpdateObstruction();
+					if (!reverbSet || (Seconds(now - reverbTime) >= kReverbPeriod &&
+									   ReverbDiffers(prop, reverbProp))) {
+						updateEFXReverb(&prop);
+						al::qalAuxiliaryEffectSloti(reverbFXSlot, AL_EFFECTSLOT_EFFECT, reverbFX);
+						ALCheckError();
+						reverbSet = true;
+						reverbProp = prop;
+						reverbTime = now;
+					}
 				}
 			}
 		};
@@ -909,12 +934,18 @@ namespace spades {
 
 		void ALDevice::SetPlayTag(int tag) { d->playTag = tag; }
 
+		int ALDevice::SetPlayEmitter(int emitter) { return std::exchange(d->playEmitter, emitter); }
+
+		void ALDevice::SetEmitterPosition(int emitter, const Vector3& position) {
+			d->voices->MoveEmitter(emitter, position);
+		}
+
 		void ALDevice::StopTagged(int tag) {
 			SPADES_MARK_FUNCTION();
 
 			// 0 is every untagged sound, never one group to stop.
 			if (tag != 0)
-				d->StopTagged(tag);
+				d->voices->StopTagged(tag, Internal::Clock::now());
 		}
 
 		void ALDevice::Respatialize(const spades::Vector3& eye, const spades::Vector3& front,
@@ -927,13 +958,14 @@ namespace spades {
 		void ALDevice::SetGameMap(client::GameMap* mp) {
 			SPADES_MARK_FUNCTION_DEBUG();
 			// Frames, which advance fades, may pause while the world changes.
-			d->FinishFades();
+			d->voices->LeaveWorld();
 			client::GameMap* oldMap = d->map;
 			d->map = mp;
 			if (mp)
 				mp->AddRef();
 			if (oldMap)
 				oldMap->Release();
+			d->voices->ResetObstruction();
 		}
 	} // namespace audio
 } // namespace spades
